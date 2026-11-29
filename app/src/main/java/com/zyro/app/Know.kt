@@ -116,6 +116,7 @@ object Know {
         for ((keys, text) in WORDS) if (keys.any { t.contains(it) }) sb.append(text).append('\n')
         for ((keys, text) in HOWTO) if (keys.any { t.contains(it) }) sb.append(text).append('\n')
         for ((keys, text) in HOWTO2) if (keys.any { t.contains(it) }) sb.append(text).append('\n')
+        sb.append(DeviceSkills.forTask(t, pkg))
         val app = when {
             pkg.contains("facebook.katana") || pkg.contains("facebook.lite") -> "Facebook: bottom/top tabs Home, Reels/Video, Friends, Marketplace, Notifications, Menu. Search = magnifier at the top. A post's Like/Comment/Share are under it."
             pkg.contains("telegram") -> "Telegram: search = magnifier at the top; chats list; message box 'Message'; send arrow on the right. Channels have no message box."
@@ -140,12 +141,12 @@ object Know {
         if (pkg.contains("instagram")) {
             sb.append(IG_MAP).append('\n')
             for ((keys, text) in IG_FLOWS) if (keys.any { t.contains(it) }) sb.append(text).append('\n')
+            sb.append(InstagramFast.knowledge()).append('\n')
             sb.append(InstagramSkills.forTask(t)).append('\n')
         }
         if (pkg.contains("whatsapp")) {
             sb.append(WA_MAP).append('\n')
             for ((keys, text) in WA_FLOWS) if (keys.any { t.contains(it) }) sb.append(text).append('\n')
-            sb.append(WhatsAppSkills.forTask(t)).append('\n')
         }
         return sb.toString().take(13500)
     }
