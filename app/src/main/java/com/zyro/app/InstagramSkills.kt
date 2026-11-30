@@ -1,7 +1,5 @@
 package com.zyro.app
 
-import java.util.concurrent.ConcurrentHashMap
-
 /**
  * High-speed Instagram skill & UI navigation provider for Zyro.
  * Uses normalized matching, inverted keyword indexing, weighted scoring,
@@ -30,7 +28,7 @@ object InstagramSkills {
         }
     }
 
-    private const val RULES = """
+    private val RULES = """
 [IG RULES — FAST & SAFE]
 1. Trust live screen labels over text (app version, language, and account type vary).
 2. NEVER send DM, post/share reel/story, comment, follow/unfollow, block, delete, archive, change privacy/password, or logout unless explicitly asked with exact target/text.
@@ -40,7 +38,7 @@ object InstagramSkills {
 6. Navigate via real UI elements; verify state change after key actions.
 """.trimIndent()
 
-    private const val LINKS = """
+    private val LINKS = """
 [IG DEEP LINKS / ROUTES (tap UI or use intent if supported)]
 - Profile: instagram://user?username=NAME | https://www.instagram.com/NAME/
 - Hashtag: https://www.instagram.com/explore/tags/TAG/
@@ -48,7 +46,7 @@ object InstagramSkills {
 - Post/Reel: https://www.instagram.com/p/CODE/ or /reel/CODE/ | Fallback: Magnifier Search tab.
 """.trimIndent()
 
-    private const val PRO_MAP = """
+    private val PRO_MAP = """
 [IG PROFESSIONAL / INSIGHTS]
 - Profile > 'Professional dashboard' / 'Your dashboard' => reach, engaged accounts, followers, top content.
 - Post/Reel > 'View insights' => plays, likes, comments, shares, saves, reach.
@@ -85,7 +83,7 @@ object InstagramSkills {
             id = "comments",
             primaryKeys = setOf("comment", "कमेंट", "reply", "रिप्लाई", "pin comment", "delete comment"),
             secondaryKeys = setOf("turn off comments", "emoji", "add a comment", "कमेंट करो"),
-            content = "[COMMENTS] Tap speech bubble > read/filter list > bottom input ('Add a comment...') > type exact user text > tap Post/arrow. Reply: 'Reply' under comment. Like comment: small heart beside it. Own comment: long-press/swipe > Delete. Own post: long-press comment > Pin, or post 3-dots > Turn off commenting."
+            content = "[COMMENTS] Tap speech bubble > read/filter list > bottom input ('Add a comment...') > type exact user text > tap Post/arrow. Reply: 'Reply' under a comment. Like a comment: small heart beside it. Own comment: long-press/swipe > Delete. Own post: long-press comment > Pin, or post 3-dots > Turn off commenting."
         ),
         SkillEntry(
             id = "save_collections",
