@@ -395,6 +395,7 @@ object Live {
         } catch (e: Exception) {}
         persona.append("For facts that change (news, prices, scores, weather, people, products) call search_web instead of guessing. To see what is on the phone screen call read_screen. When the user says remember something, call remember. ")
         Smart.persona?.let { persona.append("Speaking style: ").append(it).append(" ") }
+        persona.append("The user speaks Hindi, English and Hinglish mixed, and calls you Zyro. Typical words: Instagram, YouTube, WhatsApp, reels, post, like, comment, open karo, band karo, ruko. If what you heard sounds like another language or like noise, say \"Dobara bolna?\" instead of guessing. Never answer in Spanish or any language the user did not use. ")
         persona.append("Never claim you did something unless the tool result says so. When the user says goodbye or wants to stop, call end_live.")
         val fn = JSONArray()
             .put(decl("phone_command", "Run ANY phone feature exactly as the user would say it, in their own words, e.g. 'torch on', 'mummy ko call karo', 'hologram chalao', 'clipboard github par daalo', 'ek calculator app banao'.", "command", "The command in Hindi or English"))

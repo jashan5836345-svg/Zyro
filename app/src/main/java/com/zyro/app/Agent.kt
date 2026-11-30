@@ -983,7 +983,7 @@ Reply ONLY JSON: {"complete":true,"why":"","next":"the concrete next action if n
             // reflex: obvious popups are closed instantly, no AI call needed
             val rf = els.firstOrNull { e ->
                 val l = low(e.label).trim()
-                e.clickable && l.isNotEmpty() && (l in REFLEX_ALWAYS || (!loginJob && l in REFLEX_SOFT))
+                e.clickable && l.isNotEmpty() && !(pkg.contains("instagram") && l == "dismiss") && (l in REFLEX_ALWAYS || (!loginJob && l in REFLEX_SOFT))
             }
             if (rf != null) {
                 val key = pkg + rf.label
