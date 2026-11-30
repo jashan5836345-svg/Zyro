@@ -34,6 +34,7 @@ class Hands(private val app: Context) {
 
     @Volatile
     var service: AccessibilityService? = null
+    val appContext: Context get() = app
 
     private val ctx: Context get() = service ?: app
 
@@ -278,6 +279,19 @@ class Hands(private val app: Context) {
     fun openApp(name: String): String {
         val q = squash(name)
         if (q.isEmpty()) return "No app name given."
+        if (q in setOf("files", "filemanager", "myfiles", "file", "फाइल", "फाइल्स", "फाइलमैनेजर")) {
+            val pmf = ctx.packageManager
+            val managers = listOf(
+                "com.google.android.apps.nbu.files", "com.android.filemanager", "com.vivo.filemanager", "com.sec.android.app.myfiles",
+                "com.mi.android.globalFileexplorer", "com.android.fileexplorer", "com.coloros.filemanager", "com.oplus.filemanager",
+                "com.oneplus.filemanager", "com.motorola.files", "com.google.android.documentsui", "com.android.documentsui"
+            )
+            for (pk in managers) {
+                val fi = pmf.getLaunchIntentForPackage(pk) ?: continue
+                launch(fi)
+                return "Opened Files."
+            }
+        }
         val wanted = ((appAliases[q] ?: appAliases.entries.firstOrNull { squash(it.key) == q }?.value ?: emptyList()) + name.trim())
             .map { squash(it) }.filter { it.isNotEmpty() }.distinct()
         val pm = ctx.packageManager

@@ -113,6 +113,7 @@ object Know {
         val t = job.lowercase()
         val sb = StringBuilder()
         sb.append(CORE).append('\n')
+        sb.append(AppExplorer.hint(pkg))
         for ((keys, text) in WORDS) if (keys.any { t.contains(it) }) sb.append(text).append('\n')
         for ((keys, text) in HOWTO) if (keys.any { t.contains(it) }) sb.append(text).append('\n')
         for ((keys, text) in HOWTO2) if (keys.any { t.contains(it) }) sb.append(text).append('\n')

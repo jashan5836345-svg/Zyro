@@ -139,6 +139,9 @@ object Local {
             return doIt(hands.scroll(down), "हो गया।")
         }
 
+        // ----- Wi-Fi, Bluetooth, location... on/off: Quick Settings tile, checked before and after -----
+        QuickToggle.run(hands, t.lowercase())?.let { return it }
+
         // ----- settings pages (Android does not let apps flip Wi-Fi etc. directly) -----
         val page = when {
             any("wifi", "wi-fi", "वाईफाई", "वाई फाई", "वाइफाई", "वाई-फाई") -> "wifi"

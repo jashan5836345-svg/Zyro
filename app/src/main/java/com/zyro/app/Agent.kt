@@ -896,6 +896,9 @@ Reply ONLY JSON: {"complete":true,"why":"","next":"the concrete next action if n
         val jl = low(job)
         val quick = try { ytQuick(ctx, hands, jl) } catch (ex: Exception) { null }
         if (quick != null) { say(quick); return }
+        AppExplorer.attach(ctx)
+        val exp = try { AppExplorer.run(ctx, hands, jl) } catch (ex: Exception) { null }
+        if (exp != null) { say(exp); return }
         val igf = try { InstagramFast.run(ctx, hands, jl) } catch (ex: Exception) { null }
         if (igf != null) { say(igf); return }
         val igq = try { igQuick(ctx, hands, jl) } catch (ex: Exception) { null }
