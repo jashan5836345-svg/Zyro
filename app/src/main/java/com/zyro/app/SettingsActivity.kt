@@ -18,6 +18,7 @@ import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 
@@ -70,6 +71,15 @@ class SettingsActivity : Activity() {
             setPadding(0, dp(18), 0, dp(4))
         }
 
+        fun section(title: String) = TextView(this).apply {
+            this.text = title
+            textSize = 12f
+            letterSpacing = 0.14f
+            setTextColor(Color.rgb(127, 169, 186))
+            setPadding(dp(4), dp(26), 0, dp(10))
+            tag = "hdr"
+        }
+
         fun field(hint: String, secret: Boolean = false, value: String = "") = EditText(this).apply {
             this.hint = hint
             setText(value)
@@ -87,8 +97,8 @@ class SettingsActivity : Activity() {
             setTextColor(if (filled) BG else GOLD)
             background = GradientDrawable().apply {
                 cornerRadius = dp(26).toFloat()
-                setColor(if (filled) GOLD else Color.argb(24, 60, 210, 250))
-                setStroke(dp(1), Color.argb(190, 60, 210, 250))
+                setColor(if (filled) GOLD else Color.argb(20, 60, 210, 250))
+                setStroke(dp(1), Color.argb(if (filled) 0 else 120, 60, 210, 250))
             }
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
@@ -109,7 +119,7 @@ class SettingsActivity : Activity() {
         }
         box.addView(statusView)
 
-        box.addView(label("CONVERSATION", 13f))
+        box.addView(section("CONVERSATION"))
         logScroll = ScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(220))
             background = GradientDrawable().apply {
@@ -127,7 +137,7 @@ class SettingsActivity : Activity() {
         box.addView(logScroll)
 
         // --- Setup (do once) ---
-        box.addView(label("SETUP - DO ONCE", 15f))
+        box.addView(section("SETUP (DO ONCE)"))
         box.addView(button("1. Allow microphone, notifications, contacts, calls") { Perms.request(this) })
         box.addView(button("2. Turn ON Zyro in Accessibility") {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
@@ -174,11 +184,15 @@ class SettingsActivity : Activity() {
             startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
         })
 
-        box.addView(label("VOICE OPTIONS", 15f))
-        fun option(text: String, on: Boolean, set: (Boolean) -> Unit) = CheckBox(this).apply {
+        box.addView(section("VOICE OPTIONS"))
+        fun option(text: String, on: Boolean, set: (Boolean) -> Unit) = Switch(this).apply {
             this.text = text
             setTextColor(SOFT)
-            buttonTintList = ColorStateList.valueOf(GOLD)
+            textSize = 15f
+            setPadding(0, dp(12), 0, dp(12))
+            val checked = intArrayOf(android.R.attr.state_checked)
+            thumbTintList = ColorStateList(arrayOf(checked, intArrayOf()), intArrayOf(GOLD, Color.rgb(120, 130, 145)))
+            trackTintList = ColorStateList(arrayOf(checked, intArrayOf()), intArrayOf(Color.argb(140, 60, 210, 250), Color.argb(90, 120, 130, 145)))
             isChecked = on
             setOnCheckedChangeListener { _, v -> set(v) }
         }
@@ -191,7 +205,7 @@ class SettingsActivity : Activity() {
         box.addView(option("Face down = Zyro stays quiet and collects messages", Prefs.faceDownQuiet) { Prefs.faceDownQuiet = it })
         box.addView(option("Pocket mode: read new messages aloud, do not wake the screen", Prefs.pocketMode) { Prefs.pocketMode = it })
 
-        box.addView(label("SMART TV (Android TV / Aiwa) - optional", 15f))
+        box.addView(section("SMART TV (ANDROID TV / AIWA), OPTIONAL"))
         box.addView(label("Turn the TV on and connect it to this phone's hotspot (or the same Wi-Fi)."))
         val tvIpField = field("TV IP address (only if the TV is not found), e.g. 192.168.1.25", value = Prefs.tvIp)
         box.addView(tvIpField)
@@ -222,6 +236,7 @@ class SettingsActivity : Activity() {
             }.start()
         })
 
+        box.addView(section("AI KEYS"))
         box.addView(label("Free Gemini key (BEST free brain) - get it at aistudio.google.com"))
         box.addView(button("Key कैसे बनाएँ? (आसान गाइड)", filled = true) { startActivity(Intent(this, KeyGuruActivity::class.java)) })
         geminiKey = field("paste Gemini key here (extra keys: separate with a comma)", secret = true, value = Prefs.geminiKeysRaw)
@@ -234,12 +249,14 @@ class SettingsActivity : Activity() {
         cerebrasKey = field("paste Cerebras key here (optional)", secret = true, value = Prefs.cerebrasKey)
         box.addView(cerebrasKey)
 
-        box.addView(label("ZYRO SERVER (optional, hides your key) - worker URL like wss://xxx.workers.dev"))
+        box.addView(section("ZYRO SERVER (OPTIONAL)"))
+        box.addView(label("Hides your key. Worker URL like wss://xxx.workers.dev"))
         proxyUrl = field("wss://your-worker.workers.dev", value = Prefs.liveProxy)
         box.addView(proxyUrl)
         proxyToken = field("server password (APP_TOKEN)", secret = true, value = Prefs.liveToken)
         box.addView(proxyToken)
 
+        box.addView(section("GITHUB AND CLAUDE"))
         box.addView(label("GITHUB token (for 'GitHub par repo banao / files upload karo') - github.com > Settings > Developer settings > Tokens, repo permission"))
         githubTok = field("ghp_... or github_pat_...", secret = true, value = Prefs.githubToken)
         box.addView(githubTok)
@@ -248,6 +265,7 @@ class SettingsActivity : Activity() {
         apiKey = field("leave empty if not needed", secret = true, value = Prefs.apiKey)
         box.addView(apiKey)
 
+        box.addView(section("NAMES"))
         box.addView(label("Friend's name"))
         friendName = field("Zyro", value = Prefs.friendName)
         box.addView(friendName)
@@ -256,7 +274,7 @@ class SettingsActivity : Activity() {
         userName = field("Your name", value = Prefs.userName)
         box.addView(userName)
 
-        box.addView(label("Custom voice (ElevenLabs)", 15f))
+        box.addView(section("CUSTOM VOICE (ELEVENLABS)"))
         customVoice = CheckBox(this).apply {
             text = "Use my custom voice"
             setTextColor(SOFT)
@@ -269,17 +287,58 @@ class SettingsActivity : Activity() {
         voiceId = field("Voice ID", value = Prefs.voiceId)
         box.addView(voiceId)
 
-        box.addView(button("Save settings", filled = true) { saveSettings() })
+        box.addView(button("Save settings", filled = true) { saveSettings() }.apply { tag = "free" })
         box.addView(button("Forget everything (delete memory)") {
             Memory.clearAll()
             Toast.makeText(this, "Memory cleared", Toast.LENGTH_SHORT).show()
-        })
+        }.apply { tag = "free" })
+
+        glassify(box)
+        box.background = GradientDrawable().apply {
+            gradientType = GradientDrawable.RADIAL_GRADIENT
+            gradientRadius = dp(520).toFloat()
+            setGradientCenter(0.5f, 0.06f)
+            setColors(intArrayOf(Color.rgb(11, 43, 61), Color.rgb(4, 20, 31), BG))
+        }
 
         setContentView(ScrollView(this).apply {
             setBackgroundColor(BG)
             isFillViewport = true
             addView(box)
         })
+    }
+
+    /** Premium finish: every section header (tagged 'hdr') starts a glass card that holds the views up to the next header. */
+    private fun glassify(box: LinearLayout) {
+        val items = ArrayList<View>()
+        for (i in 0 until box.childCount) items.add(box.getChildAt(i))
+        box.removeAllViews()
+        var card: LinearLayout? = null
+        for (v in items) {
+            when (v.tag) {
+                "hdr" -> {
+                    box.addView(v)
+                    card = LinearLayout(this).apply {
+                        orientation = LinearLayout.VERTICAL
+                        setPadding(dp(14), dp(6), dp(14), dp(14))
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(20).toFloat()
+                            setColor(Color.argb(150, 16, 34, 48))
+                            setStroke(dp(1), Color.argb(42, 60, 210, 250))
+                        }
+                    }
+                    box.addView(card)
+                }
+                "free" -> {
+                    card = null
+                    box.addView(v)
+                }
+                else -> {
+                    val c = card
+                    if (c != null) c.addView(v) else box.addView(v)
+                }
+            }
+        }
     }
 
     private fun saveSettings() {

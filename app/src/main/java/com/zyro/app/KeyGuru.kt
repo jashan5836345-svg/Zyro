@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
@@ -81,7 +82,12 @@ class KeyGuruActivity : Activity() {
         window.navigationBarColor = BG
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(BG)
+            background = GradientDrawable().apply {
+                gradientType = GradientDrawable.RADIAL_GRADIENT
+                gradientRadius = dp(520).toFloat()
+                setGradientCenter(0.5f, 0.06f)
+                setColors(intArrayOf(Color.rgb(11, 43, 61), Color.rgb(4, 20, 31), BG))
+            }
             setPadding(dp(18), dp(34), dp(18), dp(28))
         }
 
@@ -112,15 +118,27 @@ class KeyGuruActivity : Activity() {
         box.addView(button("कॉपी की हुई key लगाओ (अपने आप पहचान)", filled = true) { autoSave(clip()) })
 
         for (p in provs) {
-            box.addView(text("${p.name} key", 18f, GOLD, 22))
-            box.addView(text(p.why, 13f, DIM))
+            // one glass card per service
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(16), dp(8), dp(16), dp(16))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(20).toFloat()
+                    setColor(Color.argb(150, 16, 34, 48))
+                    setStroke(dp(1), Color.argb(42, 60, 210, 250))
+                }
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(18) }
+            }
+            card.addView(text("${p.name} key", 18f, GOLD, 8))
+            card.addView(text(p.why, 13f, DIM))
             val st = text("", 14f, DIM)
             status[p.id] = st
-            box.addView(st)
-            box.addView(text(p.steps, 14f, SOFT, 4))
-            box.addView(button("1. पेज खोलो") { openPage(p.url) })
-            box.addView(button("2. कॉपी की हुई key लगाओ") { saveFor(p, clip()) })
-            box.addView(button("ज़ायरो बोलकर समझाए") { speak(p.speak) })
+            card.addView(st)
+            card.addView(text(p.steps, 14f, SOFT, 4))
+            card.addView(button("1. पेज खोलो") { openPage(p.url) })
+            card.addView(button("2. कॉपी की हुई key लगाओ") { saveFor(p, clip()) })
+            card.addView(button("ज़ायरो बोलकर समझाए") { speak(p.speak) })
+            box.addView(card)
         }
 
         box.addView(text("या key खुद यहाँ पेस्ट करो", 16f, GOLD, 24))
