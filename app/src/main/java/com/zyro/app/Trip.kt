@@ -64,7 +64,8 @@ object Trip {
         val j = try {
             val r = Brain.quickJson(
                 "Today is $today. The user said: \"${raw.take(300)}\". Extract the trip request. Reply ONLY JSON " +
-                    "{\"dest\":\"place\",\"days\":number of days (default 3),\"start\":\"YYYY-MM-DD or empty if not said\",\"people\":number (default 1),\"budget\":\"as said or empty\",\"from\":\"city or empty\"}", 200, 12000, true
+                    "{\"dest\":\"place\",\"days\":number of days (default 3),\"start\":\"YYYY-MM-DD or empty if not said\",\"people\":number (default 1),\"budget\":\"as said or empty\",\"from\":\"city or empty\"}",
+                200, 12000L, true
             ) ?: return "अभी जगह नहीं समझ पाया, जगह का नाम फिर से बोलो।"
             JSONObject(r.substring(r.indexOf('{'), r.lastIndexOf('}') + 1))
         } catch (e: Exception) { return "ट्रिप की बात ठीक से समझ नहीं आई, एक बार और बोलो, जैसे: गोवा ट्रिप प्लान करो तीन दिन के लिए।" }
@@ -87,7 +88,7 @@ object Trip {
                 "PLAN: Day 1, Day 2... one line each with places and food.\\n" +
                 "COST: rough total per person in rupees.\\n" +
                 "TIPS: 2 short tips. Say prices are estimates to check before booking.",
-            1100, true
+            1100, 12000L, false
         ) ?: return "अभी खोज नहीं हो पाई, इंटरनेट या Gemini की limit देखो।"
         val clean = text.replace(Regex("[*#`_]+"), "").replace("\\n", "\n").trim()
         Assistant.get(ctx).note("🧭 $dest ट्रिप ($days दिन, $start से):\n$clean")

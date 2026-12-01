@@ -65,7 +65,7 @@ object Live {
 
     /** The speech recogniser writes things like "<!-- Silence -->" or "No speech." for quiet moments; they are not words. */
     private fun noise(t: String): String {
-        var x = t.replace(Regex("<!--.*?-->|<no speech>|\\{pause\\}|<noise>|<silence>", RegexOption.IGNORE_CASE), "")
+        val x = t.replace(Regex("<!--.*?-->|<no speech>|\\{pause\\}|<noise>|<silence>", RegexOption.IGNORE_CASE), "")
         val bare = x.trim().trim('.', '!', '?').lowercase()
         if (bare == "no speech" || bare == "silence" || bare == "no speech detected") return ""
         return x
@@ -83,7 +83,6 @@ object Live {
         val ctx = appCtx ?: return null
         fun any(vararg w: String) = w.any { t.contains(s(it)) }
         if (any("live model", "लाइव मॉडल")) {
-            // "live model gemini-3.8-live"
             val m = Regex("""gemini[\w.\-]+""").find(raw.lowercase())?.value
             if (m != null) {
                 Prefs.liveModel = m
@@ -128,7 +127,6 @@ object Live {
         startedAt = System.currentTimeMillis()
         lastActivity = startedAt
         Thread {
-            // let the spoken "ok" finish first, then take over the microphone
             if (delayMs > 0) Thread.sleep(delayMs)
             if (active && my == gen) {
                 Assistant.get(ctx).setLive(true)
@@ -194,7 +192,6 @@ object Live {
         return "ठीक है, अब मैं तुम्हारी स्क्रीन देख रहा हूँ, $seconds सेकंड तक। बंद करना हो तो बोलो स्क्रीन देखना बंद करो।"
     }
 
-    /** "Claude ke saath upgrade discuss karo" is handled right here, so it never depends on the voice AI deciding to call a tool (it used to make up a story instead). */
     private fun startDev(raw: String) {
         val c = appCtx ?: return
         val h = hands ?: return
@@ -233,11 +230,10 @@ object Live {
         }, 800)
     }
 
-    @Volatile private var noCompress = false // true = retry without the long-session setting
+    @Volatile private var noCompress = false
     @Volatile private var restarting = false
     private val reconnects = ArrayList<Long>()
 
-    /** A dropped connection (wifi / mobile data switch) is repaired by itself, up to 3 times in 2 minutes. */
     private fun reconnectOk(): Boolean {
         val now = System.currentTimeMillis()
         reconnects.removeAll { now - it > 120_000L }
@@ -245,7 +241,7 @@ object Live {
         reconnects.add(now)
         return true
     }
-    @Volatile private var plain = false // true = retry without the optional voice setting
+    @Volatile private var plain = false
 
     private fun models(): List<String> = listOf(Prefs.liveModel, "gemini-3.1-flash-live-preview").distinct()
 
@@ -416,7 +412,6 @@ object Live {
             .put("inputAudioTranscription", JSONObject())
             .put("outputAudioTranscription", JSONObject())
             .also { s ->
-                // long chats never hit the session length limit: old turns are folded away automatically
                 if (!noCompress) s.put("contextWindowCompression", JSONObject().put("slidingWindow", JSONObject()))
             })
     }
@@ -460,7 +455,6 @@ object Live {
                     if (u.isNotEmpty()) Assistant.get(c).note("You: $u")
                     if (m.isNotEmpty()) Assistant.get(c).note("${Prefs.friendName}: $m")
                     if (u.length > 3 && m.isNotEmpty()) {
-                        // Live learns too: keep the chat and pull lasting facts out of it, off the audio thread
                         Thread { try { Soul.observe(u); Memory.addTurn(u, m); Memory.learn() } catch (e: Exception) {} }.start()
                     }
                 }
@@ -497,7 +491,7 @@ object Live {
                     if (!VoicePrint.allowed() && !Local.strip(cmd).let { it.contains("voice") || it.contains(Local.strip("आवाज़")) }) "BLOCKED: the voice did not match the owner. Do not do it. Say in one short friendly line that this does not sound like the owner's voice, so you will not do it."
                     else if (h == null || cmd.isBlank()) "no command"
                     else {
-                        val r = Extras.chain(h, cmd) { Brain(h).reply(it) } ?: Local.handle(h, cmd)
+                        val r = Extras.chain(h, cmd) { Brain.reply(h, it, it.split(Regex("\\s+")), it) } ?: Local.handle(h, cmd)
                         when {
                             r == null -> "That was not a phone command."
                             r.isBlank() -> "done"
@@ -519,8 +513,8 @@ object Live {
                 }
                 "search_web" -> {
                     val q = args.optString("query")
-                    (Brain.quickText("Answer briefly (max 3 sentences) using live web data: $q", 300, search = true)
-                        ?: Brain.quickText("Answer briefly (max 3 sentences) from what you know, and say it may be out of date: $q", 300, search = false)?.let { "(live search did not work, so this is from memory and may be old) $it" }
+                    (Brain.quickText("Answer briefly (max 3 sentences) using live web data: $q", 300, 9000L, true)
+                        ?: Brain.quickText("Answer briefly (max 3 sentences) from what you know, and say it may be out of date: $q", 300, 9000L, false)?.let { "(live search did not work, so this is from memory and may be old) $it" }
                         ?: "search failed: tell him honestly that the internet or search is not working right now")
                 }
                 "read_screen" -> if (h == null) "no screen access" else h.readScreen().take(2500)
@@ -599,10 +593,6 @@ object Live {
                     val n = r.read(buf, 0, buf.size)
                     if (n <= 0) continue
                     if (System.currentTimeMillis() - lastPlay > 400) appCtx?.let { Assistant.get(it).liveLevel(rms(buf, n) / 4500f, OrbView.LISTEN) }
-                    // without echo cancellation, stay half-duplex so the model does not hear itself
-                    // the speaker is right next to the mic, so even with echo cancellation Zyro can hear its own voice
-                    // and answer it ("Ji sir..." forever). While it speaks (and ~0.8 s after, the buffer is still playing)
-                    // only a really loud voice (the user talking over it) gets through.
                     val playing = playQ.isNotEmpty() || System.currentTimeMillis() - lastPlay < (if (hasAec) 800 else 600)
                     if (playing && rms(buf, n) < (if (hasAec) 6500 else 99999)) continue
                     try { VoicePrint.feed(buf, n, vpCarry) } catch (e: Exception) { }
