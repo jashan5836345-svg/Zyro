@@ -413,3 +413,4 @@ class ScanView(ctx: Context) : View(ctx) {
         postInvalidateOnAnimation()
     }
 }
+```[cite: 3]
