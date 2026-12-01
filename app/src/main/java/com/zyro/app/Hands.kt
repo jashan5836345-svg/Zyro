@@ -101,7 +101,6 @@ class Hands(private val app: Context) {
         val svc = service ?: return needService
         val root = svc.rootInActiveWindow ?: return "The screen can't be read right now."
         if (label.isBlank()) return "No label given."
-        // exact label matches first ("Send" before "Send later"), then partial ones
         val found = root.findAccessibilityNodeInfosByText(label).sortedBy { nd ->
             val t = (nd.text ?: nd.contentDescription)?.toString()?.trim() ?: ""
             if (t.equals(label.trim(), ignoreCase = true)) 0 else 1
@@ -113,9 +112,8 @@ class Hands(private val app: Context) {
                 return "Clicked \"$label\"."
             }
         }
-        // nothing clickable around the text: tap the middle of the visible text itself
         for (node in found) {
-            val r = android.graphics.Rect()
+            val r = Rect()
             node.getBoundsInScreen(r)
             if (node.isVisibleToUser && r.width() > 0 && r.height() > 0) {
                 val res = tap(r.centerX(), r.centerY())
@@ -137,29 +135,34 @@ class Hands(private val app: Context) {
             moveTo(x1.toFloat(), y1.toFloat())
             lineTo(x2.toFloat(), y2.toFloat())
         }
-        return gesture(p, durationMs.toLong().coerceIn(100L, 2000L))
+        return gesture(p, durationMs.toLong().coerceIn(120L, 2000L))
     }
 
     private fun gesture(path: Path, durationMs: Long): String {
         val svc = service ?: return needService
-        val g = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0L, durationMs))
-            .build()
-        val latch = CountDownLatch(1)
-        val ok = AtomicBoolean(false)
-        val sent = svc.dispatchGesture(g, object : AccessibilityService.GestureResultCallback() {
-            override fun onCompleted(gestureDescription: GestureDescription?) {
-                ok.set(true)
-                latch.countDown()
-            }
+        val dur = durationMs.coerceIn(120L, 2000L)
+        repeat(2) { attempt ->
+            val g = GestureDescription.Builder()
+                .addStroke(GestureDescription.StrokeDescription(path, 0L, dur))
+                .build()
+            val latch = CountDownLatch(1)
+            val ok = AtomicBoolean(false)
+            val sent = svc.dispatchGesture(g, object : AccessibilityService.GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) {
+                    ok.set(true)
+                    latch.countDown()
+                }
 
-            override fun onCancelled(gestureDescription: GestureDescription?) {
-                latch.countDown()
-            }
-        }, null)
-        if (!sent) return "The gesture could not be sent."
-        latch.await(3, TimeUnit.SECONDS)
-        return if (ok.get()) "Done." else "The gesture was cancelled."
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    latch.countDown()
+                }
+            }, null)
+            if (!sent) return "The gesture could not be sent."
+            latch.await(3, TimeUnit.SECONDS)
+            if (ok.get()) return "Done."
+            if (attempt == 0) Thread.sleep(150)
+        }
+        return "The gesture was cancelled."
     }
 
     // ---------- Typing and scrolling ----------
@@ -184,9 +187,40 @@ class Hands(private val app: Context) {
     fun scroll(down: Boolean): String {
         val svc = service ?: return needService
         val root = svc.rootInActiveWindow ?: return "The screen can't be read right now."
-        val node = findFirst(root) { it.isScrollable } ?: return "Nothing scrollable on this screen."
-        val action = if (down) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
-        return if (node.performAction(action)) "Scrolled." else "Couldn't scroll (maybe already at the end)."
+        val target = findBestScrollable(root)
+        if (target != null) {
+            val action = if (down) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+            if (target.performAction(action)) return "Scrolled."
+        }
+        val dm = ctx.resources.displayMetrics
+        val cx = dm.widthPixels / 2
+        val y1 = if (down) (dm.heightPixels * 0.76f).toInt() else (dm.heightPixels * 0.26f).toInt()
+        val y2 = if (down) (dm.heightPixels * 0.26f).toInt() else (dm.heightPixels * 0.76f).toInt()
+        val sRes = swipe(cx, y1, cx, y2, 320)
+        return if (sRes == "Done.") "Scrolled." else sRes
+    }
+
+    private fun findBestScrollable(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        var best: AccessibilityNodeInfo? = null
+        var bestArea = 0
+        fun walk(n: AccessibilityNodeInfo, depth: Int) {
+            if (depth > 30) return
+            if (n.isScrollable && n.isVisibleToUser) {
+                val r = Rect()
+                n.getBoundsInScreen(r)
+                val area = r.width() * r.height()
+                if (r.height() > r.width() * 0.6f && area > bestArea) {
+                    bestArea = area
+                    best = n
+                }
+            }
+            for (i in 0 until n.childCount) {
+                val c = n.getChild(i) ?: continue
+                walk(c, depth + 1)
+            }
+        }
+        walk(root, 0)
+        return best ?: findFirst(root) { it.isScrollable && it.isVisibleToUser }
     }
 
     fun press(button: String): String {
@@ -236,23 +270,22 @@ class Hands(private val app: Context) {
         "गूगल" to listOf("google"), "जीमेल" to listOf("gmail"), "मेल" to listOf("gmail", "mail"),
         "मैप्स" to listOf("maps"), "मैप" to listOf("maps"), "गूगलमैप" to listOf("maps"), "गूगलमैप्स" to listOf("maps"),
         "सेटिंग्स" to listOf("settings"), "सेटिंग" to listOf("settings"), "सेटिंगस" to listOf("settings"),
-        "फोन" to listOf("phone", "dialer"), "डायलर" to listOf("phone", "dialer"), "डायलर" to listOf("phone", "dialer"),
+        "फोन" to listOf("phone", "dialer"), "डायलर" to listOf("phone", "dialer"),
         "मैसेज" to listOf("messages", "messaging", "sms"), "मैसेजेस" to listOf("messages", "messaging", "sms"), "एसएमएस" to listOf("messages", "messaging", "sms"),
         "कैलकुलेटर" to listOf("calculator"), "कैल्कुलेटर" to listOf("calculator"),
         "घड़ी" to listOf("clock"), "क्लॉक" to listOf("clock"), "अलार्म" to listOf("clock"),
         "कैलेंडर" to listOf("calendar"), "कॉन्टैक्ट" to listOf("contacts"), "कॉन्टैक्ट्स" to listOf("contacts"), "कांटेक्ट" to listOf("contacts"),
         "इंस्टाग्राम" to listOf("instagram"), "इंस्टा" to listOf("instagram"), "फेसबुक" to listOf("facebook"), "फ़ेसबुक" to listOf("facebook"),
-        "स्नैपचैट" to listOf("snapchat"), "टेलीग्राम" to listOf("telegram"), "स्पॉटिफाई" to listOf("spotify"), "स्पोटिफाई" to listOf("spotify"),
+        "स्नैपचैट" to listOf("snapchat"), "टेलीग्राम" to listOf("telegram"), "स्पॉटिफाई" to listOf("spotify"),
         "नेटफ्लिक्स" to listOf("netflix"), "अमेज़न" to listOf("amazon"), "अमेजन" to listOf("amazon"),
         "फ्लिपकार्ट" to listOf("flipkart"), "पेटीएम" to listOf("paytm"), "फोनपे" to listOf("phonepe"), "फोनपै" to listOf("phonepe"),
         "गूगलपे" to listOf("google pay", "gpay", "pay"), "जीपे" to listOf("google pay", "gpay", "pay"),
-        "प्लेस्टोर" to listOf("play store"), "प्लेस्टोर" to listOf("play store"), "ट्विटर" to listOf("x", "twitter"),
+        "प्लेस्टोर" to listOf("play store"), "ट्विटर" to listOf("x", "twitter"),
         "ज़ूम" to listOf("zoom"), "जूम" to listOf("zoom"), "मीट" to listOf("meet"), "गूगलमीट" to listOf("meet"),
         "फाइल" to listOf("files"), "फाइल्स" to listOf("files"), "फाइलमैनेजर" to listOf("files", "file manager", "my files"),
         "नोट्स" to listOf("notes", "keep"), "म्यूजिक" to listOf("music", "youtube music", "spotify"),
         "वीडियो" to listOf("video", "youtube"), "टॉर्च" to listOf("flashlight", "torch"),
-        "हॉटस्टार" to listOf("jiohotstar", "hotstar"), "हॉटस्टार" to listOf("jiohotstar", "hotstar"), "जियोहॉटस्टार" to listOf("jiohotstar", "hotstar"),
-        "जियोहोटस्टार" to listOf("jiohotstar", "hotstar"), "होटस्टार" to listOf("jiohotstar", "hotstar"), "जियोसिनेमा" to listOf("jiocinema", "jiohotstar"),
+        "हॉटस्टार" to listOf("jiohotstar", "hotstar"), "जियोहॉटस्टार" to listOf("jiohotstar", "hotstar"), "जियोसिनेमा" to listOf("jiocinema", "jiohotstar"),
         "प्राइम" to listOf("prime video", "amazon prime"), "प्राइमवीडियो" to listOf("prime video", "amazon prime"),
         "ज़ोमैटो" to listOf("zomato"), "जोमैटो" to listOf("zomato"), "ज़ोमेटो" to listOf("zomato"), "स्विगी" to listOf("swiggy"),
         "ओला" to listOf("ola"), "उबर" to listOf("uber"), "रैपिडो" to listOf("rapido"),
@@ -302,7 +335,6 @@ class Hands(private val app: Context) {
             wanted.firstNotNullOfOrNull { w -> apps.firstOrNull { label(it) == w } }
                 ?: wanted.firstNotNullOfOrNull { w -> apps.filter { w.length >= 3 && label(it).contains(w) }.minByOrNull { label(it).length } }
                 ?: wanted.firstNotNullOfOrNull { w -> apps.firstOrNull { w.length >= 4 && squash(it.activityInfo.packageName).contains(w) } }
-                // speech often drops or swaps a letter ("instagrm", "whatsap"): accept a close spelling
                 ?: wanted.filter { it.length >= 5 }.firstNotNullOfOrNull { w -> apps.filter { editDistance(label(it), w) <= (if (w.length >= 8) 2 else 1) }.minByOrNull { editDistance(label(it), w) } }
         if (match == null) return "No installed app matches \"$name\"."
         val intent = pm.getLaunchIntentForPackage(match.activityInfo.packageName)
@@ -391,7 +423,6 @@ class Hands(private val app: Context) {
     fun hasContactsPermission(): Boolean =
         ctx.checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
 
-    /** Returns (name, number) of the first contact whose name contains [name], or null. */
     private val KIN = listOf(
         listOf("mummy", "mom", "mama", "maa", "ammi", "mother", "मम्मी", "माँ", "मां", "माता", "अम्मी", "मॉम", "मम्मा"),
         listOf("papa", "dad", "daddy", "pita", "father", "पापा", "पिता", "डैड", "अब्बू", "abbu", "पप्पा"),
@@ -402,7 +433,6 @@ class Hands(private val app: Context) {
         listOf("husband", "pati", "पति")
     )
 
-    /** Hindi letters to rough English letters, so a spoken Hindi name can be matched with a contact saved in English (and back). */
     private fun translit(t: String): String {
         val cons = mapOf('क' to "k", 'ख' to "kh", 'ग' to "g", 'घ' to "gh", 'च' to "ch", 'छ' to "chh", 'ज' to "j", 'झ' to "jh",
             'ट' to "t", 'ठ' to "th", 'ड' to "d", 'ढ' to "dh", 'ण' to "n", 'त' to "t", 'थ' to "th", 'द' to "d", 'ध' to "dh", 'न' to "n",
@@ -422,7 +452,6 @@ class Hands(private val app: Context) {
                 val end = nx == null || !(nx in 'ऀ'..'ॿ')
                 if (nx == '्') { i += 2; continue }
                 if (nx != null && mat.containsKey(nx)) { sb.append(mat[nx]); i += 2; continue }
-                // inherent "a", dropped at the end of a word
                 if (!end) sb.append("a")
             } else if (vow.containsKey(ch)) sb.append(vow[ch])
             else if (ch == '़' || ch == '्') { }
@@ -432,7 +461,6 @@ class Hands(private val app: Context) {
         return sb.toString()
     }
 
-    /** A sound key: "Lucky", "लकी" and "Lakki" all become "lk". */
     private fun phon(t: String): String {
         var x = translit(t.lowercase()).replace(Regex("[^a-z]"), "")
         x = x.replace("ch", "C").replace("sh", "S").replace("kh", "k").replace("gh", "g").replace("ph", "f").replace("th", "t").replace("dh", "d").replace("bh", "b").replace("jh", "j")
@@ -441,7 +469,6 @@ class Hands(private val app: Context) {
         return x.replace(Regex("(.)\\1+"), "$1")
     }
 
-    /** Best matching contact for a spoken name: knows family words in both scripts, prefers exact / starred / often-called / mobile numbers. */
     fun findContact(name: String): Pair<String, String>? {
         if (name.isBlank() || !hasContactsPermission()) return null
         val n = name.trim().lowercase()
@@ -485,11 +512,8 @@ class Hands(private val app: Context) {
                     if (s > bestScore) { bestScore = s; bestName = it.getString(0); bestNum = num }
                 }
             }
-        } catch (e: Exception) {
-            // fall back to the simple search below
-        }
+        } catch (e: Exception) { }
         if (bestName != null && bestNum != null) return Pair(bestName!!, bestNum!!)
-        // sound-alike pass: "लकी" (Hindi letters) finds a contact saved as "Lucky" and the other way round
         try {
             val want = phon(name)
             if (want.length >= 2) {
@@ -531,7 +555,6 @@ class Hands(private val app: Context) {
         return null
     }
 
-    /** Calls directly when the phone-call permission is granted, otherwise opens the dialer. */
     fun callNumber(number: String): String {
         val n = number.filter { it.isDigit() || it == '+' }
         if (n.length < 3) return "Invalid number."
