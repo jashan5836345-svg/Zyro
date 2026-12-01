@@ -152,3 +152,4 @@ object Know {
         return sb.toString().take(13500)
     }
 }
+```[cite: 6]
