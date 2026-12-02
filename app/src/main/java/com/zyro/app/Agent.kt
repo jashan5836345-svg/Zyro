@@ -991,9 +991,9 @@ Rules:
             for (t in 0..2) {
                 reply = Brain.quickJson(prompt, 260, 11000, calm >= 2 && t == 0 && shot == null, shot)
                 if (reply != null) break
-                val f = Brain.lastFail
-                if (f == 401 || f == 403 || f == -1) break
-                if (f == 429) {
+                val f = Brain.lastFail.lowercase(Locale.ROOT)
+                if (f.contains("401") || f.contains("403") || f.contains("no key") || f.contains("key")) break
+                if (f.contains("429")) {
                     if (!told) { say("Gemini की limit कुछ सेकंड के लिए भरी है, थोड़ा रुककर आगे बढ़ता हूँ।"); told = true }
                     Thread.sleep(2500)
                 } else Thread.sleep(600)
@@ -1001,12 +1001,13 @@ Rules:
             }
             if (reply == null) {
                 val f = Brain.lastFail
+                val fl = f.lowercase(Locale.ROOT)
                 say(when {
-                    f == -1 -> "Gemini key नहीं मिली। Settings में key डालो।"
-                    f == 401 || f == 403 -> "Gemini की key सही नहीं है या बंद है। Settings में नई key डालो।"
-                    f == 429 -> "Gemini की free limit पूरी हो गई। एक-दो मिनट बाद फिर बोलो।"
-                    f == 0 -> "इंटरनेट नहीं चल रहा। नेट चेक करो।"
-                    else -> "Gemini से जवाब नहीं आया (error $f)। थोड़ी देर बाद फिर बोलो।"
+                    f.isBlank() || fl.contains("key") -> "Gemini key नहीं मिली या सेट नहीं है। Settings में key डालो।"
+                    fl.contains("401") || fl.contains("403") -> "Gemini की key सही नहीं है या बंद है। Settings में नई key डालो।"
+                    fl.contains("429") -> "Gemini की free limit पूरी हो गई। एक-दो मिनट बाद फिर बोलो।"
+                    fl.contains("network") || fl.contains("timeout") || fl.contains("unable to resolve") || fl.contains("connect") -> "इंटरनेट नहीं चल रहा। नेट चेक करो।"
+                    else -> "Gemini से जवाब नहीं आया (${f.ifBlank { "error" }})। थोड़ी देर बाद फिर बोलो।"
                 })
                 return
             }
