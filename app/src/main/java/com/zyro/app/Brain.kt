@@ -8,11 +8,10 @@ import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
-import java.util.Locale
 
 /**
- * Gemini + Groq brain with up-to-date default models and safe fallback.
- * Keeps compatibility with existing Brain.reply(...) and Brain.quickJson(...) calls.
+ * Gemini + Groq brain with up-to-date default models, safe fallback,
+ * and compatibility with Zyro callers (reply, quickJson, quickText, lastFail).
  */
 object Brain {
 
@@ -22,6 +21,10 @@ object Brain {
     private const val DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
     private const val FALLBACK_GEMINI_MODEL = "gemini-2.0-flash"
     private const val DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile"
+
+    @Volatile
+    var lastFail: String = ""
+        private set
 
     private fun resolveGeminiModel(): String {
         return try {
@@ -79,6 +82,7 @@ object Brain {
         val cleanPrompt = prompt.trim()
         if (cleanPrompt.isBlank()) return ""
 
+        lastFail = ""
         val systemInstruction = buildSystemPrompt(cleanPrompt)
 
         // 1. Try Gemini first if key is available
@@ -121,20 +125,26 @@ object Brain {
             if (!groqText.isNullOrBlank()) return groqText.trim()
         }
 
+        if (lastFail.isBlank()) {
+            lastFail = "No AI response"
+        }
         return "Abhi AI server se jawab nahi mil paya, thodi der baad try karein."
     }
 
-    fun quickJson(
+    fun quickText(
         prompt: String,
-        maxTokens: Int = 400,
-        maxTotalMs: Long = 12000L,
-        preferFast: Boolean = false,
+        maxTokens: Int = 300,
+        maxTotalMs: Long = 10000L,
+        preferFast: Boolean = true,
         imageBase64: String? = null
     ): String? {
         val cleanPrompt = prompt.trim()
         if (cleanPrompt.isBlank()) return null
 
-        val systemInstruction = "You are a concise assistant. Follow instructions accurately and return clean output."
+        lastFail = ""
+        val systemInstruction = "You are a concise assistant. Reply directly and clearly."
+        val timeout = maxTotalMs.toInt().coerceIn(3000, 25000)
+
         val geminiKey = resolveGeminiKey()
         if (geminiKey.isNotBlank()) {
             val model = if (preferFast) DEFAULT_GEMINI_MODEL else resolveGeminiModel()
@@ -145,7 +155,7 @@ object Brain {
                 userPrompt = cleanPrompt,
                 maxTokens = maxTokens,
                 imageBase64 = imageBase64,
-                timeoutMs = maxTotalMs.toInt().coerceIn(3000, 25000)
+                timeoutMs = timeout
             )
             if (!res.text.isNullOrBlank()) return res.text.trim()
         }
@@ -159,13 +169,32 @@ object Brain {
                     systemInstruction = systemInstruction,
                     userPrompt = cleanPrompt,
                     maxTokens = maxTokens,
-                    timeoutMs = maxTotalMs.toInt().coerceIn(3000, 25000)
+                    timeoutMs = timeout
                 )
                 if (!groqText.isNullOrBlank()) return groqText.trim()
             }
         }
 
+        if (lastFail.isBlank()) {
+            lastFail = "No quickText response"
+        }
         return null
+    }
+
+    fun quickJson(
+        prompt: String,
+        maxTokens: Int = 400,
+        maxTotalMs: Long = 12000L,
+        preferFast: Boolean = false,
+        imageBase64: String? = null
+    ): String? {
+        return quickText(
+            prompt = prompt,
+            maxTokens = maxTokens,
+            maxTotalMs = maxTotalMs,
+            preferFast = preferFast,
+            imageBase64 = imageBase64
+        )
     }
 
     private fun buildSystemPrompt(userPrompt: String): String {
@@ -240,6 +269,7 @@ object Brain {
             }.orEmpty()
 
             if (code !in 200..299) {
+                lastFail = "Gemini HTTP $code ($model)"
                 Log.w(TAG, "Gemini HTTP $code ($model): $raw")
                 return GeminiResult(text = null, notFound = code == 404)
             }
@@ -258,6 +288,7 @@ object Brain {
             val finalText = sb.toString().trim()
             if (finalText.isBlank()) GeminiResult(null) else GeminiResult(finalText)
         } catch (e: Exception) {
+            lastFail = e.message ?: "Gemini error"
             Log.e(TAG, "Gemini call failed ($model): ${e.message}", e)
             GeminiResult(null)
         } finally {
@@ -306,6 +337,7 @@ object Brain {
             }.orEmpty()
 
             if (code !in 200..299) {
+                lastFail = "Groq HTTP $code ($model)"
                 Log.w(TAG, "Groq HTTP $code ($model): $raw")
                 return null
             }
@@ -318,6 +350,7 @@ object Brain {
                 ?.trim()
                 ?.takeIf { it.isNotBlank() }
         } catch (e: Exception) {
+            lastFail = e.message ?: "Groq error"
             Log.e(TAG, "Groq call failed ($model): ${e.message}", e)
             null
         } finally {
