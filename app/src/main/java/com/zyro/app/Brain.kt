@@ -17,7 +17,6 @@ object Brain {
 
     private const val TAG = "ZyroBrain"
 
-    // Current default model names (can be overridden via Prefs if supported)
     private const val DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
     private const val FALLBACK_GEMINI_MODEL = "gemini-2.0-flash"
     private const val DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile"
@@ -64,8 +63,8 @@ object Brain {
     private fun resolveGeminiKey(): String {
         return try {
             val raw = Prefs.geminiKeysRaw
-            raw.split(Regex("[,;\n\s]+"))
-                .map { it.trim() }
+            val parts = raw.split(",", ";", "\n", " ", "\t")
+            parts.map { it.trim() }
                 .firstOrNull { it.startsWith("AIza") || it.length > 20 }
                 .orEmpty()
         } catch (_: Exception) {
@@ -85,7 +84,6 @@ object Brain {
         lastFail = ""
         val systemInstruction = buildSystemPrompt(cleanPrompt)
 
-        // 1. Try Gemini first if key is available
         val geminiKey = resolveGeminiKey()
         if (geminiKey.isNotBlank()) {
             val primaryModel = resolveGeminiModel()
@@ -112,7 +110,6 @@ object Brain {
             }
         }
 
-        // 2. Fallback to Groq if key is available
         val groqKey = resolveGroqKey()
         if (groqKey.isNotBlank()) {
             val groqText = callGroq(
