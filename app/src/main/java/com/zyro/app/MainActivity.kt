@@ -30,6 +30,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AppPlaybook.warmUp()
         assistant = Assistant.get(this)
         val bg = Color.rgb(2, 11, 18)
         window.statusBarColor = bg

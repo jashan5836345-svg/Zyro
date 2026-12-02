@@ -571,6 +571,53 @@ class Assistant private constructor(private val app: Context) {
         think(text)
     }
 
+    // ---------- Playbook Bridge ----------
+
+    private val handsBridge by lazy {
+        HandsBridge(
+            executeStep = { step, landmarks, pkg ->
+                try {
+                    val prompt = "Execute this UI step in $pkg: $step (Landmarks: ${landmarks.joinToString(", ")})"
+                    Brain.reply(hands, prompt, prompt.split(Regex("\\s+")), prompt).isNotBlank()
+                } catch (_: Exception) {
+                    false
+                }
+            },
+            pauseForUser = { reason ->
+                main.post {
+                    log("${Prefs.friendName}: $reason")
+                    state("Speaking…", OrbView.SPEAK)
+                    speakThenListen(reason)
+                }
+            }
+        )
+    }
+
+    private fun runPlaybookFast(text: String): String? {
+        return try {
+            val plan = PlaybookRunner.planFromCommand(text)
+            when (plan) {
+                is PlaybookRunner.ExecutionPlan.DirectIntent -> {
+                    if (handsBridge.executePlan(app, plan)) {
+                        "ठीक है, ${plan.appName} खोल दिया है।"
+                    } else null
+                }
+                is PlaybookRunner.ExecutionPlan.UiSteps -> {
+                    val low = text.lowercase(Locale.getDefault())
+                    val isSimpleOpen = low.startsWith("open ") || low.endsWith(" kholo") || low.endsWith(" खोलो") || low.endsWith(" open")
+                    if (isSimpleOpen && PlaybookRunner.launchApp(app, plan.packageName)) {
+                        "ठीक है, ${plan.appName} खोल दिया है।"
+                    } else {
+                        null
+                    }
+                }
+                is PlaybookRunner.ExecutionPlan.FallbackLaunch -> null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     // ---------- Thinking and speaking ----------
 
     private fun think(text: String) {
@@ -589,13 +636,18 @@ class Assistant private constructor(private val app: Context) {
                     Extras.chain(hands, text) {
                         if (!Net.online(app)) Net.OFFLINE_MSG else {
                             usedAi = true
-                            Brain.reply(hands, it, it.split(Regex("\\s+")), it)
+                            val ctx = AppPlaybook.buildContextForCommand(it)
+                            val enriched = if (ctx.isNotBlank()) "$it\n\n[APP PLAYBOOK]\n$ctx" else it
+                            Brain.reply(hands, enriched, it.split(Regex("\\s+")), enriched)
                         }
                     } ?: Local.handle(hands, text)?.also { Habit.record(text) }
+                        ?: runPlaybookFast(text)?.also { Habit.record(text) }
                         ?: run {
                             if (!Net.online(app)) Net.OFFLINE_MSG else {
                                 usedAi = true
-                                Brain.reply(hands, text, text.split(Regex("\\s+")), text)
+                                val ctx = AppPlaybook.buildContextForCommand(text)
+                                val enriched = if (ctx.isNotBlank()) "$text\n\n[APP PLAYBOOK]\n$ctx" else text
+                                Brain.reply(hands, enriched, text.split(Regex("\\s+")), enriched)
                             }
                         }
                 }
