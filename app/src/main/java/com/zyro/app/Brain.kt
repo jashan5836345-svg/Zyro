@@ -1,6 +1,6 @@
 package com.zyro.app
 
-import android.util.Base64
+import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
@@ -10,207 +10,318 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
 
+/**
+ * Gemini + Groq brain with up-to-date default models and safe fallback.
+ * Keeps compatibility with existing Brain.reply(...) and Brain.quickJson(...) calls.
+ */
 object Brain {
 
-    @Volatile
-    var lastFail: Int = 0
-        private set
+    private const val TAG = "ZyroBrain"
 
-    private val FAST_MODELS = listOf(
-        "gemini-2.5-flash-lite",
-        "gemini-2.0-flash-lite"
-    )
+    // Current default model names (can be overridden via Prefs if supported)
+    private const val DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+    private const val FALLBACK_GEMINI_MODEL = "gemini-2.0-flash"
+    private const val DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile"
 
-    private val STANDARD_MODELS = listOf(
-        "gemini-2.5-flash",
-        "gemini-2.0-flash",
-        "gemini-2.5-flash-lite"
-    )
+    private fun resolveGeminiModel(): String {
+        return try {
+            val field = Prefs::class.java.declaredFields.firstOrNull {
+                it.name.contains("geminiModel", ignoreCase = true) || it.name.contains("model", ignoreCase = true)
+            }
+            if (field != null) {
+                field.isAccessible = true
+                val raw = (field.get(Prefs) as? String)?.trim().orEmpty()
+                if (raw.isNotBlank() && !raw.contains("1.5", ignoreCase = true) && !raw.contains("pro-vision", ignoreCase = true)) {
+                    raw
+                } else {
+                    DEFAULT_GEMINI_MODEL
+                }
+            } else {
+                DEFAULT_GEMINI_MODEL
+            }
+        } catch (_: Exception) {
+            DEFAULT_GEMINI_MODEL
+        }
+    }
 
-    fun quickText(
+    private fun resolveGroqKey(): String {
+        return try {
+            val field = Prefs::class.java.declaredFields.firstOrNull {
+                it.name.contains("groq", ignoreCase = true) && it.name.contains("key", ignoreCase = true)
+            }
+            if (field != null) {
+                field.isAccessible = true
+                (field.get(Prefs) as? String)?.trim().orEmpty()
+            } else ""
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    private fun resolveGeminiKey(): String {
+        return try {
+            val raw = Prefs.geminiKeysRaw
+            raw.split(Regex("[,;\n\s]+"))
+                .map { it.trim() }
+                .firstOrNull { it.startsWith("AIza") || it.length > 20 }
+                .orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    fun reply(
+        hands: Hands,
         prompt: String,
-        maxTokens: Int = 256,
-        timeoutMs: Long = 9000L,
-        preferFast: Boolean = true
-    ): String? {
-        return callGemini(
-            prompt = prompt,
-            maxTokens = maxTokens,
-            timeoutMs = timeoutMs,
-            preferFast = preferFast,
-            jsonOnly = false,
-            imageBase64 = null
-        )
+        tokens: List<String>,
+        rawText: String
+    ): String {
+        val cleanPrompt = prompt.trim()
+        if (cleanPrompt.isBlank()) return ""
+
+        val systemInstruction = buildSystemPrompt(cleanPrompt)
+
+        // 1. Try Gemini first if key is available
+        val geminiKey = resolveGeminiKey()
+        if (geminiKey.isNotBlank()) {
+            val primaryModel = resolveGeminiModel()
+            val geminiRes = callGemini(
+                apiKey = geminiKey,
+                model = primaryModel,
+                systemInstruction = systemInstruction,
+                userPrompt = cleanPrompt,
+                maxTokens = 512,
+                imageBase64 = null
+            )
+            if (geminiRes.text != null) return geminiRes.text.trim()
+
+            if (geminiRes.notFound && primaryModel != FALLBACK_GEMINI_MODEL) {
+                val retryRes = callGemini(
+                    apiKey = geminiKey,
+                    model = FALLBACK_GEMINI_MODEL,
+                    systemInstruction = systemInstruction,
+                    userPrompt = cleanPrompt,
+                    maxTokens = 512,
+                    imageBase64 = null
+                )
+                if (retryRes.text != null) return retryRes.text.trim()
+            }
+        }
+
+        // 2. Fallback to Groq if key is available
+        val groqKey = resolveGroqKey()
+        if (groqKey.isNotBlank()) {
+            val groqText = callGroq(
+                apiKey = groqKey,
+                model = DEFAULT_GROQ_MODEL,
+                systemInstruction = systemInstruction,
+                userPrompt = cleanPrompt,
+                maxTokens = 512
+            )
+            if (!groqText.isNullOrBlank()) return groqText.trim()
+        }
+
+        return "Abhi AI server se jawab nahi mil paya, thodi der baad try karein."
     }
 
     fun quickJson(
         prompt: String,
-        maxTokens: Int = 260,
-        maxTotalMs: Long = 11000L,
+        maxTokens: Int = 400,
+        maxTotalMs: Long = 12000L,
         preferFast: Boolean = false,
         imageBase64: String? = null
     ): String? {
-        return callGemini(
-            prompt = prompt,
-            maxTokens = maxTokens,
-            timeoutMs = maxTotalMs,
-            preferFast = preferFast,
-            jsonOnly = true,
-            imageBase64 = imageBase64
-        )
-    }
+        val cleanPrompt = prompt.trim()
+        if (cleanPrompt.isBlank()) return null
 
-    private fun callGemini(
-        prompt: String,
-        maxTokens: Int,
-        timeoutMs: Long,
-        preferFast: Boolean,
-        jsonOnly: Boolean,
-        imageBase64: String?
-    ): String? {
-        val key = Prefs.geminiKey.trim()
-        if (key.isEmpty()) {
-            lastFail = -1
-            return null
-        }
-
-        val models = if (preferFast && imageBase64 == null) FAST_MODELS else STANDARD_MODELS
-        val deadline = System.currentTimeMillis() + timeoutMs.coerceIn(2500L, 16000L)
-        lastFail = 0
-
-        for (model in models) {
-            val remaining = deadline - System.currentTimeMillis()
-            if (remaining < 1200L) break
-            val perCallTimeout = remaining.coerceAtMost(8500L).toInt().coerceAtLeast(1200)
-            val res = requestModel(
-                apiKey = key,
+        val systemInstruction = "You are a concise assistant. Follow instructions accurately and return clean output."
+        val geminiKey = resolveGeminiKey()
+        if (geminiKey.isNotBlank()) {
+            val model = if (preferFast) DEFAULT_GEMINI_MODEL else resolveGeminiModel()
+            val res = callGemini(
+                apiKey = geminiKey,
                 model = model,
-                prompt = prompt,
+                systemInstruction = systemInstruction,
+                userPrompt = cleanPrompt,
                 maxTokens = maxTokens,
-                timeoutMs = perCallTimeout,
-                jsonOnly = jsonOnly,
-                imageBase64 = imageBase64
+                imageBase64 = imageBase64,
+                timeoutMs = maxTotalMs.toInt().coerceIn(3000, 25000)
             )
-            if (res != null) return res
-            if (lastFail == 401 || lastFail == 403 || lastFail == -1) break
+            if (!res.text.isNullOrBlank()) return res.text.trim()
         }
+
+        if (imageBase64.isNullOrBlank()) {
+            val groqKey = resolveGroqKey()
+            if (groqKey.isNotBlank()) {
+                val groqText = callGroq(
+                    apiKey = groqKey,
+                    model = DEFAULT_GROQ_MODEL,
+                    systemInstruction = systemInstruction,
+                    userPrompt = cleanPrompt,
+                    maxTokens = maxTokens,
+                    timeoutMs = maxTotalMs.toInt().coerceIn(3000, 25000)
+                )
+                if (!groqText.isNullOrBlank()) return groqText.trim()
+            }
+        }
+
         return null
     }
 
-    private fun requestModel(
+    private fun buildSystemPrompt(userPrompt: String): String {
+        val name = try { Prefs.friendName.ifBlank { "Zyro" } } catch (_: Exception) { "Zyro" }
+        val langHint = if (userPrompt.any { it.code in 0x0900..0x097F }) {
+            "Reply naturally in clear Hindi/Hinglish matching the user."
+        } else {
+            "Reply clearly and concisely in Hindi/Hinglish or English matching the user."
+        }
+        return "You are $name, an Android voice & screen assistant for Zyro. $langHint Keep responses crisp, helpful, and easy to speak aloud."
+    }
+
+    private data class GeminiResult(
+        val text: String?,
+        val notFound: Boolean = false
+    )
+
+    private fun callGemini(
         apiKey: String,
         model: String,
-        prompt: String,
+        systemInstruction: String,
+        userPrompt: String,
         maxTokens: Int,
-        timeoutMs: Int,
-        jsonOnly: Boolean,
-        imageBase64: String?
-    ): String? {
+        imageBase64: String?,
+        timeoutMs: Int = 15000
+    ): GeminiResult {
         var conn: HttpURLConnection? = null
         return try {
             val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey")
             conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = minOf(timeoutMs, 5000)
+                connectTimeout = timeoutMs
                 readTimeout = timeoutMs
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
             }
 
             val parts = JSONArray().apply {
+                put(JSONObject().put("text", userPrompt))
                 if (!imageBase64.isNullOrBlank()) {
-                    val cleanB64 = imageBase64.substringAfter("base64,", imageBase64).trim()
-                    if (cleanB64.isNotEmpty()) {
-                        try {
-                            Base64.decode(cleanB64, Base64.DEFAULT)
-                            put(
-                                JSONObject().put(
-                                    "inlineData",
-                                    JSONObject()
-                                        .put("mimeType", "image/jpeg")
-                                        .put("data", cleanB64)
-                                )
-                            )
-                        } catch (_: Exception) {
-                        }
-                    }
+                    put(
+                        JSONObject().put(
+                            "inlineData",
+                            JSONObject()
+                                .put("mimeType", "image/jpeg")
+                                .put("data", imageBase64)
+                        )
+                    )
                 }
-                put(JSONObject().put("text", prompt))
             }
 
-            val genConfig = JSONObject()
-                .put("maxOutputTokens", maxTokens)
-                .put("temperature", 0.2)
-            if (jsonOnly) {
-                genConfig.put("responseMimeType", "application/json")
+            val body = JSONObject().apply {
+                put(
+                    "systemInstruction",
+                    JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemInstruction)))
+                )
+                put("contents", JSONArray().put(JSONObject().put("parts", parts)))
+                put(
+                    "generationConfig",
+                    JSONObject()
+                        .put("maxOutputTokens", maxTokens)
+                        .put("temperature", 0.4)
+                )
             }
 
-            val body = JSONObject()
-                .put("contents", JSONArray().put(JSONObject().put("parts", parts)))
-                .put("generationConfig", genConfig)
-                .toString()
-
-            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
-                writer.write(body)
-                writer.flush()
-            }
+            OutputStreamWriter(conn.outputStream, "UTF-8").use { it.write(body.toString()) }
 
             val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val raw = stream?.let { s ->
+                BufferedReader(InputStreamReader(s, "UTF-8")).use { it.readText() }
+            }.orEmpty()
+
             if (code !in 200..299) {
-                lastFail = code
-                null
-            } else {
-                val raw = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
-                extractText(raw)
+                Log.w(TAG, "Gemini HTTP $code ($model): $raw")
+                return GeminiResult(text = null, notFound = code == 404)
             }
-        } catch (_: java.net.SocketTimeoutException) {
-            lastFail = 408
-            null
-        } catch (_: Exception) {
-            if (lastFail == 0) lastFail = 0
+
+            val json = JSONObject(raw)
+            val candidates = json.optJSONArray("candidates") ?: return GeminiResult(null)
+            if (candidates.length() == 0) return GeminiResult(null)
+            val content = candidates.optJSONObject(0)?.optJSONObject("content") ?: return GeminiResult(null)
+            val respParts = content.optJSONArray("parts") ?: return GeminiResult(null)
+
+            val sb = StringBuilder()
+            for (i in 0 until respParts.length()) {
+                val t = respParts.optJSONObject(i)?.optString("text", "").orEmpty()
+                if (t.isNotBlank()) sb.append(t)
+            }
+            val finalText = sb.toString().trim()
+            if (finalText.isBlank()) GeminiResult(null) else GeminiResult(finalText)
+        } catch (e: Exception) {
+            Log.e(TAG, "Gemini call failed ($model): ${e.message}", e)
+            GeminiResult(null)
+        } finally {
+            try { conn?.disconnect() } catch (_: Exception) { }
+        }
+    }
+
+    private fun callGroq(
+        apiKey: String,
+        model: String,
+        systemInstruction: String,
+        userPrompt: String,
+        maxTokens: Int,
+        timeoutMs: Int = 12000
+    ): String? {
+        var conn: HttpURLConnection? = null
+        return try {
+            val url = URL("https://api.groq.com/openai/v1/chat/completions")
+            conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = timeoutMs
+                readTimeout = timeoutMs
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                setRequestProperty("Authorization", "Bearer $apiKey")
+            }
+
+            val messages = JSONArray().apply {
+                put(JSONObject().put("role", "system").put("content", systemInstruction))
+                put(JSONObject().put("role", "user").put("content", userPrompt))
+            }
+
+            val body = JSONObject().apply {
+                put("model", model)
+                put("messages", messages)
+                put("max_tokens", maxTokens)
+                put("temperature", 0.4)
+            }
+
+            OutputStreamWriter(conn.outputStream, "UTF-8").use { it.write(body.toString()) }
+
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val raw = stream?.let { s ->
+                BufferedReader(InputStreamReader(s, "UTF-8")).use { it.readText() }
+            }.orEmpty()
+
+            if (code !in 200..299) {
+                Log.w(TAG, "Groq HTTP $code ($model): $raw")
+                return null
+            }
+
+            val choices = JSONObject(raw).optJSONArray("choices") ?: return null
+            if (choices.length() == 0) return null
+            choices.optJSONObject(0)
+                ?.optJSONObject("message")
+                ?.optString("content", "")
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
+        } catch (e: Exception) {
+            Log.e(TAG, "Groq call failed ($model): ${e.message}", e)
             null
         } finally {
-            try {
-                conn?.disconnect()
-            } catch (_: Exception) {
-            }
+            try { conn?.disconnect() } catch (_: Exception) { }
         }
-    }
-
-    private fun extractText(rawJson: String): String? {
-        return try {
-            val root = JSONObject(rawJson)
-            val candidates = root.optJSONArray("candidates") ?: return null
-            if (candidates.length() == 0) return null
-            val content = candidates.optJSONObject(0)?.optJSONObject("content") ?: return null
-            val parts = content.optJSONArray("parts") ?: return null
-            val sb = StringBuilder()
-            for (i in 0 until parts.length()) {
-                val t = parts.optJSONObject(i)?.optString("text", "") ?: ""
-                if (t.isNotEmpty()) sb.append(t)
-            }
-            val out = sb.toString().trim()
-            if (out.isEmpty()) null else out
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    fun reply(
-        hands: Hands,
-        text: String,
-        words: List<String>,
-        raw: String
-    ): String {
-        val clean = text.trim()
-        if (clean.isEmpty()) return "जी, बोलिए?"
-        val lower = clean.lowercase(Locale.ROOT)
-        if (lower == "ping" || lower == "test") return "सब ठीक चल रहा है।"
-        return quickText(
-            prompt = "Reply briefly and helpfully in the same language (Hindi/Hinglish/English) as the user: \"$raw\"",
-            maxTokens = 140,
-            timeoutMs = 7500L,
-            preferFast = true
-        ) ?: "अभी जवाब लेने में थोड़ी दिक्कत आ रही है, कृपया दोबारा बोलें।"
     }
 }
