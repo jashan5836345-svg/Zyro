@@ -31,6 +31,7 @@ import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarkerResult
+import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.PI
@@ -170,7 +171,7 @@ object AirControl {
                     walk(root, 0)
                 }
                 targets = out
-            } catch (e: Exception) {
+            } catch (_: Exception) {
             } finally {
                 scanBusy.set(false)
             }
@@ -277,7 +278,7 @@ object AirControl {
                         val off = s * 14f * d
                         val lit = if (scrollDir == s) 1f else 0.45f
                         p.alpha = (255 * lit).toInt()
-                        c.drawLine(x - a, y + off + s * a * 0.1f - s * 0f, x, y + off - s * a * 0.9f, p)
+                        c.drawLine(x - a, y + off + s * a * 0.1f, x, y + off - s * a * 0.9f, p)
                         c.drawLine(x, y + off - s * a * 0.9f, x + a, y + off + s * a * 0.1f, p)
                     }
                 }
@@ -324,12 +325,13 @@ object AirControl {
     @Volatile private var gain = 1.0f
 
     fun handle(ctx: Context, hands: Hands, t: String): String? {
-        if (running && (t.contains(Local.strip("cursor")) || t.contains(Local.strip("कर्सर")))) {
-            if (listOf("tez", "तेज़", "तेज", "fast", "badhao", "बढ़ाओ").any { t.contains(Local.strip(it)) }) { gain = (gain * 1.25f).coerceAtMost(2.2f); Prefs.airGain = gain; return "कर्सर तेज़ कर दिया।" }
-            if (listOf("dheema", "धीमा", "slow", "kam", "कम").any { t.contains(Local.strip(it)) }) { gain = (gain / 1.25f).coerceAtLeast(0.5f); Prefs.airGain = gain; return "कर्सर धीमा कर दिया।" }
+        val tl = t.lowercase(Locale.ROOT)
+        if (running && (tl.contains(Local.strip("cursor")) || tl.contains(Local.strip("कर्सर")))) {
+            if (listOf("tez", "तेज़", "तेज", "fast", "badhao", "बढ़ाओ").any { tl.contains(Local.strip(it)) }) { gain = (gain * 1.25f).coerceAtMost(2.2f); Prefs.airGain = gain; return "कर्सर तेज़ कर दिया।" }
+            if (listOf("dheema", "धीमा", "slow", "kam", "कम").any { tl.contains(Local.strip(it)) }) { gain = (gain / 1.25f).coerceAtLeast(0.5f); Prefs.airGain = gain; return "कर्सर धीमा कर दिया।" }
         }
-        if (TRIGGERS.none { t.contains(Local.strip(it)) }) return null
-        return if (STOPS.any { t.contains(Local.strip(it)) }) stop() else start(ctx, hands)
+        if (TRIGGERS.none { tl.contains(Local.strip(it)) }) return null
+        return if (STOPS.any { tl.contains(Local.strip(it)) }) stop() else start(ctx, hands)
     }
 
     // ---------------------------------------------------------------- start and stop
@@ -345,7 +347,7 @@ object AirControl {
             return "Settings में 'Allow display over other apps' चालू कर दो, ताकि स्क्रीन पर कर्सर दिख सके।"
         }
         if (hands.service == null) return "पहले Accessibility में Zyro चालू करो, उसी से मैं टैप और स्क्रॉल कर पाऊँगा।"
-        val hasModel = try { app.assets.open(MODEL).use { true } } catch (e: Exception) { false }
+        val hasModel = try { app.assets.open(MODEL).use { true } } catch (_: Exception) { false }
         if (!hasModel) return "हाथ पहचानने वाली मॉडल फ़ाइल ऐप में नहीं है। ऐप को GitHub से दोबारा बनाओ, बिल्ड के समय वह अपने आप डाउनलोड होती है।"
         appCtx = app
         handsRef = hands
@@ -366,7 +368,7 @@ object AirControl {
                 landmarker = HandLandmarker.createFromOptions(app, opts)
                 main.post { showCursor(app) }
                 openCamera(app)
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 running = false
                 Assistant.get(app).announce("हाथ के इशारे शुरू नहीं हो पाए।")
                 cleanup()
@@ -400,18 +402,18 @@ object AirControl {
     }
 
     private fun cleanup() {
-        try { session?.close() } catch (e: Exception) { /* ignore */ }
-        try { camera?.close() } catch (e: Exception) { /* ignore */ }
-        try { reader?.close() } catch (e: Exception) { /* ignore */ }
-        try { landmarker?.close() } catch (e: Exception) { /* ignore */ }
+        try { session?.close() } catch (_: Exception) { }
+        try { camera?.close() } catch (_: Exception) { }
+        try { reader?.close() } catch (_: Exception) { }
+        try { landmarker?.close() } catch (_: Exception) { }
         session = null
         camera = null
         reader = null
         landmarker = null
-        try { thread?.quitSafely() } catch (e: Exception) { /* ignore */ }
+        try { thread?.quitSafely() } catch (_: Exception) { }
         thread = null
         main.post {
-            try { overlay?.let { wm?.removeView(it) } } catch (e: Exception) { /* ignore */ }
+            try { overlay?.let { wm?.removeView(it) } } catch (_: Exception) { }
             overlay = null
         }
     }
@@ -437,7 +439,7 @@ object AirControl {
             )
             w.addView(v, lp)
             overlay = v
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             // gestures still work without the drawn cursor
         }
     }
@@ -491,7 +493,7 @@ object AirControl {
                                     val req = cam.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
                                     req.addTarget(r.surface)
                                     s.setRepeatingRequest(req.build(), null, h)
-                                } catch (e: Exception) {
+                                } catch (_: Exception) {
                                     running = false
                                     cleanup()
                                 }
@@ -502,7 +504,7 @@ object AirControl {
                                 cleanup()
                             }
                         }, h)
-                    } catch (e: Exception) {
+                    } catch (_: Exception) {
                         running = false
                         cleanup()
                     }
@@ -519,7 +521,7 @@ object AirControl {
                     cleanup()
                 }
             }, h)
-        } catch (e: SecurityException) {
+        } catch (_: SecurityException) {
             running = false
             cleanup()
         }
@@ -552,24 +554,29 @@ object AirControl {
         val m = Matrix()
         m.postRotate(sensorOrientation.toFloat())
         m.postScale(-1f, 1f) // mirror, like a selfie: hand right = cursor right
-        return Bitmap.createBitmap(raw, 0, 0, w, h, m, true)
+        return try {
+            Bitmap.createBitmap(raw, 0, 0, w, h, m, true)
+        } finally {
+            raw.recycle()
+        }
     }
 
     private fun onFrame(rd: ImageReader) {
-        val img = try { rd.acquireLatestImage() } catch (e: Exception) { null } ?: return
+        val img = try { rd.acquireLatestImage() } catch (_: Exception) { null } ?: return
         if (!running || !inFlight.compareAndSet(false, true)) {
             img.close()
             return
         }
-        val bmp = try { toBitmap(img) } catch (e: Exception) { null } finally { img.close() }
+        val bmp = try { toBitmap(img) } catch (_: Exception) { null } finally { img.close() }
         val lm = landmarker
         if (bmp == null || lm == null) {
+            bmp?.recycle()
             inFlight.set(false)
             return
         }
         try {
             lm.detectAsync(BitmapImageBuilder(bmp).build(), SystemClock.uptimeMillis())
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             inFlight.set(false)
         }
     }
@@ -588,7 +595,7 @@ object AirControl {
         lastHandAt = now
         val x = FloatArray(21) { pts[it].x() }
         val y = FloatArray(21) { pts[it].y() }
-        try { process(x, y, now) } catch (e: Exception) { /* skip a bad frame */ }
+        try { process(x, y, now) } catch (_: Exception) { /* skip a bad frame */ }
     }
 
     private fun handLost(now: Long) {
@@ -620,7 +627,7 @@ object AirControl {
         try {
             val v = appCtx?.getSystemService(Context.VIBRATOR_SERVICE) as? android.os.Vibrator ?: return
             v.vibrate(android.os.VibrationEffect.createOneShot(ms, if (ms >= 25) 200 else 70))
-        } catch (e: Exception) { /* no vibrator */ }
+        } catch (_: Exception) { /* no vibrator */ }
     }
 
     private fun d(ax: Float, ay: Float, bx: Float, by: Float) = hypot((ax - bx).toDouble(), (ay - by).toDouble()).toFloat()
@@ -643,11 +650,11 @@ object AirControl {
         val pd = d(x[4], y[4], x[8], y[8]) / palmLen
         val others = (if (mid) 1 else 0) + (if (ring) 1 else 0) + (if (pinky) 1 else 0)
         // learn this user's relaxed thumb-index gap while the hand is open, so the pinch threshold fits their hand
-        if (openPd == -2f) openPd = try { Prefs.airOpen } catch (e: Exception) { -1f }
+        if (openPd == -2f) openPd = try { Prefs.airOpen } catch (_: Exception) { -1f }
         if (stable == OPEN && n >= 3) {
             openPd = if (openPd < 0f) pd else openPd * 0.97f + pd * 0.03f
             val nowMs = SystemClock.uptimeMillis()
-            if (nowMs - openSaved > 8000) { openSaved = nowMs; try { Prefs.airOpen = openPd } catch (e: Exception) { } }
+            if (nowMs - openSaved > 8000) { openSaved = nowMs; try { Prefs.airOpen = openPd } catch (_: Exception) { } }
         }
         val enterPd = if (openPd > 0f) (openPd * 0.26f).coerceIn(0.24f, 0.40f) else 0.34f
         val pinchNow = others >= 2 && (if (stable == PINCH) pd < enterPd * 1.6f else pd < enterPd)
@@ -814,7 +821,7 @@ object AirControl {
 
     /** Finds the real button under (or near) the cursor so that small buttons are easy to hit. */
     private fun snap(hands: Hands, x: Int, y: Int): IntArray {
-        val root = try { hands.service?.rootInActiveWindow } catch (e: Exception) { null } ?: return intArrayOf(x, y)
+        val root = try { hands.service?.rootInActiveWindow } catch (_: Exception) { null } ?: return intArrayOf(x, y)
         val r = Rect()
         var bestScore = Float.MAX_VALUE
         var bx = x
@@ -842,7 +849,7 @@ object AirControl {
             }
             for (i in 0 until n.childCount) walk(n.getChild(i), depth + 1)
         }
-        try { walk(root, 0) } catch (e: Exception) { /* use the plain point */ }
+        try { walk(root, 0) } catch (_: Exception) { /* use the plain point */ }
         return intArrayOf(bx, by)
     }
 
@@ -851,7 +858,7 @@ object AirControl {
         actions.execute {
             try {
                 block()
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 // ignore a failed gesture
             } finally {
                 actionBusy.set(false)
