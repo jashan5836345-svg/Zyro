@@ -1,123 +1,172 @@
 package com.zyro.app
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.util.Log
+
 /**
- * What Zyro should know about the other apps on this phone (a vivo phone): Play Store, V-Appstore, Phone and Contacts,
- * Messages, Calendar, Clock, Camera, Albums and Google Photos, Music, video players, Chrome and the vivo Browser, the Google app,
- * Gmail and Email, Drive, Maps, Meet, Google TV, Notes, Recorder, Settings, File Manager, Weather, Calculator, FM Radio,
- * i Manager, Themes, vivoCloud, Compass, Super Volume, ShareChat, PDF reader, Trim Video, Video Maker, file-transfer apps and the Claude app.
- * YouTube, Instagram and WhatsApp have their own files. An app is picked by its package name (the app on screen) or by its
- * name in the task, and only the best two are returned, so the prompt stays small. Labels differ by version: trust the screen.
+ * Central skill definition for Zyro's device and app automation capabilities.
+ */
+data class AppSkill(
+    val id: String,
+    val name: String,
+    val targetApp: String,
+    val description: String,
+    val aliases: List<String>,
+    val action: suspend (Context, Map<String, String>) -> SkillResult
+)
+
+data class SkillResult(
+    val success: Boolean,
+    val message: String,
+    val data: Map<String, Any> = emptyMap()
+)
+
+/**
+ * Registry of available app skills that Zyro can match from voice/text intents
+ * and execute cleanly.
  */
 object AppSkills {
 
-    private class App(val pkgs: List<String>, val names: List<String>, val text: String)
+    private const val TAG = "AppSkills"
 
-    private const val RULES = "PHONE APP RULES: Labels differ by app version, language and phone: read the real labels on screen first and trust them over this text. NEVER send, buy, pay, install, uninstall, delete, share, post, start a call or a recording, join a meeting, or change security, privacy or account settings unless the user clearly asked for exactly that. Never read out or type OTPs, passwords, PINs or card numbers. Ads, offers and pop-ups: close them, never accept. If the app or item is not found, say so instead of picking something similar."
+    private val registry = mutableMapOf<String, AppSkill>()
 
-    private val APPS: List<App> = listOf(
-        App(listOf("com.android.vending"), listOf("play store", "playstore", "प्ले स्टोर", "app install", "app update", "uninstall"),
-            "PLAY STORE: the search bar on top ('Search apps & games') > type > tap the result > the green Install button (it becomes Open); Update shows when a new version exists; Uninstall is also on the app page. Bottom tabs: Games, Apps, Search, Books (differs by version). Profile photo (top right) > Manage apps & device > Updates available > Update all; also Payment methods, Settings, Play Protect. A price instead of Install means a paid app: NEVER buy, never enter a card or UPI PIN, never accept 'subscribe' or 'free trial'. Check the developer name to avoid fake copies, and say what is being installed before pressing Install."),
-        App(listOf("com.bbk.appstore"), listOf("v-appstore", "vappstore", "v appstore", "vivo store", "वी ऐपस्टोर"),
-            "V-APPSTORE (vivo's own store): bottom tabs Recommend, Games, Apps (categories), Manage or Me. Search box on top. An app page has a green Install or Update button; the Manage tab lists pending updates (Update all). It pushes promoted apps, coupons and banners: ignore them and press Back. Prefer the Play Store; install here only if the user asked."),
-        App(listOf("com.android.contacts", "com.android.dialer", "com.android.incallui", "com.google.android.dialer", "com.vivo.contacts"),
-            listOf("phone app", "dialer", "डायलर", "contacts", "contact", "कॉन्टैक्ट", "number save", "missed call", "call log", "call history"),
-            "PHONE AND CONTACTS (vivo): Phone has Recents (the call log), Contacts and a keypad (the grid icon at the bottom opens the dial pad); the green round button places the call: NEVER tap it unless the user asked to call, and say whom you are calling. Search: the box on top ('Search contacts') > type the name > tap the row (read the number if two people match). In a call: Mute, Speaker, Keypad, Hold, red End. Missed calls are red in Recents. Add: Contacts > + (Create new contact) > Name, Phone > tick or Save. Edit: open the contact > pencil > change > Save. Favourite = the star. Delete contact: ⋮ > Delete (ask first). Block: open the number > ⋮ > Block or Add to blacklist. Never dial emergency numbers (112, 100, 102) as a test."),
-        App(listOf("com.android.mms", "com.google.android.apps.messaging", "com.vivo.mms"), listOf("messages", "sms", "message app", "text message", "मैसेज ऐप"),
-            "MESSAGES (SMS): the list shows conversations newest first with an unread badge; a search icon on top; new message = the + or pencil button (bottom right or in the top bar). Compose: 'To' (type a name or number, tap the suggestion) > the box 'Text message' > the Send arrow; check the number and text before sending. Long-press a conversation to select it: the bin deletes (ask first), the pin keeps it on top. OTPs and bank alerts arrive here: NEVER read an OTP, PIN or card number aloud or forward it unless the user asked for that exact message. Spam and promotion filters are in ⋮. No mass texts and no premium-rate numbers."),
-        App(listOf("com.bbk.calendar", "com.google.android.calendar"), listOf("calendar", "कैलेंडर", "add event", "event banao", "appointment"),
-            "CALENDAR: month view with dots on busy days; tap a day to list its events; the + button (Create event) opens the form: Title, Date, Start and End time, All day switch, Repeat, Reminder, Location, Notes, then Save or the tick. Open an event to Edit (pencil) or Delete (bin: ask first). Views Month, Week, Day, Schedule are in the menu or the title. 'Today' returns to today. Holidays and birthdays are separate calendars in the menu. Say the date and time back to the user before saving."),
-        App(listOf("com.android.bbkclock", "deskclock", "com.vivo.clock"), listOf("clock", "alarm", "अलार्म", "timer", "stopwatch", "घड़ी"),
-            "CLOCK (vivo): tabs at the bottom: Alarm, World clock, Timer, Stopwatch. Alarm: + (add) > scroll the hour and minute wheels or tap the digits > Repeat days > Label > Save or OK; the round switch turns an alarm on or off; long-press to delete (ask first). Timer: type the digits on the keypad then Start; Pause and Reset sit in the same place. Stopwatch: Start, Lap, Stop, Reset. World clock: + > search a city. Check AM/PM before saving an alarm and say the time back."),
-        App(listOf("com.android.camera"), listOf("camera", "कैमरा", "selfie", "photo kheench", "photo lo", "video record"),
-            "CAMERA (vivo): modes are swiped along the bottom (Photo, Video, Portrait, Night, Pano, More). The big round button takes the photo, or starts and stops a video; the small round icon beside it opens the last picture; the circular-arrows icon switches front and back camera; top icons are flash, HDR or AI, timer, filters and settings (gear). Tap the screen to focus; pinch or use the slider to zoom. Do not photograph or film people or private things unless the user asked. A video keeps recording until the same button is pressed again."),
-        App(listOf("gallery", "com.android.gallery3d", "com.vivo.gallery", "photos"), listOf("albums", "album", "gallery", "गैलरी", "photos", "फोटो देखो", "google photos"),
-            "ALBUMS/GALLERY AND GOOGLE PHOTOS: Albums (vivo) has Photos and Albums tabs; photos are newest first; tap one to open, swipe sideways for the next; the bottom bar has Share, Edit, Favourite and Delete (bin): NEVER delete or empty the recycle bin unless asked. Select many: long-press one photo, then tap the others. Share: select > Share > choose the app > pick the person and send only when the user confirmed. Videos show a play triangle. Google Photos: tabs Photos, Search, Library; the cloud icon shows backup state; 'Free up space' deletes local copies: never tap it unasked. Search by words like 'beach' or a person's name. Edit: open the photo > Edit (sliders) > Save or Save copy."),
-        App(listOf("com.android.bbkmusic"), listOf("music", "म्यूज़िक", "song", "गाना", "playlist", "gaana"),
-            "MUSIC (vivo local player): tabs Songs, Artists, Albums, Folders or Playlists; the magnifier on top searches the files on the phone; tap a song to play; the bottom mini-player opens the full screen with Previous, Play/Pause, Next, Shuffle or Repeat, the queue list and a heart for favourites. It plays only files stored on the phone: for online songs use YouTube or an installed music app. Volume = the side keys."),
-        App(listOf("com.mxtech", "com.android.videoplayer", "com.vivo.video", "com.android.bbkvideo"), listOf("mx player", "mxplayer", "video player", "वीडियो प्लेयर", "video app"),
-            "VIDEO PLAYERS (vivo Video and MX Player): the list shows folders or videos; tap a video to play. While playing tap the screen once to show the controls: play/pause, the seek bar, previous/next, lock (padlock), rotate, and the ⋮ menu (subtitles, audio track, speed, decoder, A-B repeat). MX Player gestures: swipe left or right to seek, up or down on the left half for brightness and on the right half for volume, pinch to zoom, double-tap left or right to jump 10 seconds. Green picture or no sound: ⋮ > Decoder > switch HW, HW+ or SW. Back returns to the list. Delete a video only when asked."),
-        App(listOf("com.android.chrome"), listOf("chrome", "क्रोम", "google chrome"),
-            "CHROME: the address bar on top ('Search or type web address'): tap, type, press Go. The tab counter (a square with a number) lists all tabs; the + there opens a new one. ⋮ menu (top right): New tab, New Incognito tab, History, Downloads, Bookmarks, Recent tabs, Share, Find in page, Translate, Add to Home screen, Desktop site (checkbox), Settings; the star in ⋮ bookmarks the page. Clear data: ⋮ > Settings > Privacy and security > Clear browsing data (ask first). Download: long-press a link or image > Download link or image, or the page's own Download button; finished files are in ⋮ > Downloads. 'Allow notifications' pop-ups: Block. 'Sign in to Chrome': No thanks unless asked. Saved passwords (Settings > Password Manager): never read or copy them. Long pages need scrolling."),
-        App(listOf("com.vivo.browser", "com.android.browser"), listOf("browser", "ब्राउज़र", "vivo browser"),
-            "VIVO BROWSER: the address or search box on top; a bottom bar with Back, Forward, Menu, Tabs (a numbered box) and Home. Menu: Bookmarks, History, Downloads, Night mode, No-image mode, Desktop version, Share, Refresh, Settings. Its start page shows news and ads: ignore them and never tap 'Download' or 'Install' banners. For safer browsing prefer Chrome."),
-        App(listOf("com.google.android.googlequicksearchbox"), listOf("google app", "गूगल ऐप", "discover", "google lens", "lens", "google assistant", "ok google"),
-            "GOOGLE APP: the search box on top ('Search or type URL'): type, or tap the mic to speak; the camera icon is Google Lens (point at text, a plant or a product; tabs Translate, Search, Homework). Below is the Discover news feed (tap a card to read; ⋮ on a card > Not interested). A results page has tabs All, Images, Videos, News, Shopping, Maps, More; Tools holds Time and Language. Profile photo (top right) > Settings, Search history (deleting activity: ask first), Language. Assistant: the coloured dots icon, or 'Hey Google' if it is on."),
-        App(listOf("com.google.android.gm"), listOf("gmail", "जीमेल", "email bhejo"),
-            "GMAIL: the list shows mails newest first (bold = unread); the bar on top ('Search in mail', the avatar at its right switches accounts); the three-line menu opens labels (Inbox, Starred, Snoozed, Sent, Drafts, Spam, Trash, All mail). Compose: the pencil 'Compose' button at the bottom right > To (type a name or address, tap the suggestion) > Subject > the body > the paper-plane Send at the top: check To, Subject and body first and never send words the user did not give or approve. Open a mail: icons for Archive, Delete (bin), Mark unread, Move; Reply (arrow); Reply all and Forward are in ⋮. Swipe a row to archive. Attach: the paperclip in compose. 'Undo' shows for a few seconds after Send. Mails often hold OTPs and bank details: never read them out unless asked. Unsubscribe: ask first."),
-        App(listOf("com.android.email", "com.vivo.email"), listOf("email app", "ईमेल ऐप", "vivo email"),
-            "EMAIL (vivo): accounts and folders are in the three-line menu at the top left; the list shows messages; the compose button is a pencil or + (To, Cc/Bcc, Subject, body, then the Send arrow or tick); the badge on the app icon counts unread mail in all accounts. Same rules as Gmail: never send, delete or empty a folder without a clear instruction."),
-        App(listOf("com.google.android.apps.docs"), listOf("google drive", "drive", "ड्राइव", "upload file", "google docs", "sheets"),
-            "GOOGLE DRIVE: bottom tabs Home, Starred, Shared, Files. The coloured + (New): Folder, Upload, Scan, Google Docs, Sheets, Slides. The search bar on top ('Search in Drive'). A file row has ⋮: Share (changes who can see it: NEVER pick 'Anyone with the link' or add people unless asked), Send a copy, Download, Make available offline, Rename, Move, Add to Starred, Remove (goes to Trash: ask first). Storage: three-line menu > Storage. Upload: + > Upload > choose in the file picker."),
-        App(listOf("com.google.android.apps.maps"), listOf("google maps", "maps", "मैप्स", "navigate", "directions", "रास्ता", "route", "nearby"),
-            "GOOGLE MAPS: the search box on top ('Search here'); chips below (Restaurants, Petrol, ATMs, Hotels) show nearby places. Tap a result: its card has Directions (blue), Start, Call, Save, Share. Directions: the transport row (car, transit, walk, auto or ride, bike), 'Your location' as the start, then Start begins voice navigation; Options or Route options avoid tolls and highways. Bottom tabs (names vary): Explore, Go, Saved, Contribute, Updates. The blue dot is the current location; the target icon recentres. Layers (stacked squares): satellite, traffic, terrain. Offline maps: profile photo > Offline maps. NEVER share live location or change Timeline unless asked. Say the destination back before pressing Start."),
-        App(listOf("com.google.android.apps.tachyon"), listOf("google meet", "meet", "मीट"),
-            "GOOGLE MEET: the home has 'New meeting' (Create a link, Start an instant meeting, Schedule in Calendar) and 'Join with a code'. The preview before joining has camera and mic switches: leave them off unless the user wants them on. In a call: mic, camera, captions, raise hand, present, ⋮, red End. NEVER start or join a meeting or share the screen unless asked; say the code back."),
-        App(listOf("com.google.android.videos"), listOf("google tv", "टीवी ऐप", "play movies"),
-            "GOOGLE TV: tabs For you, Movies, Shows, Library; a search icon on top. A title page shows ways to watch with prices: Buy and Rent cost money and Subscribe starts a paid plan: NEVER tap them. Adding to the Watchlist (+ or bookmark) is free. The Library lists purchases and the watchlist."),
-        App(listOf("com.android.notes", "com.vivo.notes"), listOf("notes", "नोट्स", "note", "नोट", "likh lo"),
-            "NOTES (vivo): the list shows notes; the + or 'New note' button makes one: the first line is the title, then the body; the toolbar offers a checklist, pictures, handwriting, voice and text styles; the tick or Back saves it. Search is on top. Long-press a note to select: the bin deletes (ask first), the lock protects, the pin keeps it on top. A locked note needs the user's own code: never guess it."),
-        App(listOf("bbksoundrecorder", "soundrecorder", "recorder"), listOf("recorder", "रिकॉर्डर", "voice recorder", "sound recorder", "awaaz record"),
-            "VOICE RECORDER (vivo): the big red round button starts recording; the same place pauses; the square or tick stops and saves; the flag or tag icon marks a moment. Recordings are under the list icon: tap to play; long-press to select; Share, Rename, Delete (ask first). Tell the user before you start and never record other people unless the user asked."),
-        App(listOf("com.android.settings", "com.vivo.settings"), listOf("settings", "सेटिंग", "setting", "wifi", "bluetooth", "brightness", "battery", "storage", "hotspot"),
-            "SETTINGS (vivo Funtouch OS): the search box on top finds any setting by name: use it first. Main rows: Wi-Fi, Bluetooth, Mobile data or Dual SIM, Hotspot (inside More settings or Personal hotspot), Display and brightness, Sound and vibration, Notifications and status bar, Fingerprint/Face and password, Security, Battery, Storage, Apps (App manager, permissions, default apps), Accounts and sync, Date and time, Language and input, Accessibility, System update, About phone. Toggles are round switches: tap once and read the new state. Zyro's accessibility switch: Settings > Accessibility > Zyro. NEVER: reset or erase data, factory reset, remove accounts, change the screen lock or SIM PIN, switch security off, uninstall system apps, or allow 'Install unknown apps' without a clear instruction."),
-        App(listOf("com.android.filemanager", "filemanager", "files"), listOf("file manager", "फाइल मैनेजर", "files app", "download folder", "downloads"),
-            "FILE MANAGER (vivo): the home lists categories (Images, Audio, Video, Documents, Apps, Downloads) and Phone storage; open a folder, tap a file to open it. Long-press a file to select, then use Share, Copy, Move, Rename, Details or Delete at the bottom: never Delete, Move or Clear unless asked. The search icon finds files by name. Downloaded files from Chrome are in the Download folder."),
-        App(listOf("com.vivo.weather", "weather"), listOf("weather", "मौसम", "temperature", "barish", "बारिश"),
-            "WEATHER (vivo): the main screen shows the current temperature, condition and an hourly row; swipe up for the 7 or 15 day forecast, air quality, wind, humidity, sunrise and sunset; the + or list icon (top right) adds and switches cities; ⋮ opens settings (unit C or F, widget). Read the numbers from the screen and say the city name with them."),
-        App(listOf("calculator"), listOf("calculator", "कैलकुलेटर", "hisab", "हिसाब"),
-            "CALCULATOR (vivo): tap the number and operator keys one by one, then = for the result; the result and the typed expression are shown at the top (read them from there); AC clears all, the backspace key removes one digit; % and ( ) are on the keypad; rotating the phone or a scientific icon opens functions. Say the result with the question."),
-        App(listOf("fmradio", "com.vivo.fmradio", "bbkfm"), listOf("fm radio", "रेडियो", "fm"),
-            "FM RADIO: needs wired earphones plugged in, they are the antenna. The dial shows the frequency: slide it, or use the previous and next arrows to jump to the next station; the play/pause button is in the middle; the star saves a station; the list icon shows saved and found stations; the speaker icon switches between earphone and speaker; 'Scan' or 'Auto search' finds stations and takes a minute."),
-        App(listOf("com.iqoo.secure", "com.vivo.abe"), listOf("i manager", "imanager", "आई मैनेजर", "phone clean", "cleaner", "phone boost", "virus scan", "space cleaner"),
-            "I MANAGER (vivo/iQOO): the home has a round Scan or Optimise button and tiles: Space cleaner, Phone boost, Data (mobile data per app), Battery manager, Permission manager, App manager (Auto-start, Background high power use), Virus scan, Blacklist, Safe box. Space cleaner: tap Scan, read what it found, and clean only after the user agreed. Force-stopping, uninstalling or turning auto-start off can break WhatsApp, alarms and Zyro's notifications: NEVER change those unasked. Zyro itself should stay allowed in Auto-start and in Background high power consumption."),
-        App(listOf("com.bbk.theme"), listOf("themes", "थीम", "wallpaper", "वॉलपेपर", "font", "फॉन्ट", "ringtone"),
-            "THEMES (vivo): bottom tabs Recommend, Themes, Wallpapers, Fonts or Ringtones, Me. Search on top. A theme page shows 'Apply' (free items) or a price with 'Buy': NEVER buy. 'Download' then 'Apply' sets it; Me > My themes switches back to the default. Applying a theme can reset the home screen layout: warn the user first."),
-        App(listOf("com.bbk.cloud", "vivocloud"), listOf("vivocloud", "vivo cloud", "वीवो क्लाउड", "cloud backup"),
-            "VIVOCLOUD: sign in with the vivo account; 'Sync items' lists Contacts, Messages, Notes, Calendar and Albums with switches; 'Back up now' starts a backup; Storage shows the used space. NEVER turn a sync off, delete cloud data or log out unless the user asked."),
-        App(listOf("compass"), listOf("compass", "कंपास", "दिशा"),
-            "COMPASS: shows the heading in degrees with N, E, S, W; if it says 'Calibrate', move the phone in a figure of eight several times, keep it flat and away from magnets and metal."),
-        App(listOf(), listOf("super volume", "volume booster", "आवाज़ बढ़ाओ"),
-            "SUPER VOLUME (booster): a slider or percentage raises the sound above the normal maximum. A high boost distorts the sound and can damage the speaker or hearing: keep it modest (under about half of the range) and tell the user. The on/off switch or the notification toggles it; the phone's own volume keys still apply."),
-        App(listOf("in.mohalla.sharechat"), listOf("sharechat", "शेयरचैट", "moj"),
-            "SHARECHAT: bottom tabs (names vary) Feed, Videos or Trending, Chat, Notifications, Profile; a search icon on top; tap a post to open it; heart = like, bubble = comment, arrow = share (WhatsApp is quickest), download arrow saves a video with a watermark. Posting (the + or camera button) and chats need the user's go-ahead. The feed has ads: skip them."),
-        App(listOf("pdf"), listOf("pdf reader", "pdf", "पीडीएफ"),
-            "PDF READER: the home lists the PDFs found on the phone (tabs All, Recent, Favourites); tap one to open; swipe up and down or sideways to turn pages, pinch to zoom; top icons search text, jump to a page, night mode, share and print. Tools (merge, split, convert) are on the home grid. Ads and 'Premium' offers pop up: close them and never subscribe."),
-        App(listOf(), listOf("trim video", "वीडियो ट्रिम", "video cut", "cut video"),
-            "TRIM VIDEO: pick a video from the list > drag the left and right handles on the timeline to the start and the end > play to check > Save or Done (a new copy is made). Keep 'Save as new' unless the user wants the original replaced."),
-        App(listOf(), listOf("video maker", "वीडियो मेकर", "slideshow", "video banao"),
-            "VIDEO MAKER: choose photos or clips (tick them in order) > Next > pick a theme, music, text and filters > preview > Export or Save (choose 720p or 1080p). Free versions may add a watermark. Ads and 'Premium' offers: close them."),
-        App(listOf("com.estmob.android.sendanywhere", "inshare"), listOf("inshare", "इनशेयर", "send anywhere", "send files", "फाइल भेजो", "file transfer"),
-            "INSHARE / SEND ANYWHERE (file transfer): Send: tap Send > tick the files (photos, videos, apps, documents) > Send; the app shows a 6-digit key or a QR code and lists nearby devices. Receive: tap Receive and type the key or scan the QR. Check what is selected and who receives it before pressing Send; never send to an unknown device; accept an incoming file only if the user expects it."),
-        App(listOf("com.anthropic.claude"), listOf("claude app", "क्लॉड ऐप"),
-            "CLAUDE APP: top bar: the three-line menu (chat history, projects), the chat title, the pencil icon = new chat, and ⋮. Bottom: '+' (attach), the text field ('Reply or hold to talk'), a mic, and a round button that is a black sound-wave icon (voice mode) while the box is empty and becomes an orange circle with a white up-arrow (Send) once there is text. Under each answer: Copy, Share, Read aloud, Like, Dislike, Retry. A long pasted text shows as a 'Pasted content' attachment and still counts as sent. Never paste private data (OTPs, passwords, card numbers). Avoid the wave button: it starts voice mode.")
-    )
-
-    /** True when the key is in the text as a whole word (or word start for long words); Hindi keys match anywhere. */
-    private fun hit(t: String, k: String): Boolean {
-        if (k.any { it.code > 127 }) return t.contains(k)
-        var i = t.indexOf(k)
-        while (i >= 0) {
-            val before = i == 0 || !t[i - 1].isLetterOrDigit()
-            val end = i + k.length
-            val after = end >= t.length || !t[end].isLetterOrDigit()
-            if (before && (after || k.length >= 5)) return true
-            i = t.indexOf(k, i + 1)
-        }
-        return false
+    init {
+        registerDefaultSkills()
     }
 
-    /** The rules plus the entry of the app on screen and of any app named in the task (at most two). Empty when nothing fits. */
-    fun forApp(pkg: String, job: String): String {
-        val p = pkg.lowercase()
-        val t = job.lowercase()
-        val byPkg = APPS.filter { a -> a.pkgs.any { p.contains(it) } }
-        // YouTube, Instagram and WhatsApp have their own files: do not add a different app because of a word like 'music' or 'message'
-        val own = listOf("youtube", "यूट्यूब", "instagram", "इंस्टा", "whatsapp", "व्हाट्सएप", "व्हाट्सऐप").any { t.contains(it) }
-        val byName = if (own) emptyList() else APPS.filter { a -> a !in byPkg && a.names.any { hit(t, it) } }
-        val picked = (byPkg + byName).take(2)
-        if (picked.isEmpty()) return ""
-        val sb = StringBuilder(RULES).append('\n')
-        for (a in picked) sb.append(a.text).append('\n')
-        return sb.toString().take(3800)
+    fun register(skill: AppSkill) {
+        registry[skill.id.lowercase()] = skill
+        Log.d(TAG, "Registered skill: ${skill.id} (${skill.name})")
+    }
+
+    fun getAll(): List<AppSkill> = registry.values.toList()
+
+    fun findById(id: String): AppSkill? = registry[id.lowercase()]
+
+    fun matchQuery(query: String): AppSkill? {
+        val normalized = query.trim().lowercase()
+        if (normalized.isEmpty()) return null
+
+        return registry.values.firstOrNull { skill ->
+            normalized == skill.id.lowercase() ||
+                normalized == skill.name.lowercase() ||
+                skill.aliases.any { alias -> normalized.contains(alias.lowercase()) }
+        }
+    }
+
+    suspend fun execute(
+        context: Context,
+        skillId: String,
+        params: Map<String, String> = emptyMap()
+    ): SkillResult {
+        val skill = findById(skillId)
+            ?: return SkillResult(false, "Skill '$skillId' not found.")
+
+        return try {
+            Log.d(TAG, "Executing skill: ${skill.id} with params: $params")
+            skill.action(context, params)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed executing skill: ${skill.id}", e)
+            SkillResult(false, "Error running ${skill.name}: ${e.localizedMessage ?: "Unknown error"}")
+        }
+    }
+
+    private fun registerDefaultSkills() {
+        register(
+            AppSkill(
+                id = "open_app",
+                name = "Open App",
+                targetApp = "system",
+                description = "Launches an installed Android application by package name.",
+                aliases = listOf("open app", "launch app", "app kholo", "start app")
+            ) { context, params ->
+                val packageName = params["packageName"]?.trim().orEmpty()
+                if (packageName.isEmpty()) {
+                    return@AppSkill SkillResult(false, "Missing 'packageName' parameter.")
+                }
+                val launchIntent = context.packageManager.getLaunchIntentForPackage(packageName)
+                    ?: return@AppSkill SkillResult(false, "App not installed: $packageName")
+
+                launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(launchIntent)
+                SkillResult(true, "Opened $packageName")
+            }
+        )
+
+        register(
+            AppSkill(
+                id = "open_instagram",
+                name = "Open Instagram",
+                targetApp = "com.instagram.android",
+                description = "Opens Instagram directly or navigates to a specific screen/URI.",
+                aliases = listOf("open instagram", "insta kholo", "instagram open karo")
+            ) { context, params ->
+                val uriString = params["uri"] ?: "https://www.instagram.com/"
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(uriString)).apply {
+                    setPackage("com.instagram.android")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+
+                if (intent.resolveActivity(context.packageManager) != null) {
+                    context.startActivity(intent)
+                    SkillResult(true, "Opened Instagram.")
+                } else {
+                    val fallback = Intent(Intent.ACTION_VIEW, Uri.parse(uriString)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(fallback)
+                    SkillResult(true, "Opened Instagram in browser fallback.")
+                }
+            }
+        )
+
+        register(
+            AppSkill(
+                id = "open_reels",
+                name = "Open Instagram Reels",
+                targetApp = "com.instagram.android",
+                description = "Opens Instagram Reels feed.",
+                aliases = listOf("reels chalao", "open reels", "reels dikhao", "scroll reels")
+            ) { context, _ ->
+                val reelsIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.instagram.com/reels/")).apply {
+                    setPackage("com.instagram.android")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                val targetIntent = if (reelsIntent.resolveActivity(context.packageManager) != null) {
+                    reelsIntent
+                } else {
+                    Intent(Intent.ACTION_VIEW, Uri.parse("https://www.instagram.com/reels/")).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                }
+                context.startActivity(targetIntent)
+                SkillResult(true, "Launched Instagram Reels.")
+            }
+        )
+
+        register(
+            AppSkill(
+                id = "search_instagram",
+                name = "Search Instagram",
+                targetApp = "com.instagram.android",
+                description = "Opens Instagram explore/search view for a query.",
+                aliases = listOf("insta search", "search instagram", "instagram par search karo")
+            ) { context, params ->
+                val query = params["query"]?.trim().orEmpty()
+                val uri = if (query.isNotEmpty()) {
+                    Uri.parse("https://www.instagram.com/explore/search/keyword/?q=${Uri.encode(query)}")
+                } else {
+                    Uri.parse("https://www.instagram.com/explore/")
+                }
+                val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+                SkillResult(true, "Opened Instagram search${if (query.isNotEmpty()) " for '$query'" else ""}.")
+            }
+        )
     }
 }
