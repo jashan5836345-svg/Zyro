@@ -22,7 +22,12 @@ class ReportActivity : Activity() {
         setContentView(v)
     }
 
-    private class ChartView(ctx: Context, val title: String, val labels: List<String>, val values: List<Int>) : View(ctx) {
+    private class ChartView(
+        ctx: Context,
+        val title: String,
+        val labels: List<String>,
+        val values: List<Int>
+    ) : View(ctx) {
         private val p = Paint(Paint.ANTI_ALIAS_FLAG)
         private val colors = listOf("#2F8CFF", "#1E6BFF", "#5AA9FF", "#7DC3FF", "#9AD7FF", "#3D7BFF").map { Color.parseColor(it) }
 
@@ -34,22 +39,23 @@ class ReportActivity : Activity() {
             p.textSize = 22f * d
             p.typeface = Typeface.DEFAULT_BOLD
             c.drawText(title, 24f * d, 70f * d, p)
-            val max = (values.maxOrNull() ?: 1).coerceAtLeast(1)
+            val maxVal = (values.maxOrNull() ?: 1).coerceAtLeast(1).toFloat()
             var y = 120f * d
             val barH = 34f * d
             for (i in values.indices) {
+                val v = values[i].coerceAtLeast(0)
                 p.typeface = Typeface.DEFAULT
                 p.textSize = 15f * d
                 p.color = Color.WHITE
                 c.drawText(labels.getOrElse(i) { "" }, 24f * d, y, p)
                 y += 8f * d
-                val len = (w - 48f * d) * values[i] / max
+                val len = ((w - 48f * d).coerceAtLeast(12f * d)) * (v / maxVal)
                 p.color = colors[i % colors.size]
                 c.drawRoundRect(RectF(24f * d, y, 24f * d + len.coerceAtLeast(6f * d), y + barH), 8f * d, 8f * d, p)
                 p.color = Color.parseColor("#050A18")
                 p.textSize = 14f * d
                 p.typeface = Typeface.DEFAULT_BOLD
-                c.drawText("₹${values[i]}", 34f * d, y + barH * 0.68f, p)
+                c.drawText("₹$v", 34f * d, y + barH * 0.68f, p)
                 y += barH + 30f * d
             }
             p.color = Color.parseColor("#7A8794")

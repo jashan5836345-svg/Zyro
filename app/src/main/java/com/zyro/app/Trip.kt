@@ -22,16 +22,22 @@ object Trip {
     private var pending: Pending? = null
     private var pendingAt = 0L
 
-    private val YES = listOf("हाँ", "हां", "haan", "han", "yes", "ok", "okay", "ओके", "ठीक", "daal", "डाल", "karo", "करो", "kar", "कर", "do", "दो")
-    private val NO = listOf("नहीं", "nahi", "nahin", "no", "cancel", "mat", "मत", "रहने", "कैंसिल")
+    private val YES = setOf("हाँ", "हां", "haan", "han", "yes", "ok", "okay", "ओके", "ठीक", "daal", "डाल", "karo", "करो", "kar", "कर", "do", "दो").map { strip(it) }.toSet()
+    private val NO = setOf("नहीं", "nahi", "nahin", "no", "cancel", "mat", "मत", "रहने", "कैंसिल").map { strip(it) }.toSet()
 
     fun handlePending(t: String, words: List<String>): String? {
         val p = pending ?: return null
-        if (System.currentTimeMillis() - pendingAt > 3 * 60_000L) { pending = null; return null }
+        if (System.currentTimeMillis() - pendingAt > 3 * 60_000L) {
+            pending = null
+            return null
+        }
         if (words.size > 4) return null
-        val no = words.any { w -> NO.any { strip(it) == w } }
-        val yes = words.any { w -> YES.any { strip(it) == w } }
-        if (no) { pending = null; return "ठीक है, कैलेंडर में कुछ नहीं डाला।" }
+        val no = words.any { w -> w in NO }
+        val yes = words.any { w -> w in YES }
+        if (no) {
+            pending = null
+            return "ठीक है, कैलेंडर में कुछ नहीं डाला।"
+        }
         if (!yes) return null
         pending = null
         val ctx = Extras.appContext() ?: return "कैलेंडर नहीं खुल पाया।"
@@ -39,7 +45,8 @@ object Trip {
             val zone = ZoneId.systemDefault()
             val begin = p.start.atStartOfDay(zone).toInstant().toEpochMilli()
             val end = p.start.plusDays(p.days.toLong()).atStartOfDay(zone).toInstant().toEpochMilli()
-            val i = Intent(Intent.ACTION_INSERT).setData(CalendarContract.Events.CONTENT_URI)
+            val i = Intent(Intent.ACTION_INSERT)
+                .setData(CalendarContract.Events.CONTENT_URI)
                 .putExtra(CalendarContract.Events.TITLE, p.title)
                 .putExtra(CalendarContract.Events.DESCRIPTION, p.desc.take(1500))
                 .putExtra(CalendarContract.EXTRA_EVENT_ALL_DAY, true)
@@ -48,7 +55,7 @@ object Trip {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             ctx.startActivity(i)
             "कैलेंडर खुल गया, सब भरा हुआ है। बस Save दबा दो।"
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             "कैलेंडर ऐप नहीं खुल पाया। प्लान कन्वर्सेशन में लिखा है, वहाँ से देख लो।"
         }
     }
@@ -67,21 +74,36 @@ object Trip {
                     "{\"dest\":\"place\",\"days\":number of days (default 3),\"start\":\"YYYY-MM-DD or empty if not said\",\"people\":number (default 1),\"budget\":\"as said or empty\",\"from\":\"city or empty\"}",
                 200, 12000L, true
             ) ?: return "अभी जगह नहीं समझ पाया, जगह का नाम फिर से बोलो।"
-            JSONObject(r.substring(r.indexOf('{'), r.lastIndexOf('}') + 1))
-        } catch (e: Exception) { return "ट्रिप की बात ठीक से समझ नहीं आई, एक बार और बोलो, जैसे: गोवा ट्रिप प्लान करो तीन दिन के लिए।" }
+            val sIdx = r.indexOf('{')
+            val eIdx = r.lastIndexOf('}')
+            if (sIdx < 0 || eIdx <= sIdx) return "ट्रिप की बात ठीक से समझ नहीं आई, एक बार और बोलो, जैसे: गोवा ट्रिप प्लान करो तीन दिन के लिए।"
+            JSONObject(r.substring(sIdx, eIdx + 1))
+        } catch (_: Exception) {
+            return "ट्रिप की बात ठीक से समझ नहीं आई, एक बार और बोलो, जैसे: गोवा ट्रिप प्लान करो तीन दिन के लिए।"
+        }
         val dest = j.optString("dest").trim()
         if (dest.isBlank()) return "कहाँ घूमने जाना है? जगह का नाम बोलो।"
         val days = j.optInt("days", 3).coerceIn(1, 14)
         val people = j.optInt("people", 1).coerceIn(1, 20)
-        val budget = j.optString("budget")
-        val from = j.optString("from")
-        val start = try { LocalDate.parse(j.optString("start")).let { if (it.isBefore(today)) null else it } } catch (e: Exception) { null }
-            ?: today.with(TemporalAdjusters.next(DayOfWeek.FRIDAY))
+        val budget = j.optString("budget").trim()
+        val from = j.optString("from").trim()
+        val parsedStart = try {
+            val rawStart = j.optString("start").trim()
+            if (rawStart.isNotBlank()) LocalDate.parse(rawStart) else null
+        } catch (_: Exception) {
+            null
+        }
+        val start = if (parsedStart != null && !parsedStart.isBefore(today)) {
+            parsedStart
+        } else {
+            today.with(TemporalAdjusters.next(DayOfWeek.FRIDAY))
+        }
 
         Assistant.get(ctx).note("ट्रिप प्लान बना रहा हूँ: $dest, $days दिन… (वेब पर खोज रहा हूँ)")
         val text = Brain.quickText(
             "Plan a $days-day trip to $dest for $people ${if (people == 1) "person" else "people"} starting $start" +
-                (if (from.isNotBlank()) ", travelling from $from" else "") + (if (budget.isNotBlank()) ", budget $budget" else "") + ". " +
+                (if (from.isNotBlank()) ", travelling from $from" else "") +
+                (if (budget.isNotBlank()) ", budget $budget" else "") + ". " +
                 "Use current web information. Answer in simple Hinglish (Hindi in Roman letters), plain text, no markdown symbols. Format:\\n" +
                 "BEST: one sentence on the best way to go and when.\\n" +
                 "OPTIONS: compare 3 stay options (name, rough price per night in rupees, one line why) and 2 travel options (mode, rough price, time).\\n" +
@@ -97,7 +119,8 @@ object Trip {
         val cost = Regex("COST:\\s*(.+)").find(clean)?.groupValues?.get(1)?.trim().orEmpty()
         pending = Pending("$dest ट्रिप", start, days, clean)
         pendingAt = System.currentTimeMillis()
-        return "$dest का $days दिन का प्लान बन गया। " + (if (best.isNotBlank()) best.take(220) + " " else "") +
+        return "$dest का $days दिन का प्लान बन गया। " +
+            (if (best.isNotBlank()) best.take(220) + " " else "") +
             (if (cost.isNotBlank()) "खर्चा करीब " + cost.take(120) + "। " else "") +
             "पूरा प्लान, तीन होटल और दो सफ़र के विकल्प कन्वर्सेशन में लिखे हैं, और ये सब अंदाज़े हैं, बुक करने से पहले चेक कर लेना। मैं बुकिंग या पेमेंट खुद कभी नहीं करता। कैलेंडर में ${start} से डाल दूँ?"
     }

@@ -1,11 +1,13 @@
 package com.zyro.app
 
 import android.content.Context
+import android.net.Uri
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.math.BigInteger
 import java.net.Inet4Address
 import java.net.InetSocketAddress
@@ -23,6 +25,8 @@ import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.security.interfaces.RSAPublicKey
 import java.security.spec.PKCS8EncodedKeySpec
+import java.util.Collections
+import java.util.Locale
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -53,7 +57,6 @@ object Tv {
         appCtx = ctx.applicationContext
     }
 
-    /** Android key codes the TV understands. */
     private val KEYS = mapOf(
         "power" to 26, "home" to 3, "back" to 4,
         "up" to 19, "down" to 20, "left" to 21, "right" to 22, "ok" to 23,
@@ -91,14 +94,11 @@ object Tv {
                 val out = s.outputStream
                 val inp = s.inputStream
 
-                // 1. who we are
                 writeFrame(out, outer(10, fStr(1, "atvremote") + fStr(2, "Zyro")))
                 expect(inp, 11)
-                // 2. which code types we can enter (6 hex characters)
                 val enc = fVar(1, 3) + fVar(2, 6)
                 writeFrame(out, outer(20, fBytes(1, enc) + fVar(3, 1)))
                 expect(inp, 20)
-                // 3. our choice
                 writeFrame(out, outer(30, fBytes(1, enc) + fVar(2, 1)))
                 expect(inp, 31)
                 "Enter the code shown on the TV."
@@ -113,7 +113,7 @@ object Tv {
     fun finishPairing(code: String): String {
         synchronized(connLock) {
             val s = pairSock ?: return "Start pairing first."
-            val c = code.trim().uppercase()
+            val c = code.trim().uppercase(Locale.US)
             if (!Regex("[0-9A-F]{6}").matches(c)) return "Invalid code. It has 6 letters or digits."
             return try {
                 val codeBytes = ByteArray(3) { i -> c.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
@@ -146,38 +146,40 @@ object Tv {
      * volume_down, mute, channel_up, channel_down, menu, play_pause, settings,
      * or an app name: youtube, netflix, prime.
      */
-    @Volatile private var retried = false
-
     fun run(command: String, times: Int = 1): String {
-        val first = !retried
-        try { return runOnce(command, times) } finally { if (first) retried = false }
-    }
-
-    private fun runOnce(command: String, times: Int): String {
-        val cmd = command.trim().lowercase().replace(" ", "_")
+        val cmd = command.trim().lowercase(Locale.US).replace(" ", "_")
         synchronized(connLock) {
             if (!isPaired()) return "The TV is not paired yet. Pair it in the Zyro setup (step 5)."
             val err = ensureRemote()
             if (err != null) return err
             return try {
-                val link = APPS[cmd]
-                if (link != null) {
-                    send(fBytes(90, fStr(1, link)))
-                    return "Opened $cmd on the TV."
-                }
-                val code = KEYS[cmd] ?: return "Unknown TV command \"$command\"."
-                repeat(times.coerceIn(1, 20)) {
-                    send(fBytes(10, fVar(1, code.toLong()) + fVar(2, 3)))
-                    Thread.sleep(160)
-                }
-                "Sent $cmd to the TV."
-            } catch (e: Exception) {
-                // the connection often goes stale while the TV sleeps: reconnect and try once more
+                executeCommand(cmd, times)
+            } catch (_: Exception) {
                 closeRemote()
-                if (!retried && ensureRemote() == null) { retried = true; return runOnce(command, times) }
-                "टीवी को कमांड नहीं भेज पाया: ${e.message}"
+                val reErr = ensureRemote()
+                if (reErr != null) return reErr
+                try {
+                    executeCommand(cmd, times)
+                } catch (e2: Exception) {
+                    closeRemote()
+                    "टीवी को कमांड नहीं भेज पाया: ${e2.message}"
+                }
             }
         }
+    }
+
+    private fun executeCommand(cmd: String, times: Int): String {
+        val link = APPS[cmd]
+        if (link != null) {
+            send(fBytes(90, fStr(1, link)))
+            return "Opened $cmd on the TV."
+        }
+        val code = KEYS[cmd] ?: return "Unknown TV command \"$cmd\"."
+        repeat(times.coerceIn(1, 20)) {
+            send(fBytes(10, fVar(1, code.toLong()) + fVar(2, 3)))
+            Thread.sleep(160)
+        }
+        return "Sent $cmd to the TV."
     }
 
     /** Opens YouTube search results for [query] on the TV. */
@@ -186,19 +188,21 @@ object Tv {
             if (!isPaired()) return "The TV is not paired yet. Pair it in the Zyro setup (step 5)."
             val err = ensureRemote()
             if (err != null) return err
+            val link = "https://www.youtube.com/results?search_query=" + Uri.encode(query)
             return try {
-                val link = "https://www.youtube.com/results?search_query=" + android.net.Uri.encode(query)
                 send(fBytes(90, fStr(1, link)))
                 "Opened YouTube search for $query on the TV."
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 closeRemote()
-                if (ensureRemote() == null) {
-                    try {
-                        send(fBytes(90, fStr(1, "https://www.youtube.com/results?search_query=" + android.net.Uri.encode(query))))
-                        return "Opened YouTube search for $query on the TV."
-                    } catch (e2: Exception) { closeRemote() }
+                val reErr = ensureRemote()
+                if (reErr != null) return reErr
+                try {
+                    send(fBytes(90, fStr(1, link)))
+                    "Opened YouTube search for $query on the TV."
+                } catch (e2: Exception) {
+                    closeRemote()
+                    "टीवी को कमांड नहीं भेज पाया: ${e2.message}"
                 }
-                "टीवी को कमांड नहीं भेज पाया: ${e.message}"
             }
         }
     }
@@ -234,16 +238,19 @@ object Tv {
             Thread {
                 try {
                     while (true) handleRemote(parse(readFrame(inp)))
-                } catch (e: Exception) {
+                } catch (_: Exception) {
                     // connection closed
                 }
                 ready = false
-                try { s.close() } catch (e: Exception) { /* ignore */ }
+                try {
+                    s.close()
+                } catch (_: Exception) {
+                }
             }.start()
             val end = System.currentTimeMillis() + 6000
             while (!ready && System.currentTimeMillis() < end && !s.isClosed) Thread.sleep(50)
             ready
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             closeRemote()
             false
         }
@@ -252,16 +259,16 @@ object Tv {
     private fun handleRemote(fields: List<Field>) {
         for (f in fields) {
             when (f.num) {
-                1 -> { // TV asks who we are
+                1 -> {
                     val device = fStr(1, "Zyro") + fStr(2, "Zyro") + fVar(3, 1) + fStr(4, "1") +
                         fStr(5, "micro.remote") + fStr(6, "1.0.0")
                     send(fBytes(1, fVar(1, 622) + fBytes(2, device)))
                 }
-                2 -> { // TV says "go active"
+                2 -> {
                     send(fBytes(2, fVar(1, 622)))
                     ready = true
                 }
-                8 -> { // ping: answer with the same number
+                8 -> {
                     val v = f.bytes?.let { b -> parse(b).firstOrNull { it.num == 1 }?.long } ?: 0L
                     send(fBytes(9, fVar(1, v)))
                 }
@@ -280,12 +287,18 @@ object Tv {
 
     private fun closeRemote() {
         ready = false
-        try { rSock?.close() } catch (e: Exception) { /* ignore */ }
+        try {
+            rSock?.close()
+        } catch (_: Exception) {
+        }
         rSock = null
     }
 
     private fun closePairing() {
-        try { pairSock?.close() } catch (e: Exception) { /* ignore */ }
+        try {
+            pairSock?.close()
+        } catch (_: Exception) {
+        }
         pairSock = null
     }
 
@@ -296,7 +309,8 @@ object Tv {
         val own = HashSet<String>()
         val prefixes = ArrayList<String>()
         try {
-            for (ni in java.util.Collections.list(NetworkInterface.getNetworkInterfaces())) {
+            val interfaces = NetworkInterface.getNetworkInterfaces() ?: return null
+            for (ni in Collections.list(interfaces)) {
                 if (!ni.isUp || ni.isLoopback) continue
                 for (ia in ni.interfaceAddresses) {
                     val a = ia.address
@@ -308,9 +322,10 @@ object Tv {
                     }
                 }
             }
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             return null
         }
+        if (prefixes.isEmpty()) return null
         val found = ConcurrentLinkedQueue<String>()
         val pool = Executors.newFixedThreadPool(64)
         for (p in prefixes) {
@@ -321,7 +336,7 @@ object Tv {
                     try {
                         Socket().use { it.connect(InetSocketAddress(host, REMOTE_PORT), 600) }
                         found.add(host)
-                    } catch (e: Exception) {
+                    } catch (_: Exception) {
                         // nothing there
                     }
                 }
@@ -349,7 +364,7 @@ object Tv {
                     .generateCertificate(ByteArrayInputStream(cf.readBytes())) as X509Certificate
                 keyCache = priv to cert
                 return priv to cert
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 // damaged files: make new ones below
             }
         }
@@ -370,7 +385,6 @@ object Tv {
         ks.setKeyEntry("micro", priv, PW, arrayOf(cert))
         val kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm())
         kmf.init(ks, PW)
-        // The TV uses its own self-signed certificate, so it cannot be checked against a public authority.
         val trust = object : X509TrustManager {
             override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
             override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
@@ -408,7 +422,7 @@ object Tv {
         val validity = der(0x30, der(0x17, "261101000000Z".toByteArray()) + der(0x17, "491231235959Z".toByteArray()))
         val serialBytes = ByteArray(8)
         SecureRandom().nextBytes(serialBytes)
-        serialBytes[0] = ((serialBytes[0].toInt() and 0x3F) or 0x01).toByte() // positive, no leading zero
+        serialBytes[0] = ((serialBytes[0].toInt() and 0x3F) or 0x01).toByte()
         val tbs = der(
             0x30,
             der(0xA0, der(0x02, byteArrayOf(2))) +
@@ -454,11 +468,10 @@ object Tv {
         varint((field.toLong() shl 3) or 2L) + varint(data.size.toLong()) + data
     private fun fStr(field: Int, s: String): ByteArray = fBytes(field, s.toByteArray(Charsets.UTF_8))
 
-    /** Pairing message wrapper: protocol version 2, status OK (200), plus one payload field. */
     private fun outer(field: Int, payload: ByteArray): ByteArray =
         fVar(1, 2) + fVar(2, 200) + fBytes(field, payload)
 
-    private fun writeFrame(out: java.io.OutputStream, msg: ByteArray) {
+    private fun writeFrame(out: OutputStream, msg: ByteArray) {
         out.write(varint(msg.size.toLong()) + msg)
         out.flush()
     }
@@ -514,7 +527,7 @@ object Tv {
                         var sh = 0
                         while (true) {
                             val x = b[i++].toInt() and 0xFF
-                            l = l or ((x and 0x7F) shl sh)
+                            l = l or ((x and 0x7F).toLong() shl sh)
                             if ((x and 0x80) == 0) break
                             sh += 7
                         }
@@ -526,13 +539,12 @@ object Tv {
                     else -> return out
                 }
             }
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             // truncated message: return what we have
         }
         return out
     }
 
-    /** Reads one pairing reply and checks that the TV said OK and sent the expected part. */
     private fun expect(inp: InputStream, field: Int) {
         val f = parse(readFrame(inp))
         val status = f.firstOrNull { it.num == 2 }?.long ?: 0L

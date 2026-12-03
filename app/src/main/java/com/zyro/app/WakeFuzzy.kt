@@ -27,21 +27,33 @@ object WakeFuzzy {
             if (m != null) sb.append(m) else if (ch in 'a'..'z') sb.append(ch)
         }
         val out = StringBuilder()
-        for (c in sb) if (out.isEmpty() || out[out.length - 1] != c) out.append(c)
+        for (c in sb) {
+            if (out.isEmpty() || out[out.length - 1] != c) out.append(c)
+        }
         return out.toString()
     }
 
     fun looksLikeName(token: String): Boolean = token.length in 3..9 && SHAPE.matches(roman(token))
 
-    private fun file(c: Context) = File(c.applicationContext.filesDir, "wake_aliases.txt")
+    private fun file(c: Context): File? = c.applicationContext.filesDir?.let { File(it, "wake_aliases.txt") }
 
     fun learned(c: Context): List<String> = try {
         val f = file(c)
-        if (f.exists()) f.readLines().map { it.trim().lowercase(Locale.ROOT) }.filter { it.length >= 3 } else emptyList()
-    } catch (e: Exception) { emptyList() }
+        if (f != null && f.exists()) {
+            f.readLines().map { it.trim().lowercase(Locale.ROOT) }.filter { it.length >= 3 }
+        } else {
+            emptyList()
+        }
+    } catch (_: Exception) {
+        emptyList()
+    }
 
     private fun saveLearned(c: Context, list: List<String>) {
-        try { file(c).writeText(list.joinToString("\n")) } catch (e: Exception) { /* optional */ }
+        try {
+            file(c)?.writeText(list.joinToString("\n"))
+        } catch (_: Exception) {
+            /* optional */
+        }
     }
 
     /** Finds the spoken name in [text]; returns (start, end) of that word in [text], or null. */
@@ -64,10 +76,10 @@ object WakeFuzzy {
     fun handle(ctx: Context, t: String): String? {
         fun has(vararg w: String) = w.any { t.contains(Local.strip(it)) }
         if (!has("wake word", "वेक वर्ड", "वेकवर्ड", "naam maano", "नाम मानो", "naam samjho", "नाम समझो")) return null
-        if (has("band", "बंद", " off", "chalu", "चालू")) return null // switching the wake word on or off is handled elsewhere
+        if (has("band", "बंद", "off", "chalu", "चालू")) return null
         val adding = has("jodo", "जोड़ो", "jod do", "add", "maano", "मानो", "samjho", "समझो")
         val removing = has("hatao", "हटाओ", "remove", "delete")
-        val cand = t.split(" ").filter { it.isNotBlank() && it !in NOISE && it.length >= 3 }.lastOrNull()
+        val cand = t.split(Regex("\\s+")).filter { it.isNotBlank() && it !in NOISE && it.length >= 3 }.lastOrNull()
         val now = learned(ctx)
         if (removing) {
             if (cand == null || cand !in now) return "वो शब्द मेरी जोड़ी हुई सूची में नहीं है।"

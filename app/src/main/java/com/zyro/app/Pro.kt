@@ -1,5 +1,6 @@
 package com.zyro.app
 
+import android.app.RemoteInput
 import android.bluetooth.BluetoothDevice
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -7,14 +8,14 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.net.wifi.WifiManager
 import android.os.BatteryManager
+import android.os.Build
 import android.os.Bundle
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
-import java.util.ArrayList
 import java.util.Calendar
-import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Live translator, meeting recorder, voice diary, smart replies, expense report,
@@ -31,8 +32,14 @@ object Pro {
 
     private fun s(x: String) = Local.strip(x)
 
-    private val YES = setOf("haan", "han", "ha", "हाँ", "हां", "हा", "yes", "ok", "okay", "ओके", "ठीक", "thik", "laga", "लगा", "bhejo", "भेजो", "bhej", "भेज", "kar", "कर").map { s(it) }.toSet()
-    private val NO = setOf("nahi", "नहीं", "nahin", "cancel", "no", "mat", "रहने", "rehne", "कैंसिल", "रहनेदो").map { s(it) }.toSet()
+    private val YES = setOf(
+        "haan", "han", "ha", "हाँ", "हां", "हा", "yes", "ok", "okay", "ओके",
+        "ठीक", "thik", "laga", "लगा", "bhejo", "भेजो", "bhej", "भेज", "kar", "कर"
+    ).map { s(it) }.toSet()
+
+    private val NO = setOf(
+        "nahi", "नहीं", "nahin", "cancel", "no", "mat", "रहने", "rehne", "कैंसिल", "रहनेदो"
+    ).map { s(it) }.toSet()
 
     private fun today(): String {
         val c = Calendar.getInstance()
@@ -42,7 +49,7 @@ object Pro {
     // ------------------------------------------------------------------ 1. live translator
 
     private val LANGS = listOf(
-        Triple(listOf("english", "अंग्रेजी", "अंग्रेज़ी", "angrezi", "इंग्लिश", "अंग्रेज़ी"), "English", "en-US"),
+        Triple(listOf("english", "अंग्रेजी", "अंग्रेज़ी", "angrezi", "इंग्लिश"), "English", "en-US"),
         Triple(listOf("punjabi", "पंजाबी"), "Punjabi", "pa-IN"),
         Triple(listOf("japanese", "जापानी", "जैपनीज़", "जैपनीज"), "Japanese", "ja-JP"),
         Triple(listOf("french", "फ्रेंच", "फ़्रेंच"), "French", "fr-FR"),
@@ -92,14 +99,17 @@ object Pro {
         val t = s(text)
         if (t.length > 45) return false
         val stop = listOf("band", "बंद", "बन्द", "stop", "khatam", "खत्म", "समाप्त", "off", "ख़त्म").any { t.contains(s(it)) }
-        val mode = listOf("meeting", "मीटिंग", "diary", "डायरी", "lecture", "लेक्चर", "class", "क्लास", "recording", "रिकॉर्डिंग", "notes", "नोट्स",
-            "translat", "ट्रांसलेट", "अनुवाद", "translator", "ट्रांसलेटर").any { t.contains(s(it)) }
+        val mode = listOf(
+            "meeting", "मीटिंग", "diary", "डायरी", "lecture", "लेक्चर", "class", "क्लास",
+            "recording", "रिकॉर्डिंग", "notes", "नोट्स", "translat", "ट्रांसलेट", "अनुवाद", "translator", "ट्रांसलेटर"
+        ).any { t.contains(s(it)) }
         return (stop && mode) || t == "stop"
     }
 
-    private const val MEETING_PROMPT = "यह एक मीटिंग या क्लास की बातचीत का टेक्स्ट है (speech recognition से, इसलिए गलतियाँ हो सकती हैं)। " +
-        "इसका हिंदी में छोटा सारांश बनाओ: पहले मुख्य बातें (3 से 5 बिंदु), फिर लिए गए फैसले, फिर किसे क्या करना है। " +
-        "सादा टेक्स्ट लिखो, कोई markdown या सितारे नहीं।\n\n"
+    private const val MEETING_PROMPT =
+        "यह एक मीटिंग या क्लास की बातचीत का टेक्स्ट है (speech recognition से, इसलिए गलतियाँ हो सकती हैं)। " +
+            "इसका हिंदी में छोटा सारांश बनाओ: पहले मुख्य बातें (3 से 5 बिंदु), फिर लिए गए फैसले, फिर किसे क्या करना है। " +
+            "सादा टेक्स्ट लिखो, कोई markdown या सितारे नहीं।\n\n"
 
     fun finishCapture(): String {
         val kind = capKind ?: return "कुछ रिकॉर्ड नहीं हो रहा था।"
@@ -131,7 +141,11 @@ object Pro {
     }
 
     private fun saveMeeting(summary: String) {
-        val a = try { JSONArray(Prefs.meetings) } catch (e: Exception) { JSONArray() }
+        val a = try {
+            JSONArray(Prefs.meetings)
+        } catch (_: Exception) {
+            JSONArray()
+        }
         a.put(JSONObject().put("ts", System.currentTimeMillis()).put("s", summary))
         val keep = JSONArray()
         for (i in maxOf(0, a.length() - 20) until a.length()) keep.put(a.get(i))
@@ -139,16 +153,25 @@ object Pro {
     }
 
     internal fun lastMeeting(): String? {
-        val a = try { JSONArray(Prefs.meetings) } catch (e: Exception) { return null }
+        val a = try {
+            JSONArray(Prefs.meetings)
+        } catch (_: Exception) {
+            return null
+        }
         if (a.length() == 0) return null
-        return a.getJSONObject(a.length() - 1).optString("s")
+        return a.optJSONObject(a.length() - 1)?.optString("s")
     }
 
     private fun diaryAdd(entry: String) {
-        val d = try { JSONObject(Prefs.diary) } catch (e: Exception) { JSONObject() }
-        val arr = d.optJSONArray(today()) ?: JSONArray()
+        val d = try {
+            JSONObject(Prefs.diary)
+        } catch (_: Exception) {
+            JSONObject()
+        }
+        val td = today()
+        val arr = d.optJSONArray(td) ?: JSONArray()
         arr.put(entry)
-        d.put(today(), arr)
+        d.put(td, arr)
         val keys = ArrayList<String>()
         val it = d.keys()
         while (it.hasNext()) keys.add(it.next())
@@ -158,25 +181,30 @@ object Pro {
     }
 
     private fun diarySummary(): String {
-        val d = try { JSONObject(Prefs.diary) } catch (e: Exception) { JSONObject() }
+        val d = try {
+            JSONObject(Prefs.diary)
+        } catch (_: Exception) {
+            JSONObject()
+        }
         val arr = d.optJSONArray(today()) ?: return "आज की डायरी खाली है।"
         if (arr.length() == 0) return "आज की डायरी खाली है।"
         val sb = StringBuilder()
         for (i in 0 until arr.length()) sb.append("- ").append(arr.optString(i)).append('\n')
         val ai = Brain.quickText(
             "आज दिन भर मैंने ये बातें बोलीं या लिखवाईं (speech recognition से):\n$sb\n" +
-                "इनसे मेरी आज की डायरी का सारांश हिंदी में 4 से 5 छोटे वाक्यों में लिखो: क्या हुआ, कौन सा वादा या काम बाकी है, कल क्या करना है। सादा टेक्स्ट।", 1200
+                "इनसे मेरी आज की डायरी का सारांश हिंदी में 4 से 5 छोटे वाक्यों में लिखो: क्या हुआ, कौन सा वादा या काम बाकी है, कल क्या करना है। सादा टेक्स्ट।",
+            1200
         )?.trim()
         return if (ai != null) shorten(ai, 600) else "आज की डायरी में ${arr.length()} बातें हैं: " + shorten(sb.toString(), 400)
     }
 
     // ------------------------------------------------------------------ 5. smart reply
 
-    private var pendChoices: List<String>? = null
-    private var pendMsg: NotifService.LastMsg? = null
-    private var pendAt = 0L
-    private var pendSend: Pair<NotifService.LastMsg, String>? = null
-    private var pendSendAt = 0L
+    @Volatile private var pendChoices: List<String>? = null
+    @Volatile private var pendMsg: NotifService.LastMsg? = null
+    @Volatile private var pendAt = 0L
+    @Volatile private var pendSend: Pair<NotifService.LastMsg, String>? = null
+    @Volatile private var pendSendAt = 0L
 
     private fun smartReply(): String {
         val m = NotifService.last
@@ -188,7 +216,9 @@ object Pro {
             "मेरी तरफ़ से 3 अलग-अलग छोटे जवाब लिखो, उसी अंदाज़ में जैसे मैं दोस्तों से हिंदी/Hinglish में बात करता हूँ: " +
             "पहला दोस्ताना, दूसरा बहुत छोटा, तीसरा हल्का मज़ाकिया। हर जवाब नई लाइन में, बिना नंबर और बिना quotes के, कोई और बात नहीं।"
         val out = Brain.quickText(prompt, 400) ?: return "जवाब सुझाने के लिए Gemini key और इंटरनेट चाहिए।"
-        val lines = out.lines().map { it.trim().trim('"').replace(Regex("^[0-9]+[.)]\\s*"), "").trim() }.filter { it.isNotBlank() }.take(3)
+        val lines = out.lines()
+            .map { it.trim().trim('"').replace(Regex("^[0-9]+[.)]\\s*"), "").trim() }
+            .filter { it.isNotBlank() }.take(3)
         if (lines.isEmpty()) return "कोई जवाब नहीं सूझा, फिर से बोलो।"
         pendChoices = lines
         pendMsg = m
@@ -203,7 +233,8 @@ object Pro {
         if (m == null || m.action == null || System.currentTimeMillis() - m.at > 2 * 3_600_000L) {
             return "जवाब देने के लिए कोई ताज़ा मैसेज नहीं मिला।"
         }
-        val mm = Regex("(?:^|\\s)(?:ki|कि|that)\\s+(.+)").find(raw) ?: return "ऐसे बोलो: व्हाट्सएप पर जवाब दो कि मैं बाद में बात करता हूँ।"
+        val mm = Regex("(?:^|\\s)(?:ki|कि|that)\\s+(.+)", RegexOption.IGNORE_CASE).find(raw)
+            ?: return "ऐसे बोलो: व्हाट्सएप पर जवाब दो कि मैं बाद में बात करता हूँ।"
         val body = mm.groupValues[1].trim()
         pendSend = Pair(m, body)
         pendSendAt = System.currentTimeMillis()
@@ -218,15 +249,15 @@ object Pro {
             val i = Intent()
             val b = Bundle()
             for (r in ri) b.putCharSequence(r.resultKey, body)
-            android.app.RemoteInput.addResultsToIntent(ri, i, b)
+            RemoteInput.addResultsToIntent(ri, i, b)
             a.actionIntent.send(ctx, 0, i)
             "${m.title.ifBlank { m.app }} को जवाब भेज दिया।"
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             "जवाब नहीं जा पाया। शायद वह नोटिफ़िकेशन हट चुका है।"
         }
     }
 
-    fun handlePending(hands: Hands, t: String, words: List<String>): String? {
+    fun handlePending(t: String, words: List<String>): String? {
         val now = System.currentTimeMillis()
         if (words.size > 4) return null
         fun word(vararg w: String) = w.any { x -> words.contains(s(x)) }
@@ -235,7 +266,7 @@ object Pro {
 
         val d = pendDoc
         if (d != null) {
-            if (now - d.third > 120_000) {
+            if (now - d.third > 120_000L) {
                 pendDoc = null
             } else if (yes || no) {
                 pendDoc = null
@@ -244,7 +275,7 @@ object Pro {
         }
         val ps = pendSend
         if (ps != null) {
-            if (now - pendSendAt > 90_000) {
+            if (now - pendSendAt > 90_000L) {
                 pendSend = null
             } else if (yes || no) {
                 pendSend = null
@@ -253,7 +284,7 @@ object Pro {
         }
         val ch = pendChoices
         if (ch != null) {
-            if (now - pendAt > 90_000) {
+            if (now - pendAt > 90_000L) {
                 pendChoices = null
             } else {
                 val idx = when {
@@ -269,6 +300,7 @@ object Pro {
                 if (idx in ch.indices) {
                     val m = pendMsg
                     pendChoices = null
+                    pendMsg = null
                     if (m != null) return sendReply(m, ch[idx])
                 }
             }
@@ -280,11 +312,19 @@ object Pro {
 
     private fun expenseReport(hands: Hands): String {
         val ctx = appCtx ?: return "अभी रिपोर्ट नहीं बन पाई।"
-        val a = try { JSONArray(Prefs.expenses) } catch (e: Exception) { JSONArray() }
+        val a = try {
+            JSONArray(Prefs.expenses)
+        } catch (_: Exception) {
+            return "अभी कोई खर्च दर्ज नहीं है। बोलो, आज चाय पर 20 रुपये खर्च हुए।"
+        }
         if (a.length() == 0) return "अभी कोई खर्च दर्ज नहीं है। बोलो, आज चाय पर 20 रुपये खर्च हुए।"
         val cal = Calendar.getInstance()
         fun monthStart(c: Calendar) = (c.clone() as Calendar).apply {
-            set(Calendar.DAY_OF_MONTH, 1); set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+            set(Calendar.DAY_OF_MONTH, 1)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
         }.timeInMillis
         val thisStart = monthStart(cal)
         val prev = (cal.clone() as Calendar).apply { add(Calendar.MONTH, -1) }
@@ -306,12 +346,15 @@ object Pro {
         }
         if (cur == 0 && old == 0) return "इस महीने और पिछले महीने का कोई खर्च दर्ज नहीं है।"
         val top = byCat.entries.sortedByDescending { it.value }.take(6)
-        val day = cal.get(Calendar.DAY_OF_MONTH)
-        val days = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
+        val day = cal.get(Calendar.DAY_OF_MONTH).coerceAtLeast(1)
+        val days = cal.getActualMaximum(Calendar.DAY_OF_MONTH).coerceAtLeast(1)
         val sb = StringBuilder("इस महीने अब तक $cur रुपये खर्च हुए")
         if (old > 0) {
             val diff = ((cur - old) * 100f / old).toInt()
-            sb.append(if (diff >= 0) ", पिछले महीने $old थे, यानी $diff प्रतिशत ज़्यादा" else ", पिछले महीने $old थे, यानी ${-diff} प्रतिशत कम")
+            sb.append(
+                if (diff >= 0) ", पिछले महीने $old थे, यानी $diff प्रतिशत ज़्यादा"
+                else ", पिछले महीने $old थे, यानी ${-diff} प्रतिशत कम"
+            )
         }
         sb.append("।")
         if (top.isNotEmpty()) sb.append(" सबसे ज़्यादा ${top[0].key} पर ${top[0].value}।")
@@ -323,8 +366,7 @@ object Pro {
                 .putIntegerArrayListExtra("values", ArrayList(top.map { it.value }))
             hands.openActivity(i)
             sb.append(" चार्ट खोल रहा हूँ।")
-        } catch (e: Exception) {
-            // voice report is enough
+        } catch (_: Exception) {
         }
         return sb.toString()
     }
@@ -332,23 +374,26 @@ object Pro {
     // ------------------------------------------------------------------ 9. document reading
 
     @Volatile var docMode = false
-    private var pendDoc: Triple<String, String, Long>? = null
+    @Volatile private var pendDoc: Triple<String, String, Long>? = null
 
-    const val DOC_PROMPT = "यह किसी बिल, चिट्ठी, फ़ॉर्म या कागज़ की फोटो है। हिंदी (थोड़ी English मिलाकर) में 3 से 4 छोटे वाक्यों में बताओ: " +
-        "यह क्या है, कितनी रकम है (अगर है), आख़िरी तारीख़ क्या है (अगर है), और मुझे क्या करना है। " +
-        "सबसे आख़िरी अलग लाइन में सिर्फ़ यह लिखो: REMIND|YYYY-MM-DD|छोटा शीर्षक (अगर कोई आख़िरी तारीख़ है), वरना REMIND|none"
+    const val DOC_PROMPT =
+        "यह किसी बिल, चिट्ठी, फ़ॉर्म या कागज़ की फोटो है। हिंदी (थोड़ी English मिलाकर) में 3 से 4 छोटे वाक्यों में बताओ: " +
+            "यह क्या है, कितनी रकम है (अगर है), आख़िरी तारीख़ क्या है (अगर है), और मुझे क्या करना है। " +
+            "सबसे आख़िरी अलग लाइन में सिर्फ़ यह लिखो: REMIND|YYYY-MM-DD|छोटा शीर्षक (अगर कोई आख़िरी तारीख़ है), वरना REMIND|none"
 
     fun docReply(raw: String): String {
         val line = raw.lines().lastOrNull { it.trim().startsWith("REMIND|") }
-        val body = raw.lines().filter { !it.trim().startsWith("REMIND|") }.joinToString(" ").replace(Regex("[*#]+"), "").trim()
+        val body = raw.lines().filter { !it.trim().startsWith("REMIND|") }
+            .joinToString(" ").replace(Regex("[*#]+"), "").trim()
         if (line == null) return body
         val p = line.trim().split("|")
         if (p.size < 3 || p[1].trim() == "none") return body
         val date = p[1].trim()
         val ok = try {
-            val dt = SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(date)
+            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { isLenient = false }
+            val dt = sdf.parse(date)
             dt != null && date >= today()
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             false
         }
         if (!ok) return body
@@ -361,38 +406,47 @@ object Pro {
         val a = rules()
         val td = today()
         val dayBefore = try {
+            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { isLenient = false }
             val c = Calendar.getInstance()
-            c.time = SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(date)!!
-            c.add(Calendar.DAY_OF_MONTH, -1)
-            SimpleDateFormat("yyyy-MM-dd", Locale.US).format(c.time)
-        } catch (e: Exception) {
+            val parsed = sdf.parse(date)
+            if (parsed != null) {
+                c.time = parsed
+                c.add(Calendar.DAY_OF_MONTH, -1)
+                sdf.format(c.time)
+            } else {
+                date
+            }
+        } catch (_: Exception) {
             date
         }
         if (dayBefore > td) {
             a.put(JSONObject().put("id", System.nanoTime()).put("k", "date").put("date", dayBefore).put("at", "09:00").put("cmd", "बोलो कल $title की आख़िरी तारीख़ है").put("last", ""))
         }
-        a.put(JSONObject().put("id", System.nanoTime() + 1).put("k", "date").put("date", date).put("at", "09:00").put("cmd", "बोलो आज $title की आख़िरी तारीख़ है").put("last", ""))
+        a.put(JSONObject().put("id", System.nanoTime() + 1L).put("k", "date").put("date", date).put("at", "09:00").put("cmd", "बोलो आज $title की आख़िरी तारीख़ है").put("last", ""))
         Prefs.rules = a.toString()
         return "ठीक है, $date से एक दिन पहले और उसी दिन सुबह 9 बजे याद दिलाऊँगा। Zyro चालू रखना।"
     }
 
     // ------------------------------------------------------------------ 8. automation rules
 
-    private var wasHome: Boolean? = null
-    private var receiver: BroadcastReceiver? = null
-    private var ctxForRun: Context? = null
-    private var handsForRun: Hands? = null
+    @Volatile private var wasHome: Boolean? = null
+    @Volatile private var receiver: BroadcastReceiver? = null
+    @Volatile private var ctxForRun: Context? = null
+    @Volatile private var handsForRun: Hands? = null
 
-    private fun rules(): JSONArray = try { JSONArray(Prefs.rules) } catch (e: Exception) { JSONArray() }
+    private fun rules(): JSONArray = try {
+        JSONArray(Prefs.rules)
+    } catch (_: Exception) {
+        JSONArray()
+    }
 
     private fun kwTxt(o: JSONObject): String {
         val k = o.optString("kw")
         return if (k.isBlank()) "" else " ($k)"
     }
 
-    private val lastFire = java.util.concurrent.ConcurrentHashMap<Long, Long>()
+    private val lastFire = ConcurrentHashMap<Long, Long>()
 
-    /** Runs one rule, but never twice within 45 seconds (a Bluetooth link or a chatty app can fire many times). */
     private fun runRule(o: JSONObject) {
         val id = o.optLong("id")
         val now = System.currentTimeMillis()
@@ -402,20 +456,25 @@ object Pro {
         runCmd(o.optString("cmd"))
     }
 
-    /** True when every word of [kw] appears in [hay]. */
     private fun kwMatch(kw: String, hay: String): Boolean {
         val parts = kw.lowercase(Locale.ROOT).split(" ").filter { it.isNotBlank() }
         return parts.isNotEmpty() && parts.all { hay.contains(it) }
     }
 
     private val BT_NOISE = setOf(
-        "bluetooth", "ब्लूटूथ", "se", "से", "connect", "connected", "ho", "hota", "hoga", "jaye", "jaaye", "जाए", "जाये", "hone", "jude", "juda", "जुड़े", "जुड़ा",
-        "disconnect", "kat", "कट", "lage", "लगे", "device", "ka", "ki", "ke", "का", "की", "के", "mein", "me", "में", "kisi", "koi", "jab", "aur", "bhi", "headset", "speaker"
+        "bluetooth", "ब्लूटूथ", "se", "से", "connect", "connected", "ho", "hota", "hoga",
+        "jaye", "jaaye", "जाए", "जाये", "hone", "jude", "juda", "जुड़े", "जुड़ा",
+        "disconnect", "kat", "कट", "lage", "लगे", "device", "ka", "ki", "ke",
+        "का", "की", "के", "mein", "me", "में", "kisi", "koi", "jab", "aur", "bhi", "headset", "speaker"
     ).map { s(it) }.toSet()
+
     private val BT_OFF = setOf("disconnect", "kat", "कट", "katne", "कटे", "chhut", "छूट", "nikal", "निकल", "hat", "हट").map { s(it) }.toSet()
+
     private val NOTIF_NOISE = setOf(
-        "notification", "notifications", "नोटिफिकेशन", "notify", "aaye", "aaya", "aati", "aata", "आए", "आये", "आया", "आती", "ki", "ka", "ke", "की", "का", "के", "se", "से",
-        "mein", "me", "में", "koi", "ek", "kuch", "naya", "nayi", "new", "ho", "hui", "hoti", "jab", "aur", "ya", "wali", "wala", "vali", "वाली", "वाला", "aane", "आने", "par", "पर", "pe"
+        "notification", "notifications", "नोटिफिकेशन", "notify", "aaye", "aaya", "aati", "aata",
+        "आए", "आये", "आया", "आती", "ki", "ka", "ke", "की", "का", "के", "se", "से",
+        "mein", "me", "में", "koi", "ek", "kuch", "naya", "nayi", "new", "ho", "hui", "hoti",
+        "jab", "aur", "ya", "wali", "wala", "vali", "वाली", "वाला", "aane", "आने", "par", "पर", "pe"
     ).map { s(it) }.toSet()
 
     private fun describe(o: JSONObject): String {
@@ -439,10 +498,12 @@ object Pro {
 
     private fun currentSsid(ctx: Context): String {
         return try {
-            val wm = ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-            val ssid = wm.connectionInfo?.ssid?.trim('"') ?: ""
+            @Suppress("DEPRECATION")
+            val wm = ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            @Suppress("DEPRECATION")
+            val ssid = wm?.connectionInfo?.ssid?.trim('"').orEmpty()
             if (ssid.isBlank() || ssid.contains("unknown ssid", true)) "" else ssid
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             ""
         }
     }
@@ -460,7 +521,9 @@ object Pro {
                     Intent.ACTION_POWER_DISCONNECTED -> fire("unplug")
                     BluetoothDevice.ACTION_ACL_CONNECTED -> fireBt("btOn", i)
                     BluetoothDevice.ACTION_ACL_DISCONNECTED -> fireBt("btOff", i)
-                    Intent.ACTION_HEADSET_PLUG -> if (!isInitialStickyBroadcast) fire(if (i.getIntExtra("state", 0) == 1) "headIn" else "headOut")
+                    Intent.ACTION_HEADSET_PLUG -> if (!isInitialStickyBroadcast) {
+                        fire(if (i.getIntExtra("state", 0) == 1) "headIn" else "headOut")
+                    }
                     WifiManager.NETWORK_STATE_CHANGED_ACTION -> {
                         val h = Prefs.homeSsid
                         if (h.isBlank()) return
@@ -481,15 +544,21 @@ object Pro {
             addAction(WifiManager.NETWORK_STATE_CHANGED_ACTION)
         }
         try {
-            ctx.applicationContext.registerReceiver(r, f)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                ctx.applicationContext.registerReceiver(r, f, Context.RECEIVER_EXPORTED)
+            } else {
+                ctx.applicationContext.registerReceiver(r, f)
+            }
             receiver = r
-        } catch (e: Exception) {
-            // automation by time still works
+        } catch (_: Exception) {
         }
     }
 
     fun stop(ctx: Context) {
-        try { receiver?.let { ctx.applicationContext.unregisterReceiver(it) } } catch (e: Exception) { /* ignore */ }
+        try {
+            receiver?.let { ctx.applicationContext.unregisterReceiver(it) }
+        } catch (_: Exception) {
+        }
         receiver = null
         wasHome = null
     }
@@ -506,8 +575,10 @@ object Pro {
         val name = try {
             @Suppress("DEPRECATION")
             val d = i.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)
-            d?.name ?: ""
-        } catch (e: Exception) { "" }
+            d?.name.orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
         val a = rules()
         for (k in 0 until a.length()) {
             val o = a.optJSONObject(k) ?: continue
@@ -517,7 +588,6 @@ object Pro {
         }
     }
 
-    /** Called for every notification from another app: a rule like "jab Amazon ki notification aaye" runs here. */
     fun onNotification(app: String, title: String, text: String) {
         val a = rules()
         if (a.length() == 0) return
@@ -529,7 +599,6 @@ object Pro {
         }
     }
 
-    /** "Battery 20 se kam ho to ...": fires once when the level drops, and re-arms after a charge or a 5 point recovery. */
     private fun batteryCheck() {
         val ctx = ctxForRun ?: return
         val a = rules()
@@ -574,15 +643,26 @@ object Pro {
             } else if (BLOCKED.any { c.contains(it, true) }) {
                 "ऑटोमेशन में कॉल या मैसेज नहीं चलते, ये सुरक्षा के लिए रोका है।"
             } else {
-                try { Local.handle(hands, c) } catch (e: Exception) { null }
+                try {
+                    Local.handle(hands, c)
+                } catch (_: Exception) {
+                    null
+                }
             }
-            if (!reply.isNullOrBlank()) Assistant.get(ctx).announce(reply)
+            if (!reply.isNullOrBlank()) {
+                try {
+                    Assistant.get(ctx).announce(reply)
+                } catch (_: Exception) {
+                }
+            }
         }.start()
     }
 
-    /** Called once a minute. */
     fun tick() {
-        try { batteryCheck() } catch (e: Exception) { /* battery rules are optional */ }
+        try {
+            batteryCheck()
+        } catch (_: Exception) {
+        }
         val cal = Calendar.getInstance()
         val td = today()
         val nowMin = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
@@ -594,7 +674,11 @@ object Pro {
             val k = o.optString("k")
             if (k == "time" || k == "date") {
                 val parts = o.optString("at", "09:00").split(":")
-                val at = try { parts[0].toInt() * 60 + parts[1].toInt() } catch (e: Exception) { 540 }
+                val at = try {
+                    parts[0].toInt() * 60 + parts[1].toInt()
+                } catch (_: Exception) {
+                    540
+                }
                 val dayOk = k == "time" || o.optString("date") == td
                 val due = dayOk && nowMin >= at && nowMin - at <= 15 && o.optString("last") != td
                 if (due) {
@@ -668,7 +752,7 @@ object Pro {
 
     private fun automation(t: String, words: List<String>): String? {
         fun any(vararg w: String) = w.any { t.contains(s(it)) }
-        if (any("ghar ka wifi", "घर का वाईफाई", "घर का वाई फाई", "ghar ka wi fi") && any("yaad", "याद", "hai", "है", "save", "सेव")) {
+        if (any("ghar ka wifi", "घर का वाईफाई", "घर का वा फाई", "ghar ka wi fi") && any("yaad", "याद", "hai", "है", "save", "सेव")) {
             val ctx = appCtx ?: return null
             val ssid = currentSsid(ctx)
             if (ssid.isBlank()) return "वाईफाई का नाम नहीं मिल रहा। घर के वाईफाई से जुड़ो, Location चालू करो और Zyro को लोकेशन की अनुमति दो।"
@@ -681,7 +765,10 @@ object Pro {
             val a = rules()
             if (a.length() == 0) return "अभी कोई ऑटोमेशन नहीं है। बोलो, जब चार्जर लगाऊँ तो बैटरी बताओ।"
             val sb = StringBuilder("${a.length()} ऑटोमेशन हैं। ")
-            for (i in 0 until a.length()) sb.append("${i + 1}. ").append(describe(a.getJSONObject(i))).append("। ")
+            for (i in 0 until a.length()) {
+                val obj = a.optJSONObject(i) ?: continue
+                sb.append("${i + 1}. ").append(describe(obj)).append("। ")
+            }
             return sb.toString()
         }
         if (auto && any("hatao", "हटाओ", "delete", "मिटाओ", "mitao", "band", "बंद", "clear")) {
@@ -708,7 +795,6 @@ object Pro {
         val ctx = appCtx ?: return null
         fun any(vararg w: String) = w.any { t.contains(s(it)) }
 
-        // translator
         val transWord = any("translator", "ट्रांसलेटर", "translate", "ट्रांसलेट", "अनुवाद", "anuvad", "interpreter", "दुभाषिया")
         if (transWord) {
             if (any("band", "बंद", "stop", "off", "khatam", "खत्म")) {
@@ -723,7 +809,6 @@ object Pro {
             }
         }
 
-        // meeting recorder
         val meetWord = any("meeting", "मीटिंग", "lecture", "लेक्चर", "class notes", "क्लास नोट्स", "क्लास नोट")
         if (meetWord) {
             if (any("summary", "सारांश", "saransh", "padho", "पढ़ो", "sunao", "सुनाओ", "last", "पिछली")) {
@@ -737,7 +822,6 @@ object Pro {
             }
         }
 
-        // voice diary
         if (any("diary", "डायरी")) {
             if (any("shuru", "शुरू", "start", "mode", "मोड", "chalu", "चालू")) {
                 capKind = "diary"
@@ -753,7 +837,6 @@ object Pro {
             if (any("padho", "पढ़ो", "sunao", "सुनाओ", "aaj", "आज", "summary", "सारांश", "kya hua", "क्या हुआ")) return diarySummary()
         }
 
-        // smart reply
         if (any("smart reply", "स्मार्ट रिप्लाई", "sujhao", "सुझाओ", "kya jawab", "क्या जवाब", "kya reply", "क्या रिप्लाई", "jawab sujha", "जवाब सुझा", "reply sujha")) {
             return smartReply()
         }
@@ -761,12 +844,10 @@ object Pro {
             return customReply(raw)
         }
 
-        // expense report
         if (any("report", "रिपोर्ट", "chart", "चार्ट", "graph", "ग्राफ") && any("kharch", "खर्च", "hisab", "हिसाब", "expense")) {
             return expenseReport(hands)
         }
 
-        // documents
         val docWord = listOf("bill", "बिल", "letter", "लेटर", "chitthi", "चिट्ठी", "document", "डॉक्यूमेंट", "kagaz", "कागज", "कागज़", "receipt", "रसीद", "notice", "नोटिस", "form", "फॉर्म").any { words.contains(s(it)) }
         val readWord = any("padho", "पढ़ो", "padh", "पढ़", "scan", "स्कैन", "samjhao", "समझाओ")
         if (docWord && readWord && !any("screen", "स्क्रीन")) {
@@ -775,7 +856,7 @@ object Pro {
                 docMode = true
                 hands.openActivity(Intent(ctx, CameraActivity::class.java))
                 "कैमरा खुल रहा है। कागज़ की साफ़ फोटो खींचकर OK दबा दो।"
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 docMode = false
                 "कैमरा नहीं खुल पाया।"
             }

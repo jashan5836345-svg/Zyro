@@ -1,8 +1,8 @@
 package com.zyro.app
 
 import java.io.File
-import java.net.Inet4Address
 import java.net.HttpURLConnection
+import java.net.Inet4Address
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.Socket
@@ -44,8 +44,7 @@ object Lan {
                     }
                 }
             }
-        } catch (e: Exception) {
-            // no network
+        } catch (_: Exception) {
         }
         return prefixes to own
     }
@@ -58,8 +57,7 @@ object Lan {
                 val p = line.trim().split(Regex("\\s+"))
                 if (p.size >= 4 && p[2] == "0x2" && p[3] != "00:00:00:00:00:00") out[p[0]] = p[3]
             }
-        } catch (e: Exception) {
-            // not readable on newer Android versions
+        } catch (_: Exception) {
         }
         return out
     }
@@ -72,7 +70,7 @@ object Lan {
             val s = c.inputStream.bufferedReader().use { it.readText().take(6000) }
             c.disconnect()
             s
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             null
         }
     }
@@ -94,7 +92,7 @@ object Lan {
             val code = c.responseCode
             c.disconnect()
             code in 200..299
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             false
         }
     }
@@ -156,8 +154,7 @@ object Lan {
                         try {
                             Socket().use { it.connect(InetSocketAddress(host, port), 350) }
                             open.getOrPut(host) { Collections.synchronizedSet(HashSet<Int>()) }.add(port)
-                        } catch (e: Exception) {
-                            // closed or nobody there
+                        } catch (_: Exception) {
                         }
                     }
                 }
@@ -177,7 +174,7 @@ object Lan {
             idPool.execute {
                 try {
                     results[ip] = identify(ip, open[ip] ?: emptySet(), macs[ip] ?: "")
-                } catch (e: Exception) {
+                } catch (_: Exception) {
                     results[ip] = Dev(ip, "unknown", "Unknown device", macs[ip] ?: "")
                 }
             }
@@ -273,7 +270,6 @@ object Lan {
             "tasmota" -> httpGet("http://$ip/cm?cmnd=Power%20${if (on) "On" else "Off"}") != null
             "wled" -> httpSend("http://$ip/json/state", "POST", "{\"on\":${if (on) "true" else "false"}}")
             else -> {
-                // Shelly: older (gen 1) first, then newer (gen 2)
                 httpGet("http://$ip/relay/0?turn=${if (on) "on" else "off"}") != null ||
                     httpGet("http://$ip/rpc/Switch.Set?id=0&on=${if (on) "true" else "false"}") != null
             }

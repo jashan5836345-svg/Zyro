@@ -45,8 +45,12 @@ object Smart {
     }
 
     private fun startCustom(who: String): String {
-        val saved = try { JSONObject(Prefs.personas) } catch (e: Exception) { JSONObject() }
-        val key = who.lowercase()
+        val saved = try {
+            JSONObject(Prefs.personas)
+        } catch (_: Exception) {
+            JSONObject()
+        }
+        val key = who.lowercase(Locale.US)
         var p = saved.optString(key, "")
         if (p.isBlank()) {
             p = Brain.quickText(
@@ -57,8 +61,10 @@ object Smart {
                 450
             ) ?: return "पर्सनैलिटी बनाने के लिए इंटरनेट और Gemini key चाहिए।"
             saved.put(key, p.trim())
-            // keep at most 15
-            while (saved.length() > 15) saved.remove(saved.keys().next())
+            while (saved.length() > 15) {
+                val firstKey = saved.keys().asSequence().firstOrNull() ?: break
+                saved.remove(firstKey)
+            }
             Prefs.personas = saved.toString()
         }
         return startMode("custom:$who", "इस शैली में बात करो (यह सिर्फ़ बोलने का अंदाज़ है, काम और सच्चाई में कोई बदलाव नहीं): $p", "ठीक है, अब मैं $who के अंदाज़ में बात करूँगा।")
@@ -67,20 +73,28 @@ object Smart {
     private fun startMode(name: String, p: String, intro: String): String {
         persona = p
         personaName = name
-        return intro + " बंद करने के लिए बोलो, मोड बंद।"
+        return "$intro बंद करने के लिए बोलो, मोड बंद।"
     }
 
     private fun topicAfter(t: String, vararg markers: String): String {
         val words = t.split(Regex("\\s+"))
-        val noise = setOf("quiz", "क्विज़", "क्विज", "lo", "लो", "shuru", "शुरू", "karo", "करो", "kar", "कर", "do", "दो", "mujhse", "मुझसे", "hey", "micro", "माइक्रो",
-            "interview", "इंटरव्यू", "practice", "प्रैक्टिस", "ka", "का", "ke", "के", "liye", "लिए", "par", "पर", "pe", "पे", "ki", "की", "mein", "में", "kahani", "कहानी", "sunao", "सुनाओ", "ek", "एक", "mode", "मोड", "chalu", "चालू")
-            .map { s(it) }.toSet()
+        val extra = markers.map { s(it) }.toSet()
+        val noise = setOf(
+            "quiz", "क्विज़", "क्विज", "lo", "लो", "shuru", "शुरू", "karo", "करो", "kar", "कर", "do", "दो",
+            "mujhse", "मुझसे", "hey", "micro", "माइक्रो", "interview", "इंटरव्यू", "practice", "प्रैक्टिस",
+            "ka", "का", "ke", "के", "liye", "लिए", "par", "पर", "pe", "पे", "ki", "की", "mein", "में",
+            "kahani", "कहानी", "sunao", "सुनाओ", "ek", "एक", "mode", "मोड", "chalu", "चालू"
+        ).map { s(it) }.toSet() + extra
         return words.filter { it !in noise && it.isNotBlank() }.joinToString(" ").trim()
     }
 
     // ------------------------------------------------------------------ memory ("remember this")
 
-    private fun facts(): JSONArray = try { JSONArray(Prefs.userFacts) } catch (e: Exception) { JSONArray() }
+    private fun facts(): JSONArray = try {
+        JSONArray(Prefs.userFacts)
+    } catch (_: Exception) {
+        JSONArray()
+    }
 
     private fun remember(fact: String): String {
         val a = facts()
@@ -95,17 +109,23 @@ object Smart {
         val a = facts()
         if (a.length() == 0) return "अभी तक तुमने मुझे कुछ याद रखने को नहीं कहा। बोलो, याद रखो कि चाबी अलमारी में है।"
         val sb = StringBuilder()
+        val fmt = SimpleDateFormat("d MMM", Locale("hi", "IN"))
         for (i in 0 until a.length()) {
-            val o = a.getJSONObject(i)
-            sb.append("- (").append(SimpleDateFormat("d MMM", Locale("hi", "IN")).format(Date(o.optLong("ts")))).append(") ").append(o.optString("t")).append('\n')
+            val o = a.optJSONObject(i) ?: continue
+            val ts = o.optLong("ts")
+            val dateStr = if (ts > 0L) fmt.format(Date(ts)) else ""
+            sb.append("- ").append(if (dateStr.isNotBlank()) "($dateStr) " else "").append(o.optString("t")).append('\n')
         }
         val ai = Brain.quickText(
             "ये वो बातें हैं जो मैंने तुम्हें याद रखने को कहा था:\n$sb\nमेरा सवाल: $question\n" +
-                "सिर्फ़ इन बातों के आधार पर हिंदी में एक छोटे वाक्य में जवाब दो। अगर जवाब इनमें नहीं है तो साफ़ कहो कि मुझे नहीं पता।", 300
+                "सिर्फ़ इन बातों के आधार पर हिंदी में एक छोटे वाक्य में जवाब दो। अगर जवाब इनमें नहीं है तो साफ़ कहो कि मुझे नहीं पता।",
+            300
         )?.trim()
-        if (ai != null) return ai
+        if (!ai.isNullOrBlank()) return ai
         val words = s(question).split(Regex("\\s+")).filter { it.length > 2 }
-        val hit = (0 until a.length()).map { a.getJSONObject(it).optString("t") }.firstOrNull { f -> words.any { s(f).contains(it) } }
+        val hit = (0 until a.length())
+            .mapNotNull { a.optJSONObject(it)?.optString("t") }
+            .firstOrNull { f -> words.any { s(f).contains(it) } }
         return hit ?: "मुझे इसका जवाब याद नहीं आ रहा।"
     }
 
@@ -115,7 +135,10 @@ object Smart {
         val today = SimpleDateFormat("d MMMM yyyy, EEEE", Locale("en", "IN")).format(Date())
         val ans = Brain.quickText(
             "आज की तारीख़: $today. सवाल: $raw\nइंटरनेट पर ताज़ा जानकारी देखकर हिंदी में 2 से 3 छोटे वाक्यों में जवाब दो। " +
-                "सादा टेक्स्ट, कोई markdown, लिंक या सितारे नहीं। अगर पक्का न पता चले तो साफ़ कहो।", 600, 10000L, false
+                "सादा टेक्स्ट, कोई markdown, लिंक या सितारे नहीं। अगर पक्का न पता चले तो साफ़ कहो।",
+            600,
+            10000L,
+            false
         )?.trim() ?: return null
         return ans.replace(Regex("[*#]+"), "").replace(Regex("\\s+"), " ").take(700)
     }
@@ -124,19 +147,18 @@ object Smart {
 
     private fun clipboard(ctx: Context, t: String): String {
         val text = try {
-            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString()
-        } catch (e: Exception) {
+            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString()
+        } catch (_: Exception) {
             null
         }
         if (text.isNullOrBlank()) return "क्लिपबोर्ड खाली है। पहले कुछ कॉपी करो।"
-        val low = t
         val task = when {
-            listOf("translate", "ट्रांसलेट", "अनुवाद", "english", "अंग्रेजी", "angrezi").any { low.contains(s(it)) } ->
+            listOf("translate", "ट्रांसलेट", "अनुवाद", "english", "अंग्रेजी", "angrezi").any { t.contains(s(it)) } ->
                 "इस टेक्स्ट का अनुवाद करो: अगर यह हिंदी है तो English में, वरना हिंदी में। सिर्फ़ अनुवाद दो।"
-            listOf("summary", "सारांश", "short", "chhota", "छोटा", "saransh").any { low.contains(s(it)) } ->
+            listOf("summary", "सारांश", "short", "chhota", "छोटा", "saransh").any { t.contains(s(it)) } ->
                 "इस टेक्स्ट का हिंदी में 2 से 3 वाक्यों में सारांश दो।"
-            listOf("padho", "पढ़ो", "sunao", "सुनाओ").any { low.contains(s(it)) } && !low.contains(s("samjhao")) && !low.contains(s("समझाओ")) ->
+            listOf("padho", "पढ़ो", "sunao", "सुनाओ").any { t.contains(s(it)) } && !t.contains(s("samjhao")) && !t.contains(s("समझाओ")) ->
                 return "क्लिपबोर्ड में है: " + text.take(600)
             else -> "इस टेक्स्ट का मतलब हिंदी में आसान शब्दों में 2 से 3 वाक्यों में समझाओ।"
         }
@@ -155,15 +177,17 @@ object Smart {
         return Brain.quickText(
             "अभी का समय: $now. नीचे मेरी नोट्स और लिस्ट हैं (JSON जैसे दिख सकते हैं, उनसे असली काम निकालो):\n$ctx\n" +
                 "इनके आधार पर $day का एक सीधा, छोटा प्लान हिंदी में बनाओ: 4 से 6 बातें, हर एक समय के साथ, बोलकर सुनाने लायक। सादा टेक्स्ट। " +
-                "अगर कुछ भी काम नहीं मिला तो कहो कि पहले नोट या लिस्ट में काम जोड़ो।", 700
+                "अगर कुछ भी काम नहीं मिला तो कहो कि पहले नोट या लिस्ट में काम जोड़ो।",
+            700
         )?.trim()?.replace(Regex("[*#]+"), "") ?: "प्लान बनाने के लिए Gemini key और इंटरनेट चाहिए।"
     }
 
     // ------------------------------------------------------------------ plain-words daily reminder
 
     private val REM_NOISE = setOf(
-        "roz", "रोज़", "रोज", "daily", "har", "हर", "din", "दिन", "subah", "सुबह", "shaam", "शाम", "raat", "रात", "dopahar", "दोपहर", "baje", "बजे", "ki", "की", "ka", "का", "ke", "के",
-        "mujhe", "मुझे", "ko", "को", "hey", "micro", "माइक्रो", "me", "मे", "mein", "में", "sab", "pe", "पे", "par", "पर"
+        "roz", "रोज़", "रोज", "daily", "har", "हर", "din", "दिन", "subah", "सुबह", "shaam", "शाम", "raat", "रात", "dopahar", "दोपहर",
+        "baje", "बजे", "ki", "की", "ka", "का", "ke", "के", "mujhe", "मुझे", "ko", "को", "hey", "micro", "माइक्रो",
+        "me", "मे", "mein", "में", "sab", "pe", "पे", "par", "पर"
     ).map { s(it) }.toSet()
 
     private fun dailyReminder(t: String, words: List<String>): String? {
@@ -175,11 +199,20 @@ object Smart {
         fun has(vararg w: String) = w.any { t.contains(s(it)) }
         if (has("shaam", "शाम", "raat", "रात", "dopahar", "दोपहर") && h < 12) h += 12
         if (h !in 0..23) return null
-        val thing = words.subList(0, yi).filter { it !in REM_NOISE && it.toIntOrNull() == null && Local.numberOf(it) == null }.joinToString(" ").trim().ifBlank { "ज़रूरी काम" }
-        val a = try { JSONArray(Prefs.rules) } catch (e: Exception) { JSONArray() }
-        a.put(JSONObject().put("id", System.nanoTime()).put("k", "time").put("at", String.format(Locale.US, "%02d:00", h)).put("cmd", "बोलो $thing का समय हो गया").put("last", ""))
+        val thing = words.subList(0, yi)
+            .filter { it !in REM_NOISE && it.toIntOrNull() == null && Local.numberOf(it) == null }
+            .joinToString(" ")
+            .trim()
+            .ifBlank { "ज़रूरी काम" }
+        val a = try {
+            JSONArray(Prefs.rules)
+        } catch (_: Exception) {
+            JSONArray()
+        }
+        val formattedTime = String.format(Locale.US, "%02d:00", h)
+        a.put(JSONObject().put("id", System.nanoTime()).put("k", "time").put("at", formattedTime).put("cmd", "बोलो $thing का समय हो गया").put("last", ""))
         Prefs.rules = a.toString()
-        return "ठीक है, रोज़ ${String.format(Locale.US, "%02d:00", h)} बजे $thing याद दिलाऊँगा। Zyro चालू रखना।"
+        return "ठीक है, रोज़ $formattedTime बजे $thing याद दिलाऊँगा। Zyro चालू रखना।"
     }
 
     // ------------------------------------------------------------------ voice commands
@@ -189,32 +222,35 @@ object Smart {
         fun any(vararg w: String) = w.any { t.contains(s(it)) }
         fun word(vararg w: String) = w.any { x -> words.contains(s(x)) }
 
-        // leave a practice mode
         if (persona != null && modeCommand(raw)) {
             clear()
             return "ठीक है, मोड बंद। अब नॉर्मल बात करते हैं।"
         }
 
-        // custom personality: "tum Tony Stark ban jao", "Sherlock jaisa baat karo", "personality Yoda"
         if (persona != null && personaName.startsWith("custom:") &&
             any("normal ho jao", "नॉर्मल हो जाओ", "apni personality", "अपनी पर्सनैलिटी", "personality band", "पर्सनैलिटी बंद", "asli roop", "असली रूप")) {
             clear()
             return "ठीक है, अब मैं अपने असली रूप में हूँ।"
         }
         if (any("personality list", "पर्सनैलिटी लिस्ट", "kaun kaun si personality", "कौन कौन सी पर्सनैलिटी")) {
-            val keys = try { JSONObject(Prefs.personas).keys().asSequence().toList() } catch (e: Exception) { emptyList<String>() }
+            val keys = try {
+                JSONObject(Prefs.personas).keys().asSequence().toList()
+            } catch (_: Exception) {
+                emptyList()
+            }
             return if (keys.isEmpty()) "अभी कोई सेव्ड पर्सनैलिटी नहीं है। बोलो, तुम टोनी स्टार्क बन जाओ।" else "सेव्ड पर्सनैलिटी: " + keys.joinToString(", ")
         }
         val pm = Regex("(.+?)\\s+(?:ban jao|ban jaao|बन जाओ|बन जाइए|jaisa baat karo|jaise baat karo|जैसा बात करो|जैसे बात करो|jaisa bolo|jaise bolo|जैसे बोलो|जैसा बोलो|ki tarah baat karo|की तरह बात करो)")
             .find(raw.trim()) ?: Regex("(?:personality|पर्सनैलिटी|पर्सनालिटी)\\s+(.+)", RegexOption.IGNORE_CASE).find(raw.trim())
         if (pm != null) {
-            var who = pm.groupValues[1]
-            val junk = setOf("micro", "माइक्रो", "tum", "तुम", "aap", "आप", "ab", "अब", "ek", "एक", "mere", "मेरे", "liye", "लिए", "hey", "ok", "okay", "please", "ab", "se", "से", "ki", "की", "ka", "का", "jaisa", "jaise", "जैसा", "जैसे", "set", "karo", "करो", "badlo", "बदलो", "meri", "मेरी")
-            who = who.split(Regex("\\s+")).filter { it.lowercase() !in junk }.joinToString(" ").trim(' ', ',', '.')
+            val junk = setOf("micro", "माइक्रो", "tum", "तुम", "aap", "आप", "ab", "अब", "ek", "एक", "mere", "मेरे", "liye", "लिए", "hey", "ok", "okay", "please", "se", "से", "ki", "की", "ka", "का", "jaisa", "jaise", "जैसा", "जैसे", "set", "karo", "करो", "badlo", "बदलो", "meri", "मेरी")
+            val who = pm.groupValues[1].split(Regex("\\s+"))
+                .filter { it.lowercase(Locale.US) !in junk }
+                .joinToString(" ")
+                .trim(' ', ',', '.')
             if (who.length in 2..40) return startCustom(who)
         }
 
-        // practice modes
         if (word("quiz", "क्विज़", "क्विज") && any("lo", "लो", "shuru", "शुरू", "karo", "करो", "khelo", "खेलो", "start", "mujhse", "मुझसे")) {
             val topic = topicAfter(t).ifBlank { "सामान्य ज्ञान" }
             return startMode(
@@ -249,7 +285,6 @@ object Smart {
             )
         }
 
-        // memory
         if (any("yaad rakho", "याद रखो", "yaad rakhna", "याद रखना", "remember that", "yaad rakh")) {
             val m = Regex("(?:yaad rakho|याद रखो|yaad rakhna|याद रखना|remember that|yaad rakh)\\s+(?:ki|कि|that)?\\s*(.+)$").find(t)
             val fact = m?.groupValues?.get(1)?.trim()
@@ -265,22 +300,18 @@ object Smart {
             return recall(raw)
         }
 
-        // plain-words daily reminder
         if (any("yaad dila", "याद दिला") && any("roz", "रोज़", "रोज", "daily", "har din", "हर दिन")) {
             dailyReminder(t, words)?.let { return it }
         }
 
-        // clipboard
         if (any("clipboard", "क्लिपबोर्ड", "copy kiya", "कॉपी किया", "copy kiya hua", "कॉपी किया हुआ")) return clipboard(ctx, t)
 
-        // day plan
         if (any("plan banao", "प्लान बनाओ", "din ka plan", "दिन का प्लान", "mera plan", "मेरा प्लान")) return plan(t)
 
-        // live internet answers
         val explicit = any("internet", "इंटरनेट", "google", "गूगल") &&
             any("pe", "पे", "par", "पर", "dekho", "देखो", "batao", "बताओ", "search", "सर्च", "se", "से") &&
             !any("maps", "मैप", "khol", "खोल", "open", "ओपन", "chalu", "चालू", "navigate", "नेविगेट")
-        val topic = word("khabar", "खबर", "ख़बर", "news", "न्यूज़", "न्यूज", "score", "स्कोर", "rate", "रेट", "bhav", "भाव", "price", "कीमत", "kimat", "कीमत", "match", "मैच")
+        val topic = word("khabar", "खबर", "ख़बर", "news", "न्यूज़", "न्यूज", "score", "स्कोर", "rate", "रेट", "bhav", "भाव", "price", "कीमत", "kimat", "match", "मैच")
         val fresh = word("aaj", "आज", "latest", "abhi", "अभी", "live", "taaza", "ताज़ा", "ताजा", "kya", "क्या", "kitna", "कितना", "kitne", "कितने")
         if (explicit || (topic && fresh)) {
             return live(raw)

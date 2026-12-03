@@ -4,7 +4,9 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
+import androidx.core.content.edit
 import org.json.JSONObject
+import java.util.Locale
 
 /**
  * "Mission: kal Bathinda se Delhi ka sasta bus ticket dhundo": a goal, not a command.
@@ -83,9 +85,9 @@ object Mission {
 
         // the goal = the sentence without the word "mission"
         var goal = raw.trim()
-        val i = listOf("mission", "मिशन", "mishan").map { goal.lowercase().indexOf(it) }.filter { it >= 0 }.minOrNull()
+        val i = listOf("mission", "मिशन", "mishan").map { goal.lowercase(Locale.ROOT).indexOf(it) }.filter { it >= 0 }.minOrNull()
         if (i != null) {
-            val w = listOf("mission", "मिशन", "mishan").first { goal.lowercase().indexOf(it) == i }
+            val w = listOf("mission", "मिशन", "mishan").first { goal.lowercase(Locale.ROOT).indexOf(it) == i }
             goal = (goal.substring(0, i) + " " + goal.substring(i + w.length)).trim(' ', ',', ':', '.')
         }
         if (goal.length < 6) return "बताओ मिशन क्या है? जैसे: मिशन, कल का सबसे सस्ता बस टिकट बठिंडा से दिल्ली ढूंढो।"
@@ -93,15 +95,15 @@ object Mission {
         val plan = makePlan(goal) ?: return "प्लान नहीं बन पाया, इंटरनेट या Gemini key देखो।"
         pending = plan
         pendingAt = System.currentTimeMillis()
-        try { Assistant.get(ctx).note("🎯 मिशन: ${plan.goal}") } catch (e: Exception) { }
-        plan.steps.forEachIndexed { n, s -> try { Assistant.get(ctx).note("  ${n + 1}. $s") } catch (e: Exception) { } }
+        try { Assistant.get(ctx).note("🎯 मिशन: ${plan.goal}") } catch (_: Exception) { }
+        plan.steps.forEachIndexed { n, s -> try { Assistant.get(ctx).note("  ${n + 1}. $s") } catch (_: Exception) { } }
         return "${plan.steps.size} स्टेप का प्लान बनाया: ${plan.summary} शुरू करूँ?"
     }
 
     private fun makePlan(goal: String): Plan? {
         val prompt = "तुम एक Android फ़ोन-एजेंट के प्लानर हो। यूज़र का लक्ष्य: \"$goal\"\n" +
             "इसे 2 से 5 छोटे, अलग-अलग स्टेप में तोड़ो। हर स्टेप ऐसा काम हो जो फ़ोन-एजेंट एक या दो ऐप में खुद कर सके, पूरे वाक्य में, ऐप का नाम लेकर " +
-            "(जैसे \"Chrome में ... खोजकर टॉप 3 नतीजे और दाम नोट करो\", \"Google Maps में ... की दूरी देखो\"). पिछले स्टेप का नतीजा अगले स्टेप को दिया जाएगा।\n" +
+            "(जैसे \"Chrome में ... खोजकर टॉप 3 नतीजे और दाम नोट करो\", \"Google Maps में ... की दूरी देखो\")। पिछले स्टेप का नतीजा अगले स्टेप को दिया जाएगा।\n" +
             "नियम: पैसे देना, ऑर्डर/बुकिंग कन्फ़र्म करना, मैसेज भेजना, कुछ डिलीट करना, बैंक/UPI ऐप खोलना कभी स्टेप न बनाओ। इनकी जगह " +
             "\"सिर्फ़ तैयार करो और कन्फ़र्म करने से पहले रुक जाओ\" वाला स्टेप लिखो।\n" +
             "सिर्फ़ JSON दो: {\"summary\":\"एक छोटा हिंदी वाक्य जो प्लान बताए\",\"steps\":[\"...\",\"...\"]}"
@@ -111,20 +113,21 @@ object Mission {
             val a = j.getJSONArray("steps")
             val steps = (0 until minOf(a.length(), 5)).map { a.getString(it).trim() }.filter { it.length > 5 }
             if (steps.isEmpty()) null else Plan(goal, steps, j.optString("summary", "").ifBlank { "" })
-        } catch (e: Exception) { null }
+        } catch (_: Exception) { null }
     }
 
     private fun notif(ctx: Context, title: String, text: String, ongoing: Boolean) {
         try {
             val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.createNotificationChannel(NotificationChannel(CHANNEL, "Zyro mission", NotificationManager.IMPORTANCE_LOW))
+            @Suppress("DEPRECATION")
             val n = Notification.Builder(ctx, CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_menu_compass)
                 .setContentTitle(title).setContentText(text)
                 .setStyle(Notification.BigTextStyle().bigText(text))
                 .setOngoing(ongoing).setOnlyAlertOnce(true).build()
             nm.notify(NOTIF_ID, n)
-        } catch (e: Exception) { }
+        } catch (_: Exception) { }
     }
 
     private fun run(ctx: Context, hands: Hands, plan: Plan) {
@@ -171,9 +174,9 @@ object Mission {
             done == 0 -> "मिशन शुरू नहीं हो पाया।"
             else -> "मिशन पूरा। " + results.joinToString(" ") { it.take(120) }
         }
-        sp(ctx).edit().putString("report", text).apply()
+        sp(ctx).edit { putString("report", text) }
         active = false; cancelled = false
         notif(ctx, if (stopped) "Zyro मिशन रुका" else "Zyro मिशन पूरा", text, false)
-        try { Assistant.get(ctx).announce(text) } catch (e: Exception) { }
+        try { Assistant.get(ctx).announce(text) } catch (_: Exception) { }
     }
 }

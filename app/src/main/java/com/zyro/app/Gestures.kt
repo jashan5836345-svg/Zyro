@@ -1,26 +1,29 @@
 package com.zyro.app
 
-import android.app.AlarmManager
-import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
-import java.util.Calendar
-import java.util.Locale
+import android.os.VibrationEffect
+import android.os.Vibrator
+import kotlin.math.abs
+import kotlin.math.min
+import kotlin.math.sqrt
 
-
-/** Gestures: face-down silence, pocket detection and a double shake for the torch. */
+/** Gestures: face-down silence, pocket detection, wave trigger, and a double shake for the torch. */
 object Gestures {
     @Volatile var faceDown = false
+
     /** In a pocket = covered AND dark for at least 2 seconds (a hand held over the phone for a wave does not count). */
-    val inPocket: Boolean get() = near && lux < 8f && nearStart != 0L && System.currentTimeMillis() - nearStart > 2000
+    val inPocket: Boolean
+        get() = near && lux < 8f && nearStart != 0L && System.currentTimeMillis() - nearStart > 2000
+
     @Volatile private var nearStart = 0L
 
     var onFlipUp: (() -> Unit)? = null
     var onFaceDown: (() -> Unit)? = null
+
     /** A quick hand wave over the phone (close, then away again within a moment). */
     var onWave: (() -> Unit)? = null
     private var nearSince = 0L
@@ -36,6 +39,7 @@ object Gestures {
     private var burstStart = 0L
     private var burstCount = 0
     private var torchOn = false
+
     @Volatile private var near = false
     @Volatile private var lux = 100f
 
@@ -47,9 +51,11 @@ object Gestures {
     /** A short tick so a gesture feels acknowledged even when the screen is off. */
     private fun tick() {
         try {
-            val v = appCtx?.getSystemService(Context.VIBRATOR_SERVICE) as? android.os.Vibrator ?: return
-            v.vibrate(android.os.VibrationEffect.createOneShot(30, 200))
-        } catch (e: Exception) { }
+            @Suppress("DEPRECATION")
+            val v = appCtx?.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator ?: return
+            v.vibrate(VibrationEffect.createOneShot(30, 200))
+        } catch (_: Exception) {
+        }
     }
 
     fun start(ctx: Context, hands: Hands) {
@@ -57,6 +63,7 @@ object Gestures {
         appCtx = ctx.applicationContext
         val m = ctx.getSystemService(Context.SENSOR_SERVICE) as SensorManager
         sm = m
+
         val acc = m.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
         if (acc != null) {
             val l = object : SensorEventListener {
@@ -67,7 +74,7 @@ object Gestures {
                     val now = System.currentTimeMillis()
 
                     // face down: the screen looks at the table
-                    if (z < -8f && Math.abs(x) < 3f && Math.abs(y) < 3f) {
+                    if (z < -8f && abs(x) < 3f && abs(y) < 3f) {
                         if (downSince == 0L) downSince = now
                         if (!faceDown && now - downSince > 1500) {
                             faceDown = true
@@ -83,12 +90,18 @@ object Gestures {
 
                     // double shake = torch on / off
                     if (Prefs.shakeTorch && !faceDown && !inPocket) {
-                        val mag = Math.sqrt((x * x + y * y + z * z).toDouble()).toFloat()
-                        if (Math.abs(mag - 9.81f) > 15f) {
+                        val mag = sqrt((x * x + y * y + z * z).toDouble()).toFloat()
+                        if (abs(mag - 9.81f) > 15f) {
                             // walking, running or a bumpy ride makes many spikes: only a deliberate pair counts
-                            if (now - burstStart > 3000) { burstStart = now; burstCount = 0 }
+                            if (now - burstStart > 3000) {
+                                burstStart = now
+                                burstCount = 0
+                            }
                             burstCount++
-                            if (burstCount > 4) { lastSpike = 0L; return }
+                            if (burstCount > 4) {
+                                lastSpike = 0L
+                                return
+                            }
                             val gap = now - lastSpike
                             if (gap in 250..900) {
                                 lastSpike = 0L
@@ -101,20 +114,25 @@ object Gestures {
                         }
                     }
                 }
+
                 override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
             }
             accL = l
             m.registerListener(l, acc, SensorManager.SENSOR_DELAY_GAME)
         }
+
         val prox = m.getDefaultSensor(Sensor.TYPE_PROXIMITY)
         if (prox != null) {
-            val limit = Math.min(prox.maximumRange, 5f)
+            val limit = min(prox.maximumRange, 5f)
             val l = object : SensorEventListener {
                 override fun onSensorChanged(e: SensorEvent) {
                     val wasNear = near
                     near = e.values[0] < limit
                     val now = System.currentTimeMillis()
-                    if (near && !wasNear) { nearSince = now; nearStart = now }
+                    if (near && !wasNear) {
+                        nearSince = now
+                        nearStart = now
+                    }
                     if (!near) nearStart = 0L
                     if (!near && wasNear && nearSince != 0L && now - nearSince < 700 && lux >= 4f) {
                         nearSince = 0L
@@ -122,22 +140,26 @@ object Gestures {
                         onWave?.invoke()
                     }
                 }
+
                 override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
             }
             proxL = l
             m.registerListener(l, prox, SensorManager.SENSOR_DELAY_NORMAL)
         }
+
         val light = m.getDefaultSensor(Sensor.TYPE_LIGHT)
         if (light != null) {
             val l = object : SensorEventListener {
                 override fun onSensorChanged(e: SensorEvent) {
                     lux = e.values[0]
                 }
+
                 override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
             }
             lightL = l
             m.registerListener(l, light, SensorManager.SENSOR_DELAY_NORMAL)
         }
+
         started = true
     }
 
@@ -146,8 +168,7 @@ object Gestures {
             accL?.let { sm?.unregisterListener(it) }
             proxL?.let { sm?.unregisterListener(it) }
             lightL?.let { sm?.unregisterListener(it) }
-        } catch (e: Exception) {
-            // ignore
+        } catch (_: Exception) {
         }
         accL = null
         proxL = null

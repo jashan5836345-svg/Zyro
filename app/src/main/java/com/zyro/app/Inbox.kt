@@ -3,6 +3,7 @@ package com.zyro.app
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
+import java.util.Locale
 
 /** "WhatsApp pe kya aaya?", "Rahul ka message kya tha?", "kitne naye message hain?": answers from the notification log, nothing leaves the phone. */
 object Inbox {
@@ -29,7 +30,10 @@ object Inbox {
         // "WhatsApp kholo" and similar are not questions about incoming messages
         if (any("khol", "खोल", "open") && !any("kya", "क्या", "kaun", "कौन")) return null
         if (!listenerOn(ctx)) {
-            try { ctx.startActivity(Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e: Exception) { }
+            try {
+                ctx.startActivity(Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (_: Exception) {
+            }
             return "मैसेज पढ़ने के लिए सेटिंग्स में Zyro को Notification access ON कर दो, फिर दोबारा पूछना।"
         }
         val all = synchronized(NotifService.log) { ArrayList(NotifService.log) }
@@ -37,15 +41,16 @@ object Inbox {
         // a sender name: any word of the request that matches the start of a sender in the log
         val words = t.split(Regex("[\\s,।.!?]+")).filter { it.length >= 3 }
         val sender = all.map { it.who }.distinct().firstOrNull { who ->
-            val w = Local.strip(who.lowercase())
-            w.length >= 3 && words.any { x -> w.startsWith(x) || x.startsWith(w.split(" ")[0]) && w.split(" ")[0].length >= 3 }
+            val w = Local.strip(who.lowercase(Locale.ROOT))
+            w.length >= 3 && words.any { x -> w.startsWith(x) || (x.startsWith(w.split(" ")[0]) && w.split(" ")[0].length >= 3) }
         }
         var list = all.filter { it.chat || appKey != null }
         if (appKey != null) list = list.filter { low(it.pkg + " " + it.app).contains(appKey) }
         if (sender != null) list = all.filter { it.who == sender }
         if (list.isEmpty()) {
             return if (all.isEmpty()) "अभी तक कोई नई notification नहीं आई। (मैं सिर्फ़ वो देख पाता हूँ जो Zyro चालू होने के बाद आईं।)"
-            else if (sender != null) "$sender का कोई मैसेज नहीं मिला।" else "इस ऐप से कोई नया मैसेज नहीं है।"
+            else if (sender != null) "$sender का कोई मैसेज नहीं मिला।"
+            else "इस ऐप से कोई नया मैसेज नहीं है।"
         }
         if (sender != null) {
             val msgs = list.takeLast(3).joinToString("। ") { it.text }
@@ -63,5 +68,5 @@ object Inbox {
         return sb.toString().take(700)
     }
 
-    private fun low(s: String) = s.lowercase()
+    private fun low(s: String) = s.lowercase(Locale.ROOT)
 }

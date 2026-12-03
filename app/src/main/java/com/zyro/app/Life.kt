@@ -18,15 +18,26 @@ object Life {
     private fun dayString(offset: Int = 0): String {
         val c = Calendar.getInstance()
         c.add(Calendar.DAY_OF_MONTH, offset)
-        return String.format(Locale.US, "%04d-%02d-%02d", c.get(Calendar.YEAR), c.get(Calendar.MONTH) + 1, c.get(Calendar.DAY_OF_MONTH))
+        return String.format(
+            Locale.US,
+            "%04d-%02d-%02d",
+            c.get(Calendar.YEAR),
+            c.get(Calendar.MONTH) + 1,
+            c.get(Calendar.DAY_OF_MONTH)
+        )
     }
 
     // ------------------------------------------------------------------ habit streaks
 
-    private fun streaks(): JSONObject = try { JSONObject(Prefs.streaks) } catch (e: Exception) { JSONObject() }
+    private fun streaks(): JSONObject = try {
+        JSONObject(Prefs.streaks)
+    } catch (_: Exception) {
+        JSONObject()
+    }
 
     private val H_NOISE = setOf(
-        "habit", "आदत", "jodo", "जोड़ो", "add", "banao", "बनाओ", "shuru", "शुरू", "karo", "करो", "ek", "एक", "nayi", "नई", "naya", "नया", "mein", "में", "ki", "की", "ka", "का",
+        "habit", "आदत", "jodo", "जोड़ो", "add", "banao", "बनाओ", "shuru", "शुरू", "karo", "करो",
+        "ek", "एक", "nayi", "नई", "naya", "नया", "mein", "में", "ki", "की", "ka", "का",
         "hey", "micro", "माइक्रो", "mujhe", "मुझे", "hatao", "हटाओ", "delete", "ko", "को", "track", "ट्रैक"
     ).map { s(it) }.toSet()
 
@@ -86,7 +97,11 @@ object Life {
     private fun rating(t: String, words: List<String>): String? {
         fun any(vararg w: String) = w.any { t.contains(s(it)) }
         if (any("mera hafta kaisa", "मेरा हफ्ता कैसा", "hafta kaisa raha", "हफ्ता कैसा रहा", "mere din kaise", "मेरे दिन कैसे")) {
-            val d = try { JSONObject(Prefs.ratings) } catch (e: Exception) { JSONObject() }
+            val d = try {
+                JSONObject(Prefs.ratings)
+            } catch (_: Exception) {
+                JSONObject()
+            }
             val vals = (0 until 7).mapNotNull { i -> d.optInt(dayString(-i), 0).takeIf { it > 0 } }
             if (vals.isEmpty()) return "अभी इस हफ़्ते की कोई रेटिंग नहीं है। रोज़ बोलो, आज का दिन 8 में से रेट करो।"
             val avg = vals.sum() / vals.size.toFloat()
@@ -94,8 +109,13 @@ object Life {
                 if (avg < 5) " थोड़ा भारी हफ़्ता रहा, खुद का ख़याल रखना।" else " अच्छा चल रहा है!"
         }
         if (any("aaj ka din", "आज का दिन") && any("rate", "रेट", "rating", "रेटिंग", "out of", "में से", "mein se", "number", "नंबर")) {
-            val n = words.firstNotNullOfOrNull { w -> (w.toIntOrNull() ?: Local.numberOf(w))?.takeIf { it in 1..10 } } ?: return "1 से 10 में कितना? जैसे: आज का दिन 8 में से रेट करो।"
-            val d = try { JSONObject(Prefs.ratings) } catch (e: Exception) { JSONObject() }
+            val n = words.firstNotNullOfOrNull { w -> (w.toIntOrNull() ?: Local.numberOf(w))?.takeIf { it in 1..10 } }
+                ?: return "1 से 10 में कितना? जैसे: आज का दिन 8 में से रेट करो।"
+            val d = try {
+                JSONObject(Prefs.ratings)
+            } catch (_: Exception) {
+                JSONObject()
+            }
             d.put(dayString(), n)
             val keys = ArrayList<String>()
             val it = d.keys()
@@ -121,7 +141,8 @@ object Life {
         if (!any("stopwatch", "स्टॉपवॉच", "स्टॉप वॉच", "stop watch")) return null
         fun fmt(ms: Long): String {
             val sec = ms / 1000
-            return if (sec >= 3600) "${sec / 3600} घंटा ${sec % 3600 / 60} मिनट ${sec % 60} सेकंड" else "${sec / 60} मिनट ${sec % 60} सेकंड"
+            return if (sec >= 3600) "${sec / 3600} घंटा ${sec % 3600 / 60} मिनट ${sec % 60} सेकंड"
+            else "${sec / 60} मिनट ${sec % 60} सेकंड"
         }
         return when {
             any("shuru", "शुरू", "start", "chalu", "चालू", "reset", "रीसेट") -> {
@@ -145,7 +166,12 @@ object Life {
         if (!any("decide", "डिसाइड", "chuno", "चुनो", "faisla", "फैसला", "konsa", "कौनसा", "कौन सा", "select", "pick")) return null
         val ya = words.indexOfFirst { it == "ya" || it == "या" }
         if (ya <= 0 || ya >= words.size - 1) return null
-        val noise = setOf("decide", "डिसाइड", "karo", "करो", "chuno", "चुनो", "faisla", "फैसला", "konsa", "कौनसा", "कौन", "सा", "select", "pick", "mere", "मेरे", "liye", "लिए", "mein", "में", "se", "से", "hey", "micro", "माइक्रो", "bolo", "बोलो", "kya", "क्या", "lena", "लेना", "chahiye", "चाहिए", "hai", "है", "mujhe", "मुझे").map { s(it) }.toSet()
+        val noise = setOf(
+            "decide", "डिसाइड", "karo", "करो", "chuno", "चुनो", "faisla", "फैसला",
+            "konsa", "कौनसा", "कौन", "सा", "select", "pick", "mere", "मेरे", "liye", "लिए",
+            "mein", "में", "se", "से", "hey", "micro", "माइक्रो", "bolo", "बोलो", "kya", "क्या",
+            "lena", "लेना", "chahiye", "चाहिए", "hai", "है", "mujhe", "मुझे"
+        ).map { s(it) }.toSet()
         val opts = ArrayList<String>()
         var cur = ArrayList<String>()
         for (w in words) {

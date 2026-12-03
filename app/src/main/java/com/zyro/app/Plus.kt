@@ -10,6 +10,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Calendar
 import java.util.Locale
+import kotlin.math.pow
+import kotlin.math.roundToLong
 
 /**
  * Extra helpers: focus timer, repeating reminders, birthdays and exam countdowns, money calculators,
@@ -27,7 +29,10 @@ object Plus {
 
     private fun say(text: String) {
         val c = appCtx ?: return
-        Assistant.get(c).announce(text)
+        try {
+            Assistant.get(c).announce(text)
+        } catch (_: Exception) {
+        }
     }
 
     // ------------------------------------------------------------------ number helpers
@@ -37,9 +42,13 @@ object Plus {
     private val LAKH = setOf("lakh", "लाख", "lac", "lakhs").map { s(it) }.toSet()
     private val CRORE = setOf("crore", "करोड़", "करोड", "cr").map { s(it) }.toSet()
     private val HAZAR = setOf("hazar", "hazaar", "हज़ार", "हजार", "thousand", "k").map { s(it) }.toSet()
-    private val PCT = setOf("percent", "प्रतिशत", "pratishat", "fisadi", "फ़ीसदी", "फीसदी", "percentage", "%", "परसेंट", "पर्सेंट").map { s(it) }.toSet()
+    private val PCT = setOf(
+        "percent", "प्रतिशत", "pratishat", "fisadi", "फ़ीसदी", "फीसदी",
+        "percentage", "%", "परसेंट", "पर्सेंट"
+    ).map { s(it) }.toSet()
     private val YEAR = setOf("saal", "साल", "year", "years", "varsh", "वर्ष").map { s(it) }.toSet()
     private val MONTH = setOf("mahine", "महीने", "month", "months", "mahina", "महीना").map { s(it) }.toSet()
+    private val PEOPLE_UNITS = setOf("log", "लोग", "people", "logon", "लोगों", "dost", "दोस्त", "persons").map { s(it) }.toSet()
 
     private fun nums(words: List<String>): List<Num> {
         val out = ArrayList<Num>()
@@ -77,47 +86,55 @@ object Plus {
     }
 
     private fun money(x: Double): String {
-        val r = Math.round(x)
-        return if (r >= 10_000_000) String.format(Locale.US, "%.2f करोड़", r / 1e7)
-        else if (r >= 100_000) String.format(Locale.US, "%.2f लाख", r / 1e5)
-        else r.toString()
+        val r = x.roundToLong()
+        return when {
+            r >= 10_000_000L -> String.format(Locale.US, "%.2f करोड़", r / 1e7)
+            r >= 100_000L -> String.format(Locale.US, "%.2f लाख", r / 1e5)
+            else -> r.toString()
+        }
     }
 
     private fun finance(t: String, words: List<String>): String? {
         fun any(vararg w: String) = w.any { t.contains(s(it)) }
         val ns = nums(words)
         if (words.contains("emi") || words.contains("ईएमआई") || any("loan ki kist", "लोन की किस्त")) {
-            val rate = ns.firstOrNull { it.unit in PCT }?.v ?: return "EMI के लिए बोलो: EMI निकालो, 5 लाख, 10 प्रतिशत, 5 साल।"
+            val rate = ns.firstOrNull { it.unit in PCT }?.v
+                ?: return "EMI के लिए बोलो: EMI निकालो, 5 लाख, 10 प्रतिशत, 5 साल।"
             val yrs = ns.firstOrNull { it.unit in YEAR }?.v
             val mon = ns.firstOrNull { it.unit in MONTH }?.v
-            val n = (if (yrs != null) yrs * 12 else mon) ?: return "कितने साल या महीने के लिए? ऐसे बोलो: EMI निकालो, 5 लाख, 10 प्रतिशत, 5 साल।"
-            val p = ns.filter { it.unit !in PCT && it.unit !in YEAR && it.unit !in MONTH }.maxByOrNull { it.v }?.v ?: return "लोन की रकम बताओ।"
-            val r = rate / 12 / 100
-            val emi = if (r == 0.0) p / n else p * r * Math.pow(1 + r, n) / (Math.pow(1 + r, n) - 1)
+            val n = (if (yrs != null) yrs * 12.0 else mon)
+                ?: return "कितने साल या महीने के लिए? ऐसे बोलो: EMI निकालो, 5 लाख, 10 प्रतिशत, 5 साल।"
+            if (n <= 0.0) return "समय शून्य से ज़्यादा होना चाहिए।"
+            val p = ns.filter { it.unit !in PCT && it.unit !in YEAR && it.unit !in MONTH }
+                .maxByOrNull { it.v }?.v ?: return "लोन की रकम बताओ।"
+            val r = rate / 12.0 / 100.0
+            val emi = if (r == 0.0) p / n else p * r * (1.0 + r).pow(n) / ((1.0 + r).pow(n) - 1.0)
             val total = emi * n
             return "${money(p)} रुपये के लोन पर हर महीने की EMI लगभग ${money(emi)} रुपये होगी। कुल ब्याज ${money(total - p)} और कुल देना ${money(total)} रुपये।"
         }
-        if (any("baant", "बांट", "बाँट", "split", "hissa", "हिस्सा") && ns.any { it.unit in setOf("log", "लोग", "people", "logon", "लोगों", "dost", "दोस्त", "persons").map { x -> s(x) } }) {
-            val people = ns.first { it.unit in setOf("log", "लोग", "people", "logon", "लोगों", "dost", "दोस्त", "persons").map { x -> s(x) } }.v.toInt().coerceAtLeast(1)
+        if (any("baant", "बांट", "बाँट", "split", "hissa", "हिस्सा") && ns.any { it.unit in PEOPLE_UNITS }) {
+            val people = ns.first { it.unit in PEOPLE_UNITS }.v.toInt().coerceAtLeast(1)
             val tip = ns.firstOrNull { it.unit in PCT }?.v ?: 0.0
-            val bill = ns.filter { it.unit !in PCT && it.v.toInt() != people }.maxByOrNull { it.v }?.v ?: return "बिल की रकम बताओ।"
-            val total = bill * (1 + tip / 100)
+            val bill = ns.filter { it.unit !in PCT && it.v.toInt() != people }
+                .maxByOrNull { it.v }?.v ?: return "बिल की रकम बताओ।"
+            val total = bill * (1.0 + tip / 100.0)
             return "कुल ${money(total)} रुपये, $people लोगों में हर एक के ${money(total / people)} रुपये।"
         }
         if (any("discount", "डिस्काउंट", "chhoot", "छूट", "chhut", "sale", "off") && ns.any { it.unit in PCT }) {
             val pct = ns.first { it.unit in PCT }.v
             val price = ns.filter { it.unit !in PCT }.maxByOrNull { it.v }?.v ?: return "असली कीमत बताओ।"
-            val cut = price * pct / 100
+            val cut = price * pct / 100.0
             return "${money(price)} पर ${pct.toInt()} प्रतिशत छूट के बाद कीमत ${money(price - cut)} रुपये, यानी ${money(cut)} रुपये की बचत।"
         }
         if (words.contains("gst") || words.contains("जीएसटी")) {
             val pct = ns.firstOrNull { it.unit in PCT }?.v ?: 18.0
-            val price = ns.filter { it.unit !in PCT }.maxByOrNull { it.v }?.v ?: return "रकम बताओ, जैसे: 1000 पर GST 18 प्रतिशत।"
+            val price = ns.filter { it.unit !in PCT }.maxByOrNull { it.v }?.v
+                ?: return "रकम बताओ, जैसे: 1000 पर GST 18 प्रतिशत।"
             return if (any("include", "शामिल", "andar", "अंदर", "pehle", "पहले")) {
-                val base = price / (1 + pct / 100)
+                val base = price / (1.0 + pct / 100.0)
                 "${money(price)} में GST शामिल है तो असली कीमत ${money(base)} और GST ${money(price - base)} रुपये है।"
             } else {
-                "${money(price)} पर ${pct.toInt()} प्रतिशत GST ${money(price * pct / 100)} रुपये है, कुल ${money(price * (1 + pct / 100))} रुपये।"
+                "${money(price)} पर ${pct.toInt()} प्रतिशत GST ${money(price * pct / 100.0)} रुपये है, कुल ${money(price * (1.0 + pct / 100.0))} रुपये।"
             }
         }
         return null
@@ -172,10 +189,15 @@ object Plus {
 
     // ------------------------------------------------------------------ repeating reminders
 
-    private fun every(): JSONArray = try { JSONArray(Prefs.every) } catch (e: Exception) { JSONArray() }
+    private fun every(): JSONArray = try {
+        JSONArray(Prefs.every)
+    } catch (_: Exception) {
+        JSONArray()
+    }
 
     private val EVERY_NOISE = setOf(
-        "har", "हर", "mujhe", "मुझे", "ko", "को", "ki", "की", "ka", "का", "ke", "के", "mein", "में", "me", "minute", "मिनट", "ghante", "घंटे", "ghanta", "घंटा", "hour",
+        "har", "हर", "mujhe", "मुझे", "ko", "को", "ki", "की", "ka", "का", "ke", "के",
+        "mein", "में", "me", "minute", "मिनट", "ghante", "घंटे", "ghanta", "घंटा", "hour",
         "baad", "बाद", "hey", "micro", "माइक्रो", "pe", "पे", "par", "पर", "roz", "रोज़", "aadha", "आधा"
     ).map { s(it) }.toSet()
 
@@ -190,15 +212,29 @@ object Plus {
         for (i in 1 until words.size) {
             val u = words[i]
             val n = words[i - 1].toIntOrNull() ?: Local.numberOf(words[i - 1]) ?: continue
-            if (u.startsWith(s("minute")) || u.startsWith(s("मिनट"))) { minutes = n; break }
-            if (u.startsWith(s("ghant")) || u.startsWith(s("घंट")) || u.startsWith(s("hour"))) { minutes = n * 60; break }
+            if (u.startsWith(s("minute")) || u.startsWith(s("मिनट"))) {
+                minutes = n
+                break
+            }
+            if (u.startsWith(s("ghant")) || u.startsWith(s("घंट")) || u.startsWith(s("hour"))) {
+                minutes = n * 60
+                break
+            }
         }
-        if (minutes == 0 && (any("ghante", "घंटे", "ghanta", "घंटा", "hour"))) minutes = 60
+        if (minutes == 0 && any("ghante", "घंटे", "ghanta", "घंटा", "hour")) minutes = 60
         if (minutes < 5) return "कितने मिनट बाद? ऐसे बोलो: हर 45 मिनट में पानी पीने की याद दिलाओ।"
         val yi = words.indexOfFirst { it.startsWith(s("yaad")) || it.startsWith(s("याद")) }
-        val thing = words.subList(0, yi.coerceAtLeast(0)).filter { it !in EVERY_NOISE && it.toIntOrNull() == null && Local.numberOf(it) == null }.joinToString(" ").ifBlank { "ब्रेक" }
+        val thing = words.subList(0, yi.coerceAtLeast(0))
+            .filter { it !in EVERY_NOISE && it.toIntOrNull() == null && Local.numberOf(it) == null }
+            .joinToString(" ").ifBlank { "ब्रेक" }
         val a = every()
-        a.put(JSONObject().put("id", System.nanoTime()).put("min", minutes).put("thing", thing).put("next", System.currentTimeMillis() + minutes * 60_000L))
+        a.put(
+            JSONObject()
+                .put("id", System.nanoTime())
+                .put("min", minutes)
+                .put("thing", thing)
+                .put("next", System.currentTimeMillis() + minutes * 60_000L)
+        )
         Prefs.every = a.toString()
         return "ठीक है, हर $minutes मिनट पर $thing की याद दिलाऊँगा, सुबह 8 से रात 10 बजे के बीच। Zyro चालू रखना।"
     }
@@ -206,12 +242,25 @@ object Plus {
     // ------------------------------------------------------------------ birthdays and exam countdowns
 
     private val MONTHS: Map<String, Int> = mapOf(
-        "january" to 1, "jan" to 1, "जनवरी" to 1, "february" to 2, "feb" to 2, "फरवरी" to 2, "march" to 3, "मार्च" to 3, "april" to 4, "अप्रैल" to 4,
-        "may" to 5, "मई" to 5, "june" to 6, "जून" to 6, "july" to 7, "जुलाई" to 7, "august" to 8, "अगस्त" to 8, "september" to 9, "sep" to 9, "सितंबर" to 9, "सितम्बर" to 9,
-        "october" to 10, "oct" to 10, "अक्टूबर" to 10, "november" to 11, "nov" to 11, "नवंबर" to 11, "नवम्बर" to 11, "december" to 12, "dec" to 12, "दिसंबर" to 12, "दिसम्बर" to 12
+        "january" to 1, "jan" to 1, "जनवरी" to 1,
+        "february" to 2, "feb" to 2, "फरवरी" to 2,
+        "march" to 3, "मार्च" to 3,
+        "april" to 4, "अप्रैल" to 4,
+        "may" to 5, "मई" to 5,
+        "june" to 6, "जून" to 6,
+        "july" to 7, "जुलाई" to 7,
+        "august" to 8, "अगस्त" to 8,
+        "september" to 9, "sep" to 9, "सितंबर" to 9, "सितम्बर" to 9,
+        "october" to 10, "oct" to 10, "अक्टूबर" to 10,
+        "november" to 11, "nov" to 11, "नवंबर" to 11, "नवम्बर" to 11,
+        "december" to 12, "dec" to 12, "दिसंबर" to 12, "दिसम्बर" to 12
     ).mapKeys { s(it.key) }
 
-    private fun events(): JSONArray = try { JSONArray(Prefs.events) } catch (e: Exception) { JSONArray() }
+    private fun events(): JSONArray = try {
+        JSONArray(Prefs.events)
+    } catch (_: Exception) {
+        JSONArray()
+    }
 
     private fun kindOf(t: String): String? = when {
         listOf("birthday", "बर्थडे", "जन्मदिन", "janamdin", "janmdin", "जन्मदिवस").any { t.contains(s(it)) } -> "birthday"
@@ -232,15 +281,26 @@ object Plus {
     }
 
     private fun daysUntil(m: Int, d: Int, y: Int): Long {
-        val today = Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }
-        val c = (today.clone() as Calendar).apply { set(Calendar.MONTH, m - 1); set(Calendar.DAY_OF_MONTH, d) }
+        val today = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val c = (today.clone() as Calendar).apply {
+            set(Calendar.MONTH, (m - 1).coerceIn(0, 11))
+            set(Calendar.DAY_OF_MONTH, d.coerceIn(1, 31))
+        }
         if (y > 0) c.set(Calendar.YEAR, y) else if (c.before(today)) c.add(Calendar.YEAR, 1)
-        return Math.round((c.timeInMillis - today.timeInMillis) / 86_400_000.0)
+        return ((c.timeInMillis - today.timeInMillis) / 86_400_000.0).roundToLong()
     }
 
     private val EV_NOISE = setOf(
-        "ka", "का", "ki", "की", "ke", "के", "ko", "को", "meri", "मेरी", "mera", "मेरा", "mere", "मेरे", "hai", "है", "hain", "हैं", "yaad", "याद", "rakho", "रखो", "likh", "लिख", "lo", "लो", "save",
-        "hey", "micro", "माइक्रो", "tarikh", "तारीख", "तारीख़", "tareekh", "ek", "एक", "ko", "pe", "पे", "par", "पर", "me", "mein", "में", "agle", "next", "kab", "कब", "kitne", "कितने", "din", "दिन", "bache", "बचे", "baki", "बाकी"
+        "ka", "का", "ki", "की", "ke", "के", "ko", "को", "meri", "मेरी", "mera", "मेरा",
+        "mere", "मेरे", "hai", "है", "hain", "हैं", "yaad", "याद", "rakho", "रखो", "likh", "लिख",
+        "lo", "लो", "save", "hey", "micro", "माइक्रो", "tarikh", "तारीख", "तारीख़", "tareekh",
+        "ek", "एक", "pe", "पे", "par", "पर", "me", "mein", "में", "agle", "next", "kab", "कब",
+        "kitne", "कितने", "din", "दिन", "bache", "बचे", "baki", "बाकी"
     ).map { s(it) }.toSet()
 
     private fun eventsHandler(t: String, words: List<String>): String? {
@@ -251,27 +311,30 @@ object Plus {
             Prefs.events = "[]"
             return "सारी तारीखें मिटा दीं।"
         }
-        if ((any("aane wale", "आने वाले", "upcoming", "agle") && (kind != null || any("event", "इवेंट", "tarikh", "तारीख"))) ) {
+        if (any("aane wale", "आने वाले", "upcoming", "agle") && (kind != null || any("event", "इवेंट", "tarikh", "तारीख"))) {
             if (a.length() == 0) return "अभी कोई तारीख़ सेव नहीं है। बोलो, राहुल का जन्मदिन 5 मार्च को है।"
-            val list = (0 until a.length()).map { a.getJSONObject(it) }
+            val list = (0 until a.length()).mapNotNull { a.optJSONObject(it) }
                 .map { Pair(it, daysUntil(it.optInt("m"), it.optInt("d"), it.optInt("y"))) }
-                .filter { it.second >= 0 }.sortedBy { it.second }.take(5)
+                .filter { it.second >= 0L }.sortedBy { it.second }.take(5)
             if (list.isEmpty()) return "आगे कोई तारीख़ बाकी नहीं है।"
             return list.joinToString("। ") { (o, d) -> label(o) + if (d == 0L) " आज है" else " $d दिन बाद" }
         }
         if (kind == null) return null
         val askWords = any("kitne din", "कितने दिन", "kab hai", "कब है", "bache", "बचे", "baki", "बाकी", "kab", "कब")
         val mon = words.firstNotNullOfOrNull { MONTHS[it] }
-        val name = words.filter { it !in EV_NOISE && MONTHS[it] == null && it.toIntOrNull() == null && Local.numberOf(it) == null && kindOf(it) == null }.joinToString(" ").trim()
+        val name = words.filter {
+            it !in EV_NOISE && MONTHS[it] == null && it.toIntOrNull() == null && Local.numberOf(it) == null && kindOf(it) == null
+        }.joinToString(" ").trim()
         if (askWords && mon == null) {
-            val hits = (0 until a.length()).map { a.getJSONObject(it) }.filter { it.optString("k") == kind && (name.isBlank() || s(it.optString("n")).contains(name) || name.contains(s(it.optString("n")))) }
+            val hits = (0 until a.length()).mapNotNull { a.optJSONObject(it) }
+                .filter { it.optString("k") == kind && (name.isBlank() || s(it.optString("n")).contains(name) || name.contains(s(it.optString("n")))) }
             if (hits.isEmpty()) return "ऐसी कोई तारीख़ सेव नहीं है।"
             return hits.joinToString("। ") { o ->
                 val d = daysUntil(o.optInt("m"), o.optInt("d"), o.optInt("y"))
                 label(o) + when {
                     d == 0L -> " आज है!"
                     d == 1L -> " कल है।"
-                    d > 1 -> " में $d दिन बाकी हैं।"
+                    d > 1L -> " में $d दिन बाकी हैं।"
                     else -> " हो चुकी है।"
                 }
             }
@@ -282,15 +345,17 @@ object Plus {
         val o = JSONObject().put("n", name).put("k", kind).put("m", mon).put("d", dayTok).put("y", year).put("last", "")
         val keep = JSONArray()
         for (i in 0 until a.length()) {
-            val x = a.getJSONObject(i)
-            if (!(x.optString("k") == kind && x.optString("n") == name && x.optInt("m") == mon && x.optInt("d") == dayTok)) keep.put(x)
+            val x = a.optJSONObject(i) ?: continue
+            if (!(x.optString("k") == kind && x.optString("n") == name && x.optInt("m") == mon && x.optInt("d") == dayTok)) {
+                keep.put(x)
+            }
         }
         keep.put(o)
         Prefs.events = keep.toString()
         val d = daysUntil(mon, dayTok, year)
         return "सेव कर लिया: ${label(o)}, $dayTok/$mon। " + when {
             d == 0L -> "वो आज ही है!"
-            d > 0 -> "अभी $d दिन बाकी हैं। उस दिन और एक दिन पहले सुबह 9 बजे याद दिलाऊँगा।"
+            d > 0L -> "अभी $d दिन बाकी हैं। उस दिन और एक दिन पहले सुबह 9 बजे याद दिलाऊँगा।"
             else -> "यह तारीख़ निकल चुकी है।"
         }
     }
@@ -299,7 +364,7 @@ object Plus {
 
     @Volatile var camPrompt: String? = null
 
-    private fun camera(hands: Hands, t: String, words: List<String>): String? {
+    private fun camera(hands: Hands, t: String): String? {
         val ctx = appCtx ?: return null
         fun any(vararg w: String) = w.any { t.contains(s(it)) }
         val camWord = any("photo", "फोटो", "camera", "कैमरा", "scan", "स्कैन", "dekho", "देखो", "dikha", "दिखा")
@@ -325,7 +390,7 @@ object Plus {
             camPrompt = prompt
             hands.openActivity(Intent(ctx, CameraActivity::class.java))
             "कैमरा खुल रहा है। फोटो खींचकर OK दबा दो।"
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             camPrompt = null
             "कैमरा नहीं खुल पाया।"
         }
@@ -360,10 +425,12 @@ object Plus {
                     hands.torch(false)
                     rounds++
                 }
-            } catch (e: Exception) {
-                // stop quietly
+            } catch (_: Exception) {
             } finally {
-                try { hands.torch(false) } catch (e: Exception) { /* ignore */ }
+                try {
+                    hands.torch(false)
+                } catch (_: Exception) {
+                }
                 sosOn = false
             }
         }.start()
@@ -373,9 +440,17 @@ object Plus {
     // ------------------------------------------------------------------ monthly budget
 
     private fun monthTotal(): Int {
-        val a = try { JSONArray(Prefs.expenses) } catch (e: Exception) { return 0 }
+        val a = try {
+            JSONArray(Prefs.expenses)
+        } catch (_: Exception) {
+            return 0
+        }
         val start = Calendar.getInstance().apply {
-            set(Calendar.DAY_OF_MONTH, 1); set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+            set(Calendar.DAY_OF_MONTH, 1)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
         }.timeInMillis
         var sum = 0
         for (i in 0 until a.length()) {
@@ -399,9 +474,12 @@ object Plus {
         val used = monthTotal()
         val left = b - used
         val cal = Calendar.getInstance()
-        val daysLeft = cal.getActualMaximum(Calendar.DAY_OF_MONTH) - cal.get(Calendar.DAY_OF_MONTH) + 1
-        return if (left >= 0) "बजट $b में से $used खर्च हो चुके हैं, $left बचे हैं। महीने के बचे $daysLeft दिनों के लिए रोज़ लगभग ${left / daysLeft} रुपये।"
-        else "बजट $b था और $used खर्च हो चुके हैं, यानी ${-left} रुपये ज़्यादा।"
+        val daysLeft = (cal.getActualMaximum(Calendar.DAY_OF_MONTH) - cal.get(Calendar.DAY_OF_MONTH) + 1).coerceAtLeast(1)
+        return if (left >= 0) {
+            "बजट $b में से $used खर्च हो चुके हैं, $left बचे हैं। महीने के बचे $daysLeft दिनों के लिए रोज़ लगभग ${left / daysLeft} रुपये।"
+        } else {
+            "बजट $b था और $used खर्च हो चुके हैं, यानी ${-left} रुपये ज़्यादा।"
+        }
     }
 
     // ------------------------------------------------------------------ music sleep timer
@@ -434,11 +512,10 @@ object Plus {
         main.postDelayed({
             if (token != sleepToken) return@postDelayed
             try {
-                val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-                am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PAUSE))
-                am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PAUSE))
-            } catch (e: Exception) {
-                // nothing to do
+                val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                am?.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PAUSE))
+                am?.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PAUSE))
+            } catch (_: Exception) {
             }
         }, minutes * 60_000L)
         return "ठीक है, $minutes मिनट बाद म्यूज़िक या वीडियो रोक दूँगा। शुभ रात्रि!"
@@ -447,13 +524,12 @@ object Plus {
     // ------------------------------------------------------------------ tick (once a minute)
 
     fun tick() {
-        val ctx = appCtx ?: return
+        if (appCtx == null) return
         val now = System.currentTimeMillis()
         val cal = Calendar.getInstance()
         val hour = cal.get(Calendar.HOUR_OF_DAY)
         val minuteOfDay = hour * 60 + cal.get(Calendar.MINUTE)
 
-        // repeating reminders
         val ev = every()
         var changed = false
         for (i in 0 until ev.length()) {
@@ -461,7 +537,7 @@ object Plus {
             if (now >= o.optLong("next")) {
                 if (hour in 8..21) {
                     say(o.optString("thing") + " का समय हो गया।")
-                    o.put("next", now + o.optInt("min") * 60_000L)
+                    o.put("next", now + o.optInt("min").coerceAtLeast(1) * 60_000L)
                 } else {
                     o.put("next", now + 15 * 60_000L)
                 }
@@ -470,7 +546,6 @@ object Plus {
         }
         if (changed) Prefs.every = ev.toString()
 
-        // birthdays and exams at 9 am
         if (minuteOfDay in 540..555) {
             val td = String.format(Locale.US, "%04d-%02d-%02d", cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1, cal.get(Calendar.DAY_OF_MONTH))
             val a = events()
@@ -495,7 +570,6 @@ object Plus {
             if (c2) Prefs.events = a.toString()
         }
 
-        // budget warnings
         val b = Prefs.budget
         if (b > 0) {
             val ym = String.format(Locale.US, "%04d-%02d", cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1)
@@ -529,11 +603,12 @@ object Plus {
         budget(t, words)?.let { return it }
         finance(t, words)?.let { return it }
         repeating(t, words)?.let { return it }
-        camera(hands, t, words)?.let { return it }
+        camera(hands, t)?.let { return it }
         eventsHandler(t, words)?.let { return it }
 
-        // live currency rates
-        val cur = words.any { it in setOf("dollar", "डॉलर", "euro", "यूरो", "pound", "पाउंड", "dirham", "दिरहम", "yen", "येन", "riyal", "रियाल").map { x -> s(x) } }
+        val cur = words.any {
+            it in setOf("dollar", "डॉलर", "euro", "यूरो", "pound", "पाउंड", "dirham", "दिरहम", "yen", "येन", "riyal", "रियाल").map { x -> s(x) }
+        }
         if (cur && any("rupaye", "रुपये", "rupees", "inr", "kitne", "कितने", "rate", "रेट", "kimat", "कीमत")) {
             return Smart.live(raw)
         }

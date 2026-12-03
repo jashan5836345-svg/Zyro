@@ -86,22 +86,36 @@ object IntentPack {
     }
 
     private fun start(hands: Hands, i: Intent): Boolean =
-        try { hands.openActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true } catch (e: Exception) { false }
+        try {
+            hands.openActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            true
+        } catch (_: Exception) {
+            false
+        }
 
     private fun launchables(ctx: Context): List<Pair<String, String>> = try {
         val pm = ctx.packageManager
         pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
             .map { it.loadLabel(pm).toString() to it.activityInfo.packageName }
-    } catch (e: Exception) { emptyList() }
+    } catch (_: Exception) {
+        emptyList()
+    }
 
     /** The installed app whose name appears in the sentence (the longest name wins). */
     private fun appsIn(ctx: Context, low: String): List<Pair<String, String>> =
-        launchables(ctx).filter { it.first.length >= 3 && hit(low, it.first.lowercase(Locale.ROOT)) }.sortedByDescending { it.first.length }
+        launchables(ctx)
+            .filter { it.first.length >= 3 && hit(low, it.first.lowercase(Locale.ROOT)) }
+            .sortedByDescending { it.first.length }
 
     private fun appIn(ctx: Context, low: String): Pair<String, String>? = appsIn(ctx, low).firstOrNull()
 
     private fun isSystem(ctx: Context, pkg: String): Boolean =
-        try { (ctx.packageManager.getApplicationInfo(pkg, 0).flags and ApplicationInfo.FLAG_SYSTEM) != 0 } catch (e: Exception) { false }
+        try {
+            @Suppress("DEPRECATION")
+            (ctx.packageManager.getApplicationInfo(pkg, 0).flags and ApplicationInfo.FLAG_SYSTEM) != 0
+        } catch (_: Exception) {
+            false
+        }
 
     fun handle(ctx: Context, hands: Hands, t: String, raw: String): String? {
         val low = raw.lowercase(Locale.ROOT)
@@ -115,10 +129,11 @@ object IntentPack {
         if (app != null) {
             val pkg = app.second
             if (has("uninstall", "अनइंस्टॉल", "app hatao", "ऐप हटाओ")) {
-                // "Play Store se X uninstall karo": the store is where it happens, X is the app to remove: skip phone-made apps and Zyro itself
                 val target = appsIn(ctx, low).firstOrNull { it.second != ctx.packageName && !isSystem(ctx, it.second) }
                     ?: return if (pkg == ctx.packageName) "मैं खुद को हटा नहीं सकता।" else "${app.first} फोन की अपनी ऐप है, उसे हटाया नहीं जा सकता।"
-                return if (start(hands, Intent(Intent.ACTION_DELETE, Uri.parse("package:${target.second}")))) "${target.first} हटाने का पेज खोल दिया। Android पूछेगा, OK तुम दबाना।" else null
+                return if (start(hands, Intent(Intent.ACTION_DELETE, Uri.parse("package:${target.second}")))) {
+                    "${target.first} हटाने का पेज खोल दिया। Android पूछेगा, OK तुम दबाना।"
+                } else null
             }
             if (has("notification settings", "notifications band", "notification band", "नोटिफिकेशन सेटिंग")) {
                 val i = Intent("android.settings.APP_NOTIFICATION_SETTINGS").putExtra("android.provider.extra.APP_PACKAGE", pkg)
@@ -149,7 +164,9 @@ object IntentPack {
                 val i = Intent(Intent.ACTION_INSERT, ContactsContract.Contacts.CONTENT_URI)
                     .putExtra(ContactsContract.Intents.Insert.PHONE, num)
                 if (name.isNotBlank()) i.putExtra(ContactsContract.Intents.Insert.NAME, name)
-                return if (start(hands, i)) "नया कॉन्टैक्ट का फॉर्म भर दिया${if (name.isNotBlank()) ": $name" else ""}, $num। Save तुम दबाना।" else null
+                return if (start(hands, i)) {
+                    "नया कॉन्टैक्ट का फॉर्म भर दिया${if (name.isNotBlank()) ": $name" else ""}, $num। Save तुम दबाना।"
+                } else null
             }
         }
 
@@ -168,8 +185,11 @@ object IntentPack {
 
         // 5) cameras (recording starts only when the user taps the button)
         if (has("selfie", "सेल्फी") && verb) {
-            val i = Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA).putExtra("android.intent.extras.CAMERA_FACING", 1)
-                .putExtra("android.intent.extras.LENS_FACING_FRONT", 1).putExtra("android.intent.extra.USE_FRONT_CAMERA", true)
+            @Suppress("DEPRECATION")
+            val i = Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
+                .putExtra("android.intent.extras.CAMERA_FACING", 1)
+                .putExtra("android.intent.extras.LENS_FACING_FRONT", 1)
+                .putExtra("android.intent.extra.USE_FRONT_CAMERA", true)
             return if (start(hands, i)) "सेल्फी कैमरा खोल दिया, फोटो का बटन तुम दबाना।" else null
         }
         if (has("video camera", "video record", "वीडियो रिकॉर्ड") && !has("video maker")) {

@@ -8,7 +8,7 @@ import java.util.Locale
 
 /**
  * PlaybookRunner.kt
- * File 2 of 3: User ke command ko samajhkar sabse tez execution plan banata hai
+ * User ke command ko samajhkar sabse tez execution plan banata hai
  * (ya toh seedha Deep-Link Intent ya phir AppPlaybook ke UI steps).
  */
 object PlaybookRunner {
@@ -54,7 +54,7 @@ object PlaybookRunner {
             "com.whatsapp" -> {
                 val cleanTarget = phoneOrUser?.filter { it.isDigit() }
                 if (!cleanTarget.isNullOrEmpty()) {
-                    val encoded = targetQuery?.let {
+                    val encoded = targetQuery?.takeIf { it.isNotBlank() }?.let {
                         "?text=" + URLEncoder.encode(it, "UTF-8")
                     } ?: ""
                     val uri = Uri.parse("https://wa.me/$cleanTarget$encoded")
@@ -150,6 +150,7 @@ object PlaybookRunner {
     }
 
     fun launchApp(context: Context, packageName: String): Boolean {
+        if (packageName.isBlank()) return false
         val launchIntent = context.packageManager.getLaunchIntentForPackage(packageName) ?: return false
         launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(launchIntent)

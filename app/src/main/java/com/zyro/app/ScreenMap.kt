@@ -27,31 +27,64 @@ object ScreenMap {
 
         if (has("saaf", "साफ", "delete", "clear", "hatao", "हटाओ")) {
             val had = f.exists()
-            f.delete()
-            return if (had) "स्क्रीन मैप साफ कर दिया।" else "साफ करने को कुछ नहीं था।"
+            val ok = !had || f.delete()
+            return if (had && ok) "स्क्रीन मैप साफ कर दिया।" else if (!had) "साफ करने को कुछ नहीं था।" else "साफ नहीं कर पाया।"
         }
 
         if (has("bhejo", "भेजो", "share", "copy", "कॉपी", "nikalo", "निकालो", "dikhao", "दिखाओ")) {
-            val text = if (f.exists()) f.readText() else ""
+            val text = try {
+                if (f.exists()) f.readText() else ""
+            } catch (_: Exception) {
+                ""
+            }
             if (text.isBlank()) return "अभी कोई स्क्रीन नहीं सेव की। किसी ऐप की स्क्रीन खोलकर बोलो: screen map लो।"
             try {
-                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText("zyro screen map", text))
-            } catch (e: Exception) { /* sharing still works */ }
+                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                cm?.setPrimaryClip(ClipData.newPlainText("zyro screen map", text))
+            } catch (_: Exception) {
+                /* sharing still works */
+            }
             try {
-                val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text).putExtra(Intent.EXTRA_SUBJECT, "Zyro screen map")
-                ctx.startActivity(Intent.createChooser(send, "Screen map भेजो").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            } catch (e: Exception) { /* the clipboard copy is enough */ }
+                val send = Intent(Intent.ACTION_SEND)
+                    .setType("text/plain")
+                    .putExtra(Intent.EXTRA_TEXT, text)
+                    .putExtra(Intent.EXTRA_SUBJECT, "Zyro screen map")
+                hands.openActivity(Intent.createChooser(send, "Screen map भेजो"))
+            } catch (_: Exception) {
+                try {
+                    val send = Intent(Intent.ACTION_SEND)
+                        .setType("text/plain")
+                        .putExtra(Intent.EXTRA_TEXT, text)
+                        .putExtra(Intent.EXTRA_SUBJECT, "Zyro screen map")
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    ctx.startActivity(Intent.createChooser(send, "Screen map भेजो").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                } catch (_: Exception) {
+                    /* the clipboard copy is enough */
+                }
+            }
             return "${count(text)} स्क्रीन का मैप कॉपी हो गया और शेयर मेन्यू खुल गया।"
         }
 
-        val screen = try { hands.readScreen() } catch (e: Exception) { "" }
+        val screen = try {
+            hands.readScreen()
+        } catch (_: Exception) {
+            ""
+        }
         if (screen.isBlank()) return "स्क्रीन पढ़ नहीं पाया। Accessibility चालू है?"
         val safe = screen.replace(Regex("\\d{4,}"), "#")
         val stamp = SimpleDateFormat("dd MMM HH:mm", Locale.US).format(Date())
-        var all = (if (f.exists()) f.readText() else "") + "=== SCREEN $stamp ===\n" + safe + "\n\n"
+        val prev = try {
+            if (f.exists()) f.readText() else ""
+        } catch (_: Exception) {
+            ""
+        }
+        var all = prev + "=== SCREEN $stamp ===\n" + safe + "\n\n"
         if (all.length > 200_000) all = all.takeLast(150_000)
-        try { f.writeText(all) } catch (e: Exception) { return "सेव नहीं कर पाया।" }
+        try {
+            f.writeText(all)
+        } catch (_: Exception) {
+            return "सेव नहीं कर पाया।"
+        }
         return "स्क्रीन सेव हो गई, अब तक ${count(all)} स्क्रीन। अगली स्क्रीन पर जाकर फिर बोलो, या बोलो: screen map भेजो।"
     }
 

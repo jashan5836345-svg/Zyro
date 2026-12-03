@@ -2,8 +2,7 @@ package com.zyro.app
 
 /**
  * Feelings in the voice. The AI starts each spoken answer with a mood tag like [happy] or [worried].
- * Here the tag is removed from the text and turned into pitch and speed, so the same words sound glad,
- * gentle, excited or tired - the way a person's voice changes with how they feel.
+ * Here the tag is removed from the text and turned into pitch and speed.
  */
 object Emotion {
 
@@ -24,7 +23,6 @@ object Emotion {
         "proud" to Style(1.04f, 0.96f)
     )
 
-    /** Returns (mood, text without the tag). No tag = calm. */
     fun parse(text: String): Pair<String, String> {
         val m = TAG.find(text) ?: return "calm" to text
         val mood = m.groupValues[1].lowercase()

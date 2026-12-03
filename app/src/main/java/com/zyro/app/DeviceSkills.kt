@@ -1,11 +1,8 @@
 package com.zyro.app
 
 /**
- * Phone and processor knowledge for Zyro: how an SoC works, chip families (researched Nov 2026), Android
- * navigation and Settings paths for every common area, brand differences, system update, security, reset,
- * troubleshooting, and an iPhone/iOS reference. Like Know.kt only the best matching entries are returned
- * so the prompt stays small. Menu names change by brand and version: the agent is told to trust the real
- * screen and to use the Settings search box.
+ * Phone and processor knowledge for Zyro: SoC fundamentals, chip families, Android
+ * navigation and Settings flows, safety rules, troubleshooting, and iPhone reference.
  */
 object DeviceSkills {
 
@@ -38,7 +35,7 @@ object DeviceSkills {
             "DISPLAY: Settings > Display: Brightness level and Adaptive brightness, Dark theme (schedule it), Screen timeout (how long until the screen sleeps), Smooth display / Refresh rate (60 Hz saves battery, 90/120 Hz smoother), Font size and Display size (bigger text), Night Light / Eye comfort / Reading mode (warmer colours at night), Always-on display (Lock screen), Screen saver. Quick brightness: drag the slider at the top of Quick Settings. Wallpaper and style: long-press an empty spot on the Home screen > Wallpaper & style (Samsung: Wallpapers and style). open_settings page display opens this screen.",
         listOf("sound", "साउंड", "volume", "वॉल्यूम", "ringtone", "रिंगटोन", "vibration", "silent", "साइलेंट", "mute", "do not disturb", "dnd", "डू नॉट डिस्टर्ब", "focus", "modes", "bedtime", "ring", "alarm volume", "media volume", "notification sound", "haptic", "dolby", "equalizer") to
             "SOUND: Settings > Sound & vibration: separate sliders for Media, Call, Ring & notification and Alarm volume; Ringtone, Notification sound, Vibration & haptics, Dolby/Equalizer (some brands). Quick volume: press a volume key, tap the three dots on the slider for all sliders; the bell icon cycles Sound / Vibrate / Silent. DO NOT DISTURB / MODES: Settings > Sound & vibration > Do Not Disturb (newer Android versions call it 'Modes': Bedtime, Driving, Work and your own) > choose what is allowed (calls from Starred contacts, alarms) and the schedule; Quick Settings has a DND tile. open_settings page sound opens this screen.",
-        listOf("battery", "बैटरी", "battery saver", "बैटरी सेवर", "battery health", "battery drain", "battery drain", "charge", "charging", "चार्ज", "fast charging", "wireless charging", "adaptive charging", "optimized charging", "charge limit", "80 percent", "percentage", "power saving", "ultra battery", "battery usage", "battery life", "battery backup", "बैटरी बैकअप") to
+        listOf("battery", "बैटरी", "battery saver", "बैटरी सेवर", "battery health", "battery drain", "charge", "charging", "चार्ज", "fast charging", "wireless charging", "adaptive charging", "optimized charging", "charge limit", "80 percent", "percentage", "power saving", "ultra battery", "battery usage", "battery life", "battery backup", "बैटरी बैकअप") to
             "BATTERY: Settings > Battery: percentage on the status bar toggle, Battery saver (limits background work and visuals; schedule or auto at 15 percent), Battery usage (which apps used power since the last full charge), Background usage / Optimization per app, Adaptive/Optimized charging (waits to finish at 100 percent just before you wake) and, on many phones, a Charge limit of 80-85 percent (Pixel: Charging optimization; Samsung: Battery protection; Xiaomi: Protect battery). Battery health: Pixel and Samsung show it under Battery > Battery health; others use the maker's app or *#*#4636#*#*. open_settings page battery opens Battery saver. To save battery: lower brightness and refresh rate, turn off Always-on display, 5G only when needed, disable background activity of heavy apps, use dark theme (OLED), keep location on 'While using'. Healthy habits: 20 to 80 percent, avoid heat while charging, use the original or certified charger.",
         listOf("storage", "स्टोरेज", "space", "memory full", "storage full", "free up", "जगह", "clean", "cleanup", "clear cache", "cache", "files", "downloads folder", "files by google", "sd card", "duplicate", "junk", "large files", "delete files", "trash") to
             "STORAGE: Settings > Storage (Samsung: Battery and device care > Storage) shows used/free space by Apps, Photos, Videos, Audio, Documents, Trash. Free up space: Files by Google > Clean (junk files, duplicates, large files, unused apps), Google Photos > Free up space (only after backup), delete old downloads and WhatsApp media, uninstall unused apps (Settings > Apps), and clear an app's CACHE (Settings > Apps > the app > Storage > Clear cache; do NOT choose Clear data unless asked, it deletes the app's data). Empty the Trash/Recently deleted in Gallery. Keep 10-15 percent free for speed. Deleting files, formatting an SD card or Clear data needs the user's clear permission.",
@@ -80,7 +77,6 @@ object DeviceSkills {
             "PHONE USER GUIDE (steps to explain to a beginner): 1) Touch: tap, double-tap, long-press (menu), swipe, pinch to zoom. 2) Power button: short press = screen on/off, long press = power menu or assistant, Volume keys = volume (and camera shutter). 3) Home screen: apps, widgets; swipe up for the full app drawer and its search box. 4) Top of the screen: status bar (signal, Wi-Fi, battery); swipe down for notifications and Quick Settings. 5) Keep it safe: screen lock + fingerprint, Find My Device ON, update apps and system, install apps only from the Play Store/App Store, never share OTP or PIN. 6) Backup: Google/iCloud backup ON. 7) Battery: charge 20 to 80 percent when possible, use the original charger. 8) Useful hidden things: screenshot (Power + Volume Down), flashlight tile, double-press Power for camera, 'Hey Google' / Siri, Quick Share/AirDrop, Do Not Disturb at night, Settings search box for any setting. Keep explanations short, in the user's language, one step at a time."
     )
 
-    /** True when the key is in the text as a whole word (or word start for long words); Hindi keys match anywhere. */
     internal fun hit(t: String, k: String): Boolean {
         if (k.any { it.code > 127 }) return t.contains(k)
         var i = t.indexOf(k)
@@ -94,9 +90,13 @@ object DeviceSkills {
         return false
     }
 
-    /** Best 2 matching device procedures plus the rules, or "" when the task has nothing to do with phone settings or chips. */
-    private val GATE = listOf("setting", "settings", "सेटिंग", "phone", "फोन", "mobile", "मोबाइल", "android", "iphone", "ios", "processor", "प्रोसेसर", "chip", "snapdragon", "dimensity", "tensor",
-        "battery", "बैटरी", "wifi", "wi-fi", "bluetooth", "hotspot", "storage", "स्टोरेज", "update", "अपडेट", "reset", "brightness", "volume", "display", "airplane", "developer", "permission", "how to use", "kaise", "samsung", "xiaomi", "pixel")
+    private val GATE = listOf(
+        "setting", "settings", "सेटिंग", "phone", "फोन", "mobile", "मोबाइल", "android", "iphone", "ios",
+        "processor", "प्रोसेसर", "chip", "snapdragon", "dimensity", "tensor", "battery", "बैटरी", "wifi",
+        "wi-fi", "bluetooth", "hotspot", "storage", "स्टोरेज", "update", "अपडेट", "reset", "brightness",
+        "volume", "display", "airplane", "developer", "permission", "how to use", "kaise", "samsung",
+        "xiaomi", "pixel"
+    )
 
     fun forTask(job: String, pkg: String): String {
         val t = job.lowercase()
@@ -110,10 +110,11 @@ object DeviceSkills {
         sb.append(RULES).append('\n')
         sb.append(DeviceProfile.forTask(t)).append('\n')
         for ((_, text) in best) sb.append(text).append('\n')
-        if (t.contains("latest") || t.contains("newest") || t.contains("current") || t.contains("version") || t.contains("best")) sb.append(LATEST).append('\n')
+        if (t.contains("latest") || t.contains("newest") || t.contains("current") || t.contains("version") || t.contains("best")) {
+            sb.append(LATEST).append('\n')
+        }
         return sb.toString().take(7000)
     }
 
-    /** Everything as plain text, for a settings or help screen. */
     fun all(): String = RULES + "\n" + LATEST + "\n" + FLOWS.joinToString("\n") { it.second }
 }

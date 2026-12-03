@@ -11,11 +11,12 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
         try {
-            Prefs.init(ctx.applicationContext)
+            val app = ctx.applicationContext
+            Prefs.init(app)
             if (!Prefs.autoStart) return
-            if (ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
-            ListenService.start(ctx.applicationContext)
-        } catch (e: Exception) {
+            if (app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
+            ListenService.start(app)
+        } catch (_: Exception) {
             // some phones block this; the app can still be started by hand
         }
     }

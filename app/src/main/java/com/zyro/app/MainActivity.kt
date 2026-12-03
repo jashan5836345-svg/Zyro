@@ -7,7 +7,6 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Bundle
 import android.view.Gravity
-import android.view.View
 import android.widget.FrameLayout
 import android.widget.Toast
 
@@ -33,7 +32,9 @@ class MainActivity : Activity() {
         AppPlaybook.warmUp()
         assistant = Assistant.get(this)
         val bg = Color.rgb(2, 11, 18)
+        @Suppress("DEPRECATION")
         window.statusBarColor = bg
+        @Suppress("DEPRECATION")
         window.navigationBarColor = bg
 
         val root = FrameLayout(this).apply { setBackgroundColor(bg) }
@@ -63,8 +64,14 @@ class MainActivity : Activity() {
         setContentView(root)
         // first run: guide the user through permissions once (people who already set everything up are not bothered)
         if (!Prefs.setupDone) {
-            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED && Prefs.geminiKeysRaw.isNotBlank()) Prefs.setupDone = true
-            else try { startActivity(Intent(this, SetupActivity::class.java)) } catch (e: Exception) { }
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED && Prefs.geminiKeysRaw.isNotBlank()) {
+                Prefs.setupDone = true
+            } else {
+                try {
+                    startActivity(Intent(this, SetupActivity::class.java))
+                } catch (_: Exception) {
+                }
+            }
         }
     }
 

@@ -42,7 +42,7 @@ object Stark {
                     hands.torch(false)
                     Thread.sleep(250)
                 }
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 // the party goes on anyway
             }
         }.start()
@@ -54,7 +54,7 @@ object Stark {
             try {
                 Local.handle(hands, "silent mode chalu karo")
                 hands.brightness(15)
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 // ignore
             }
         }.start()
@@ -65,9 +65,16 @@ object Stark {
         val bi = words.indexOfFirst { it == s("baje") || it == s("बजे") }
         val hour = if (bi > 0) (words[bi - 1].toIntOrNull() ?: Local.numberOf(words[bi - 1])) else 7
         if (hour == null || hour !in 0..23) return "कितने बजे? जैसे: मॉर्निंग प्रोटोकॉल 7 बजे।"
-        val a = try { JSONArray(Prefs.rules) } catch (e: Exception) { JSONArray() }
+        val a = try {
+            JSONArray(Prefs.rules)
+        } catch (_: Exception) {
+            JSONArray()
+        }
         val keep = JSONArray()
-        for (i in 0 until a.length()) if (a.getJSONObject(i).optString("tag") != "morning") keep.put(a.get(i))
+        for (i in 0 until a.length()) {
+            val item = a.optJSONObject(i) ?: continue
+            if (item.optString("tag") != "morning") keep.put(item)
+        }
         val at = String.format(Locale.US, "%02d:00", hour)
         for (cmd in listOf("briefing", "mausam batao", "aaj ki khabrein batao")) {
             keep.put(JSONObject().put("id", System.nanoTime()).put("k", "time").put("at", at).put("cmd", cmd).put("last", "").put("tag", "morning"))
@@ -81,17 +88,26 @@ object Stark {
     private fun missionReport(ctx: Context): String {
         val td = today()
         val sb = StringBuilder(sir() + "आज की मिशन रिपोर्ट। ")
-        val water = try { JSONObject(Prefs.water).optInt(td) } catch (e: Exception) { 0 }
+        val water = try {
+            JSONObject(Prefs.water).optInt(td)
+        } catch (_: Exception) {
+            0
+        }
         sb.append("पानी $water गिलास। ")
         var spent = 0
         try {
             val a = JSONArray(Prefs.expenses)
-            val start = Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
+            val start = Calendar.getInstance().apply {
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
             for (i in 0 until a.length()) {
                 val o = a.optJSONObject(i) ?: continue
                 if (o.optLong("ts") >= start) spent += o.optInt("a")
             }
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             // no expenses
         }
         sb.append("आज का खर्च $spent रुपये। ")
@@ -100,13 +116,20 @@ object Stark {
             if (d.length() > 0) {
                 var done = 0
                 val it = d.keys()
-                while (it.hasNext()) if (d.getJSONObject(it.next()).optString("d") == td) done++
+                while (it.hasNext()) {
+                    val habitObj = d.optJSONObject(it.next())
+                    if (habitObj?.optString("d") == td) done++
+                }
                 sb.append("आदतें: ${d.length()} में से $done पूरी। ")
             }
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             // no habits
         }
-        val bi = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val bi = try {
+            ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        } catch (_: Exception) {
+            null
+        }
         val lvl = bi?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
         if (lvl >= 0) sb.append("बैटरी $lvl प्रतिशत। ")
         sb.append("सभी सिस्टम सामान्य।")
@@ -130,14 +153,23 @@ object Stark {
         Prefs.weatherNag = key
         Thread {
             try {
-                val conn = URL("https://wttr.in/?format=j1").openConnection() as HttpURLConnection
-                conn.connectTimeout = 8000
-                conn.readTimeout = 10000
-                val body = try { conn.inputStream.bufferedReader().use { it.readText() } } finally { conn.disconnect() }
-                val day = JSONObject(body).getJSONArray("weather").getJSONObject(0)
-                val hourly = day.getJSONArray("hourly")
+                val conn = (URL("https://wttr.in/?format=j1").openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 8000
+                    readTimeout = 10000
+                }
+                val body = try {
+                    if (conn.responseCode !in 200..299) return@Thread
+                    conn.inputStream.bufferedReader().use { it.readText() }
+                } finally {
+                    conn.disconnect()
+                }
+                val day = JSONObject(body).optJSONArray("weather")?.optJSONObject(0) ?: return@Thread
+                val hourly = day.optJSONArray("hourly") ?: JSONArray()
                 var rain = 0
-                for (i in 0 until hourly.length()) rain = maxOf(rain, hourly.getJSONObject(i).optString("chanceofrain", "0").toIntOrNull() ?: 0)
+                for (i in 0 until hourly.length()) {
+                    val hObj = hourly.optJSONObject(i) ?: continue
+                    rain = maxOf(rain, hObj.optString("chanceofrain", "0").toIntOrNull() ?: 0)
+                }
                 val maxT = day.optString("maxtempC", "0").toIntOrNull() ?: 0
                 val msg = when {
                     rain >= 60 -> "${sir()}आज बारिश की संभावना $rain प्रतिशत है। छाता साथ रखिए।"
@@ -145,7 +177,7 @@ object Stark {
                     else -> null
                 }
                 if (msg != null) Assistant.get(ctx).announce(msg)
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 // no internet, no warning
             }
         }.start()
@@ -161,7 +193,7 @@ object Stark {
             return try {
                 hands.openActivity(Intent(ctx, HudActivity::class.java))
                 "${sir()}एचयूडी चालू। बंद करने के लिए स्क्रीन को टच कीजिए।"
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 "एचयूडी नहीं खुल पाया।"
             }
         }

@@ -2,6 +2,10 @@ package com.zyro.app
 
 import android.content.Context
 import android.content.SharedPreferences
+import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
+import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
 
 /** All user settings and small persisted state. Stored privately on this phone only. */
 object Prefs {
@@ -23,14 +27,15 @@ object Prefs {
         get() = read("apiKey", "")
         set(v) = write("apiKey", v.trim())
 
-    /** Free Google Gemini key (aistudio.google.com) – a reliable free brain. */
     /** Everything typed in the key box: one key, or several separated by comma / space / new line. */
     var geminiKeysRaw: String
         get() = read("geminiKey", "")
         set(v) = write("geminiKey", v.trim())
 
-    private val keyList: List<String> get() = geminiKeysRaw.split(Regex("[,\\s;]+")).filter { it.length > 10 }
-    private val keyCool = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val keyList: List<String>
+        get() = geminiKeysRaw.split(Regex("[,\\s;]+")).filter { it.length > 10 }
+
+    private val keyCool = ConcurrentHashMap<String, Long>()
 
     /** The key to use right now: the first one that is not resting after a "limit full" answer. */
     var geminiKey: String
@@ -40,7 +45,9 @@ object Prefs {
             val now = System.currentTimeMillis()
             return l.firstOrNull { (keyCool[it] ?: 0L) < now } ?: l.first()
         }
-        set(v) { geminiKeysRaw = v }
+        set(v) {
+            geminiKeysRaw = v
+        }
 
     var geminiModel: String
         get() = read("geminiModel", DEFAULT_GEMINI).ifBlank { DEFAULT_GEMINI }
@@ -154,39 +161,51 @@ object Prefs {
         }
 
     private fun flag(k: String, d: Boolean) = sp?.getBoolean(k, d) ?: d
-    private fun setFlag(k: String, v: Boolean) { sp?.edit()?.putBoolean(k, v)?.apply() }
+    private fun setFlag(k: String, v: Boolean) {
+        sp?.edit()?.putBoolean(k, v)?.apply()
+    }
+
     var pocketMode: Boolean
         get() = flag("pocketMode", false)
         set(v) = setFlag("pocketMode", v)
+
     var clapFind: Boolean
         get() = flag("clapFind", false)
         set(v) = setFlag("clapFind", v)
+
     var moodAware: Boolean
         get() = flag("moodAware", false)
         set(v) = setFlag("moodAware", v)
+
     var shakeTorch: Boolean
         get() = flag("shakeTorch", true)
         set(v) = setFlag("shakeTorch", v)
+
     var faceDownQuiet: Boolean
         get() = flag("faceDownQuiet", true)
         set(v) = setFlag("faceDownQuiet", v)
+
     /** Jobs you showed Zyro with "seekho": {"name": [steps]} */
     var taught: String
         get() = read("taught", "{}")
         set(v) = write("taught", v)
+
     var macros: String
         get() = read("macros", "[]")
         set(v) = write("macros", v)
+
     var findCode: String
         get() = read("findCode", "")
         set(v) = write("findCode", v)
+
     var personas: String
         get() = read("personas", "{}")
         set(v) = write("personas", v)
+
     var liveProxy: String
         get() = read("liveProxy", "")
         set(v) = write("liveProxy", v.trim())
-    /** True when Gemini is reachable: own key, or the Zyro server (proxy) is set. */
+
     var cerebrasKey: String
         get() = read("cerebrasKey", "")
         set(v) = write("cerebrasKey", v.trim())
@@ -200,9 +219,10 @@ object Prefs {
         get() = read("groqKey", "")
         set(v) = write("groqKey", v.trim())
 
-    val hasGemini: Boolean get() = groqKey.isNotBlank() || cerebrasKey.isNotBlank() || geminiKey.isNotBlank() || (liveProxy.isNotBlank() && liveToken.isNotBlank())
+    val hasGemini: Boolean
+        get() = groqKey.isNotBlank() || cerebrasKey.isNotBlank() || geminiKey.isNotBlank() ||
+            (liveProxy.isNotBlank() && liveToken.isNotBlank())
 
-    /** REST url for a Gemini model; goes through the Zyro server when one is set (key stays hidden). */
     fun geminiUrl(model: String): String {
         val p = liveProxy.trim()
         if (p.isNotBlank() && liveToken.isNotBlank()) {
@@ -212,8 +232,6 @@ object Prefs {
         return "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent"
     }
 
-
-    /** Last REST route used / failure reason, for clear spoken errors. */
     @Volatile var lastRoute = ""
     val viaProxy: Boolean get() = liveProxy.isNotBlank() && liveToken.isNotBlank()
 
@@ -225,10 +243,6 @@ object Prefs {
         return "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent"
     }
 
-    /**
-     * One Gemini REST call. Tries the Zyro server first (when set); if that fails for any reason
-     * and an own key exists, silently retries direct. One quick retry on 5xx. Returns (code, body); code 0 = no network.
-     */
     @Volatile var cancelNet = false
 
     fun gpost(model: String, body: String, connMs: Int, readMs: Int): Pair<Int, String> {
@@ -239,16 +253,21 @@ object Prefs {
         for (proxy in routes) {
             val maxAttempt = if (proxy) 1 else maxOf(1, keyList.size)
             for (attempt in 0..maxAttempt) {
+                if (cancelNet) return last
                 val usedKey = geminiKey
-                var conn: java.net.HttpURLConnection? = null
+                var conn: HttpURLConnection? = null
                 try {
-                    conn = java.net.URL(urlFor(model, proxy)).openConnection() as java.net.HttpURLConnection
+                    conn = URL(urlFor(model, proxy)).openConnection() as HttpURLConnection
                     conn.requestMethod = "POST"
                     conn.connectTimeout = connMs
                     conn.readTimeout = readMs
                     conn.doOutput = true
                     conn.setRequestProperty("content-type", "application/json")
-                    if (proxy) conn.setRequestProperty("x-app-token", liveToken) else conn.setRequestProperty("x-goog-api-key", usedKey)
+                    if (proxy) {
+                        conn.setRequestProperty("x-app-token", liveToken)
+                    } else {
+                        conn.setRequestProperty("x-goog-api-key", usedKey)
+                    }
                     conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
                     val code = conn.responseCode
                     val stream = if (code in 200..299) conn.inputStream else conn.errorStream
@@ -259,28 +278,29 @@ object Prefs {
                     }
                     last = if (code in 200..299) Pair(502, text) else Pair(code, text)
                     lastRoute = if (proxy) "server" else "direct"
-                    // this key's limit is full: rest it for a minute and go on with the next key straight away
                     if (code == 429 && !proxy && keyList.size > 1) {
                         keyCool[usedKey] = System.currentTimeMillis() + 60_000L
                         if (keyList.any { (keyCool[it] ?: 0L) < System.currentTimeMillis() }) continue
                     }
-                    if (code >= 500 && attempt == 0) { Thread.sleep(350); continue }
+                    if (code >= 500 && attempt == 0) {
+                        Thread.sleep(350)
+                        continue
+                    }
                     break
                 } catch (e: Exception) {
                     last = Pair(0, e.message ?: "")
                     lastRoute = if (proxy) "server" else "direct"
-                    // a dropped connection on mobile data is common: retry once. A slow reply (read timeout) is not retried.
-                    if (attempt == 0 && e !is java.net.SocketTimeoutException && !cancelNet) { Thread.sleep(500); continue }
+                    if (attempt == 0 && e !is SocketTimeoutException && !cancelNet) {
+                        Thread.sleep(500)
+                        continue
+                    }
                     break
-                } finally {
-                    // no disconnect: keeps the TLS connection warm for the next call (faster)
                 }
             }
         }
         return last
     }
 
-    /** Plain Hindi reason for a failed AI call. */
     fun explainFail(code: Int, body: String): String {
         val srv = lastRoute == "server"
         return when {
@@ -295,139 +315,178 @@ object Prefs {
         }
     }
 
-    fun authGemini(c: java.net.HttpURLConnection) {
-        if (liveProxy.isNotBlank() && liveToken.isNotBlank()) c.setRequestProperty("x-app-token", liveToken)
-        else c.setRequestProperty("x-goog-api-key", geminiKey)
+    fun authGemini(c: HttpURLConnection) {
+        if (liveProxy.isNotBlank() && liveToken.isNotBlank()) {
+            c.setRequestProperty("x-app-token", liveToken)
+        } else {
+            c.setRequestProperty("x-goog-api-key", geminiKey)
+        }
     }
 
     var watchList: String
         get() = read("watchList", "[]")
         set(v) = write("watchList", v)
+
     var feverLog: String
         get() = read("feverLog", "[]")
         set(v) = write("feverLog", v)
-    /** Live conversation is the main way to talk; the old listen-and-reply loop stays off. */
+
     var liveOnly: Boolean
         get() = flag("liveOnly", true)
         set(v) = setFlag("liveOnly", v)
-    /** Steps that worked for a task, so the same task runs faster next time (JSON object: task -> steps). */
+
     var recipes: String
         get() = read("recipes", "{}")
         set(v) = write("recipes", v)
-    /** Air control cursor speed, kept between runs. */
+
     var airGain: Float
         get() = (read("airGain", "1.0").toFloatOrNull() ?: 1f).coerceIn(0.5f, 2.2f)
         set(v) = write("airGain", v.toString())
+
     var githubToken: String
         get() = read("githubToken", "")
         set(v) = write("githubToken", v.trim())
+
     var liveToken: String
         get() = read("liveToken", "")
         set(v) = write("liveToken", v.trim())
+
     var autoReply: Boolean
         get() = sp?.getBoolean("autoReply", false) ?: false
         set(v) {
             sp?.edit()?.putBoolean("autoReply", v)?.apply()
         }
+
     var nudgeOn: Boolean
         get() = sp?.getBoolean("nudgeOn", true) ?: true
-        set(v) { sp?.edit()?.putBoolean("nudgeOn", v)?.apply() }
+        set(v) {
+            sp?.edit()?.putBoolean("nudgeOn", v)?.apply()
+        }
+
     var nudgeState: String
         get() = read("nudgeState", "{}")
         set(v) = write("nudgeState", v)
+
     var setupDone: Boolean
         get() = sp?.getBoolean("setupDone", false) ?: false
-        set(v) { sp?.edit()?.putBoolean("setupDone", v)?.apply() }
+        set(v) {
+            sp?.edit()?.putBoolean("setupDone", v)?.apply()
+        }
+
     var voicePrint: String
         get() = read("voicePrint", "")
         set(v) = write("voicePrint", v)
+
     var voiceLock: Boolean
         get() = sp?.getBoolean("voiceLock", false) ?: false
-        set(v) { sp?.edit()?.putBoolean("voiceLock", v)?.apply() }
+        set(v) = setFlag("voiceLock", v)
+
     var busyMode: Boolean
         get() = sp?.getBoolean("busyMode", false) ?: false
-        set(v) { sp?.edit()?.putBoolean("busyMode", v)?.apply() }
+        set(v) = setFlag("busyMode", v)
+
     var spamBlock: Boolean
         get() = sp?.getBoolean("spamBlock", false) ?: false
-        set(v) { sp?.edit()?.putBoolean("spamBlock", v)?.apply() }
+        set(v) = setFlag("spamBlock", v)
+
     var busyLog: String
         get() = read("busyLog", "[]")
         set(v) = write("busyLog", v)
+
     var autoReplyNote: String
         get() = read("autoReplyNote", "")
         set(v) = write("autoReplyNote", v)
-    /** Name of the Gemini Live voice (Charon, Puck, Kore, Fenrir, Aoede, Orus, Leda, Zephyr...). */
+
     var liveVoice: String
         get() = read("liveVoice", "Charon").ifBlank { "Charon" }
         set(v) = write("liveVoice", v.trim())
+
     var liveModel: String
         get() = read("liveModel", "gemini-3.8-live").ifBlank { "gemini-3.8-live" }
         set(v) = write("liveModel", v.trim())
+
     var airDwell: Boolean
         get() = sp?.getBoolean("airDwell", true) ?: true
         set(v) {
             sp?.edit()?.putBoolean("airDwell", v)?.apply()
         }
+
     var emergency: String
         get() = read("emergency", "[]")
         set(v) = write("emergency", v)
+
     var water: String
         get() = read("water", "{}")
         set(v) = write("water", v)
+
     var stepBase: String
         get() = read("stepBase", "")
         set(v) = write("stepBase", v)
+
     var autoStart: Boolean
         get() = sp?.getBoolean("autoStart", false) ?: false
         set(v) {
             sp?.edit()?.putBoolean("autoStart", v)?.apply()
         }
+
     var events: String
         get() = read("events", "[]")
         set(v) = write("events", v)
+
     var every: String
         get() = read("every", "[]")
         set(v) = write("every", v)
+
     var budget: Int
         get() = sp?.getInt("budget", 0) ?: 0
         set(v) {
             sp?.edit()?.putInt("budget", v)?.apply()
         }
+
     var budgetWarn: String
         get() = read("budgetWarn", "")
         set(v) = write("budgetWarn", v)
+
     var weatherNag: String
         get() = read("weatherNag", "")
         set(v) = write("weatherNag", v)
+
     var streaks: String
         get() = read("streaks", "{}")
         set(v) = write("streaks", v)
+
     var ratings: String
         get() = read("ratings", "{}")
         set(v) = write("ratings", v)
+
     var streakNag: String
         get() = read("streakNag", "")
         set(v) = write("streakNag", v)
+
     var userFacts: String
         get() = read("userFacts", "[]")
         set(v) = write("userFacts", v)
+
     var diary: String
         get() = read("diary", "{}")
         set(v) = write("diary", v)
+
     var meetings: String
         get() = read("meetings", "[]")
         set(v) = write("meetings", v)
+
     var rules: String
         get() = read("rules", "[]")
         set(v) = write("rules", v)
+
     var homeSsid: String
         get() = read("homeSsid", "")
         set(v) = write("homeSsid", v)
+
     var fakeCaller: String
         get() = read("fakeCaller", "Mummy")
         set(v) = write("fakeCaller", v)
 
-    /** IP address of the paired smart TV on the hotspot. */
     var tvIp: String
         get() = read("tvIp", "")
         set(v) = write("tvIp", v.trim())

@@ -12,6 +12,7 @@ import android.location.Geocoder
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -42,23 +43,36 @@ object Safety {
 
     private fun say(text: String) {
         val c = appCtx ?: return
-        Assistant.get(c).announce(text)
+        try {
+            Assistant.get(c).announce(text)
+        } catch (_: Exception) {
+        }
     }
 
     private fun has(ctx: Context, p: String) = ctx.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
+
+    private fun smsManager(ctx: Context): SmsManager? = try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ctx.getSystemService(SmsManager::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            SmsManager.getDefault()
+        }
+    } catch (_: Exception) {
+        null
+    }
 
     // ------------------------------------------------------------------ location
 
     internal fun fresh(ctx: Context): Location? {
         if (!has(ctx, Manifest.permission.ACCESS_FINE_LOCATION)) return null
-        val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
         var best: Location? = null
         fun consider(p: String) {
             try {
                 val l = lm.getLastKnownLocation(p) ?: return
                 if (best == null || l.time > best!!.time) best = l
-            } catch (e: Exception) {
-                // provider not available
+            } catch (_: Exception) {
             }
         }
         consider(LocationManager.GPS_PROVIDER)
@@ -66,7 +80,7 @@ object Safety {
         consider(LocationManager.PASSIVE_PROVIDER)
         val recent = best != null && System.currentTimeMillis() - best!!.time < 3 * 60_000L
         if (recent) return best
-        // ask for one new fix, wait a few seconds (this runs on a worker thread)
+
         val latch = CountDownLatch(1)
         var got: Location? = null
         val ls = object : LocationListener {
@@ -74,6 +88,7 @@ object Safety {
                 got = l
                 latch.countDown()
             }
+            @Suppress("DEPRECATION")
             override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
             override fun onProviderEnabled(provider: String) {}
             override fun onProviderDisabled(provider: String) {}
@@ -86,13 +101,22 @@ object Safety {
             }
             if (provider != null) {
                 main.post {
-                    try { lm.requestSingleUpdate(provider, ls, Looper.getMainLooper()) } catch (e: Exception) { latch.countDown() }
+                    try {
+                        @Suppress("DEPRECATION")
+                        lm.requestSingleUpdate(provider, ls, Looper.getMainLooper())
+                    } catch (_: Exception) {
+                        latch.countDown()
+                    }
                 }
                 latch.await(9, TimeUnit.SECONDS)
-                main.post { try { lm.removeUpdates(ls) } catch (e: Exception) { /* ignore */ } }
+                main.post {
+                    try {
+                        lm.removeUpdates(ls)
+                    } catch (_: Exception) {
+                    }
+                }
             }
-        } catch (e: Exception) {
-            // use the old fix
+        } catch (_: Exception) {
         }
         return got ?: best
     }
@@ -103,18 +127,25 @@ object Safety {
         if (!has(ctx, Manifest.permission.ACCESS_FINE_LOCATION)) return "लोकेशन की अनुमति चाहिए। Zyro में पहला बटन दबाकर दे दो।"
         val l = fresh(ctx) ?: return "लोकेशन नहीं मिल रही। फ़ोन की Location चालू करो और खुले में आओ।"
         val addr = try {
+            @Suppress("DEPRECATION")
             Geocoder(ctx, Locale("hi", "IN")).getFromLocation(l.latitude, l.longitude, 1)?.firstOrNull()?.getAddressLine(0)
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             null
         }
-        return if (addr != null) "आप यहाँ हैं: $addr।" else "आपकी लोकेशन है अक्षांश ${"%.4f".format(Locale.US, l.latitude)}, देशांतर ${"%.4f".format(Locale.US, l.longitude)}। पता नहीं मिल पाया।"
+        return if (addr != null) {
+            "आप यहाँ हैं: $addr।"
+        } else {
+            "आपकी लोकेशन है अक्षांश ${"%.4f".format(Locale.US, l.latitude)}, देशांतर ${"%.4f".format(Locale.US, l.longitude)}। पता नहीं मिल पाया।"
+        }
     }
 
     private fun shareLocation(hands: Hands, ctx: Context, t: String): String {
         val m = Regex("(\\S+(?:\\s\\S+)?)\\s+(?:ko|को)\\s+(?:meri|मेरी|apni|अपनी)?\\s*(?:location|लोकेशन)").find(t)
             ?: Regex("(?:location|लोकेशन)\\s+(\\S+(?:\\s\\S+)?)\\s+(?:ko|को)").find(t)
         val raw = m?.groupValues?.get(1)?.trim() ?: return "ऐसे बोलो: मेरी लोकेशन मम्मी को भेजो।"
-        val name = raw.split(" ").filter { it !in setOf("meri", "मेरी", "apni", "अपनी", "hey", "micro", "माइक्रो").map { x -> s(x) } }.joinToString(" ").trim()
+        val name = raw.split(" ").filter {
+            it !in setOf("meri", "मेरी", "apni", "अपनी", "hey", "micro", "माइक्रो").map { x -> s(x) }
+        }.joinToString(" ").trim()
         if (name.isBlank()) return "किसे लोकेशन भेजनी है?"
         if (!hands.hasContactsPermission()) return "Contacts की अनुमति दे दो।"
         val c = hands.findContact(name) ?: return "$name नाम का contact नहीं मिला।"
@@ -128,12 +159,16 @@ object Safety {
     private var emToken = 0
     @Volatile private var emWaiting = false
 
-    private fun contacts(): JSONArray = try { JSONArray(Prefs.emergency) } catch (e: Exception) { JSONArray() }
+    private fun contacts(): JSONArray = try {
+        JSONArray(Prefs.emergency)
+    } catch (_: Exception) {
+        JSONArray()
+    }
 
     private fun emergencyStart(): String {
         val a = contacts()
         if (a.length() == 0) return "पहले इमरजेंसी कॉन्टैक्ट तय करो। बोलो, इमरजेंसी कॉन्टैक्ट सेट करो मम्मी।"
-        val names = (0 until a.length()).joinToString(", ") { a.getJSONObject(it).optString("n") }
+        val names = (0 until a.length()).mapNotNull { a.optJSONObject(it)?.optString("n") }.filter { it.isNotBlank() }.joinToString(", ")
         val token = ++emToken
         emWaiting = true
         main.postDelayed({
@@ -150,36 +185,51 @@ object Safety {
         val a = contacts()
         if (a.length() == 0) return
         val l = fresh(ctx)
-        val body = "आपातकालीन अलर्ट: मुझे मदद की ज़रूरत है। " + if (l != null) "मेरी लोकेशन: ${link(l)}" else "मेरी लोकेशन नहीं मिल पाई, कृपया मुझे कॉल करें।"
+        val body = "आपातकालीन अलर्ट: मुझे मदद की ज़रूरत है। " + if (l != null) {
+            "मेरी लोकेशन: ${link(l)}"
+        } else {
+            "मेरी लोकेशन नहीं मिल पाई, कृपया मुझे कॉल करें।"
+        }
         var sent = 0
-        if (has(ctx, Manifest.permission.SEND_SMS)) {
+        val sm = smsManager(ctx)
+        if (sm != null && has(ctx, Manifest.permission.SEND_SMS)) {
             for (i in 0 until a.length()) {
+                val num = a.optJSONObject(i)?.optString("num").orEmpty()
+                if (num.isBlank()) continue
                 try {
-                    val sm = SmsManager.getDefault()
-                    sm.sendMultipartTextMessage(a.getJSONObject(i).optString("num"), null, sm.divideMessage(body), null, null)
+                    sm.sendMultipartTextMessage(num, null, sm.divideMessage(body), null, null)
                     sent++
-                } catch (e: Exception) {
-                    // try the next contact
+                } catch (_: Exception) {
                 }
             }
         }
         say(if (sent > 0) "इमरजेंसी अलर्ट $sent लोगों को भेज दिया।" else "SMS नहीं जा पाया, SMS की अनुमति देखो।")
         try {
-            val first = a.getJSONObject(0)
-            Assistant.get(ctx).hands.callNumber(first.optString("num"))
-        } catch (e: Exception) {
-            // call is optional
+            val firstNum = a.optJSONObject(0)?.optString("num").orEmpty()
+            if (firstNum.isNotBlank()) {
+                Assistant.get(ctx).hands.callNumber(firstNum)
+            }
+        } catch (_: Exception) {
         }
     }
 
     private fun setEmergencyContact(hands: Hands, t: String): String {
-        val name = t.split(Regex("\\s+")).filter { it !in setOf("emergency", "इमरजेंसी", "contact", "कॉन्टैक्ट", "कांटेक्ट", "set", "सेट", "karo", "करो", "add", "जोड़ो", "hey", "micro", "माइक्रो", "ka", "का", "ko", "को", "banao", "बनाओ").map { x -> s(x) } }.joinToString(" ").trim()
+        val name = t.split(Regex("\\s+")).filter {
+            it !in setOf(
+                "emergency", "इमरजेंसी", "contact", "कॉन्टैक्ट", "कांटेक्ट", "इमरजेंसी contact",
+                "set", "सेट", "karo", "करो", "add", "जोड़ो", "hey", "micro", "माइक्रो",
+                "ka", "का", "ko", "को", "banao", "बनाओ"
+            ).map { x -> s(x) }
+        }.joinToString(" ").trim()
         if (name.isBlank()) return "किसे इमरजेंसी कॉन्टैक्ट बनाना है? बोलो, इमरजेंसी कॉन्टैक्ट सेट करो मम्मी।"
         if (!hands.hasContactsPermission()) return "Contacts की अनुमति दे दो।"
         val c = hands.findContact(name) ?: return "$name नाम का contact नहीं मिला।"
         val a = contacts()
         val keep = JSONArray()
-        for (i in 0 until a.length()) if (a.getJSONObject(i).optString("num") != c.second) keep.put(a.get(i))
+        for (i in 0 until a.length()) {
+            val obj = a.optJSONObject(i) ?: continue
+            if (obj.optString("num") != c.second) keep.put(obj)
+        }
         keep.put(JSONObject().put("n", c.first).put("num", c.second))
         val out = JSONArray()
         for (i in maxOf(0, keep.length() - 3) until keep.length()) out.put(keep.get(i))
@@ -208,7 +258,11 @@ object Safety {
     private fun water(t: String, words: List<String>): String? {
         fun any(vararg w: String) = w.any { t.contains(s(it)) }
         if (!any("paani", "पानी", "pani")) return null
-        val d = try { JSONObject(Prefs.water) } catch (e: Exception) { JSONObject() }
+        val d = try {
+            JSONObject(Prefs.water)
+        } catch (_: Exception) {
+            JSONObject()
+        }
         val td = today()
         val asking = any("kitna", "कितना", "kitne", "कितने", "total", "hisab", "हिसाब")
         if (any("piya", "पिया", "pi liya", "पी लिया", "piye", "पिये", "peeya", "पीया") && !asking) {
@@ -231,13 +285,13 @@ object Safety {
     }
 
     private fun readSteps(ctx: Context): Float? {
-        val sm = ctx.getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        val sm = ctx.getSystemService(Context.SENSOR_SERVICE) as? SensorManager ?: return null
         val sensor = sm.getDefaultSensor(Sensor.TYPE_STEP_COUNTER) ?: return null
         val latch = CountDownLatch(1)
         var value: Float? = null
         val l = object : SensorEventListener {
             override fun onSensorChanged(e: SensorEvent) {
-                value = e.values[0]
+                value = e.values.firstOrNull()
                 latch.countDown()
             }
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
@@ -249,14 +303,17 @@ object Safety {
     }
 
     private fun steps(ctx: Context): String {
-        if (ctx.getSystemService(Context.SENSOR_SERVICE).let { (it as SensorManager).getDefaultSensor(Sensor.TYPE_STEP_COUNTER) } == null) return "इस फ़ोन में स्टेप सेंसर नहीं है।"
-        if (android.os.Build.VERSION.SDK_INT >= 29 && !has(ctx, "android.permission.ACTIVITY_RECOGNITION")) return "कदम गिनने के लिए Physical activity की अनुमति चाहिए। Zyro में पहला बटन दबाकर दे दो।"
+        val sm = ctx.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+        if (sm?.getDefaultSensor(Sensor.TYPE_STEP_COUNTER) == null) return "इस फ़ोन में स्टेप सेंसर नहीं है।"
+        if (Build.VERSION.SDK_INT >= 29 && !has(ctx, Manifest.permission.ACTIVITY_RECOGNITION)) {
+            return "कदम गिनने के लिए Physical activity की अनुमति चाहिए। Zyro में पहला बटन दबाकर दे दो।"
+        }
         val v = readSteps(ctx) ?: return "अभी कदम नहीं पढ़ पाया, थोड़ी देर बाद कोशिश करो।"
         val parts = Prefs.stepBase.split(":")
         var base = if (parts.size == 2 && parts[0] == today()) parts[1].toFloatOrNull() ?: v else v
         if (v < base) base = 0f
         if (parts.size != 2 || parts[0] != today()) Prefs.stepBase = "${today()}:$v"
-        val n = (v - base).toInt()
+        val n = (v - base).toInt().coerceAtLeast(0)
         return "आज अब तक लगभग $n कदम चले, यानी करीब ${"%.1f".format(Locale.US, n * 0.0007)} किलोमीटर। (गिनती तब से है जब से Zyro ने आज का पहला रीडिंग लिया)"
     }
 
@@ -265,10 +322,14 @@ object Safety {
         val ctx = appCtx ?: return
         val parts = Prefs.stepBase.split(":")
         if (parts.size == 2 && parts[0] == today()) return
-        if (android.os.Build.VERSION.SDK_INT >= 29 && !has(ctx, "android.permission.ACTIVITY_RECOGNITION")) return
+        if (Build.VERSION.SDK_INT >= 29 && !has(ctx, Manifest.permission.ACTIVITY_RECOGNITION)) return
         Prefs.stepBase = "${today()}:pending"
         Thread {
-            val v = try { readSteps(ctx) } catch (e: Exception) { null }
+            val v = try {
+                readSteps(ctx)
+            } catch (_: Exception) {
+                null
+            }
             Prefs.stepBase = if (v != null) "${today()}:$v" else ""
         }.start()
     }
@@ -282,18 +343,22 @@ object Safety {
             val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
             hands.openActivity(Intent.createChooser(send, "Zyro से शेयर").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             "शेयर का मेन्यू खोल दिया। ऐप चुन लो।"
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             "शेयर नहीं खुल पाया।"
         }
     }
 
     // ------------------------------------------------------------------ teach Zyro your own answers
 
-    private var inMacro = false
+    @Volatile private var inMacro = false
 
-    private fun macros(): JSONArray = try { JSONArray(Prefs.macros) } catch (e: Exception) { JSONArray() }
+    private fun macros(): JSONArray = try {
+        JSONArray(Prefs.macros)
+    } catch (_: Exception) {
+        JSONArray()
+    }
 
-    private fun teach(raw: String, t: String): String? {
+    private fun teach(t: String): String? {
         val m = Regex("(?:jab|जब)\\s+(?:main|मैं|mai|मैंने)?\\s*(.+?)\\s+(?:bolu|bolun|बोलूँ|बोलूं|boloon|kahu|kahun|कहूँ|कहूं|bol dun|बोल दूँ)\\s+(?:to|तो|toh)\\s+(.+)$").find(t)
             ?: return "ऐसे सिखाओ: सीखो, जब मैं गुड मॉर्निंग बोलूँ तो बोलो सुप्रभात सर।"
         val q = m.groupValues[1].trim().trim('"', '\'')
@@ -303,7 +368,10 @@ object Safety {
         if (q.length < 2 || a.isBlank()) return "ऐसे सिखाओ: सीखो, जब मैं गुड मॉर्निंग बोलूँ तो बोलो सुप्रभात सर।"
         val arr = macros()
         val keep = JSONArray()
-        for (i in 0 until arr.length()) if (arr.getJSONObject(i).optString("q") != q) keep.put(arr.get(i))
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            if (obj.optString("q") != q) keep.put(obj)
+        }
         keep.put(JSONObject().put("q", q).put("a", a))
         val out = JSONArray()
         for (i in maxOf(0, keep.length() - 40) until keep.length()) out.put(keep.get(i))
@@ -315,14 +383,13 @@ object Safety {
         if (inMacro) return null
         val arr = macros()
         for (i in 0 until arr.length()) {
-            val o = arr.getJSONObject(i)
+            val o = arr.optJSONObject(i) ?: continue
             val q = s(o.optString("q"))
             if (q.isBlank()) continue
             if (t == q || (q.length >= 6 && t.contains(q))) {
                 val a = o.optString("a")
                 inMacro = true
                 try {
-                    // the answer can also be a phone command, for example "torch jalao"
                     return Local.handle(hands, a) ?: a
                 } finally {
                     inMacro = false
@@ -339,9 +406,8 @@ object Safety {
         fun any(vararg w: String) = w.any { t.contains(s(it)) }
         fun word(vararg w: String) = w.any { x -> words.contains(s(x)) }
 
-        // your own taught answers
         if (word("sikho", "सीखो", "seekho", "सीख", "sikh", "सिखो")) {
-            if (any("jab", "जब")) return teach(raw, t)
+            if (any("jab", "जब")) return teach(t)
         }
         if (any("sikhaya hua", "सिखाया हुआ", "macros") && any("bhool", "भूल", "hatao", "हटाओ", "delete")) {
             Prefs.macros = "[]"
@@ -350,11 +416,13 @@ object Safety {
         if (any("kya kya sikhaya", "क्या क्या सिखाया", "macros batao", "सिखाई हुई बातें")) {
             val a = macros()
             if (a.length() == 0) return "अभी तुमने मुझे कुछ नहीं सिखाया।"
-            return "तुमने सिखाया है: " + (0 until a.length()).joinToString("। ") { "${a.getJSONObject(it).optString("q")} पर ${a.getJSONObject(it).optString("a")}" }
+            return "तुमने सिखाया है: " + (0 until a.length()).mapNotNull { i ->
+                val obj = a.optJSONObject(i) ?: return@mapNotNull null
+                "${obj.optString("q")} पर ${obj.optString("a")}"
+            }.joinToString("। ")
         }
         macroAnswer(hands, t)?.let { return it }
 
-        // find my phone by SMS: set the secret code
         if (any("find my phone", "फाइंड माय फोन", "phone khoya", "फोन खोया", "sms se phone", "एसएमएस से फोन") && any("code", "कोड")) {
             val code = words.firstOrNull { it.length >= 4 && it.all { c -> c.isLetterOrDigit() } && it.any { c -> c.isDigit() } && !it.startsWith("sms") }
             return if (code == null) {
@@ -365,11 +433,14 @@ object Safety {
             }
         }
 
-        // emergency
         if (any("emergency contact", "इमरजेंसी कॉन्टैक्ट", "इमरजेंसी कांटेक्ट", "इमरजेंसी contact", "emergency number", "इमरजेंसी नंबर")) {
             if (any("batao", "बताओ", "list", "लिस्ट", "kaun", "कौन")) {
                 val a = contacts()
-                return if (a.length() == 0) "अभी कोई इमरजेंसी कॉन्टैक्ट नहीं है।" else "इमरजेंसी कॉन्टैक्ट: " + (0 until a.length()).joinToString(", ") { a.getJSONObject(it).optString("n") }
+                return if (a.length() == 0) {
+                    "अभी कोई इमरजेंसी कॉन्टैक्ट नहीं है।"
+                } else {
+                    "इमरजेंसी कॉन्टैक्ट: " + (0 until a.length()).mapNotNull { a.optJSONObject(it)?.optString("n") }.filter { it.isNotBlank() }.joinToString(", ")
+                }
             }
             if (any("hatao", "हटाओ", "delete", "मिटाओ", "clear")) {
                 Prefs.emergency = "[]"
@@ -381,15 +452,12 @@ object Safety {
             return emergencyStart()
         }
 
-        // location
         if (any("location", "लोकेशन") && any("bhejo", "भेजो", "share", "शेयर", "send", "भेज")) return shareLocation(hands, ctx, t)
         if (any("main kahan hoon", "मैं कहाँ हूँ", "main kahan hun", "mai kahan hu", "मैं कहां हूं", "ye kaun si jagah", "ये कौन सी जगह", "meri location kya", "मेरी लोकेशन क्या", "mera pata", "मेरा पता")) return whereAmI(ctx)
 
-        // water and steps
         water(t, words)?.let { return it }
         if (any("kitne kadam", "कितने कदम", "kitne step", "कितने स्टेप", "steps", "स्टेप्स", "kadam chale", "कदम चले", "कितने क़दम") || (word("step", "स्टेप") && any("kitne", "कितने", "aaj", "आज"))) return steps(ctx)
 
-        // share the last answer
         if (word("share", "शेयर") && !any("location", "लोकेशन")) return share(hands)
         return null
     }
