@@ -5,6 +5,7 @@ import android.app.RemoteInput
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Bundle
 import android.provider.MediaStore
@@ -175,7 +176,7 @@ object Genius {
                     var sample = 1
                     while (bounds.outWidth / sample > 1600 || bounds.outHeight / sample > 1600) sample *= 2
                     val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-                    val bmp = ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) } ?: continue
+                    val bmp: Bitmap = ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) } ?: continue
                     val bos = ByteArrayOutputStream()
                     bmp.compress(Bitmap.CompressFormat.JPEG, 80, bos)
                     return Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP)

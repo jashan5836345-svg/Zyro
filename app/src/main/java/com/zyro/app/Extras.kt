@@ -43,7 +43,7 @@ object Extras {
         Scan.handlePending(t, words)?.let { return it }
         Agent.handlePending(t, words)?.let { return it }
         Safety.handlePending(hands, t, words)?.let { return it }
-        Pro.handlePending(hands, t, words)?.let { return it }
+        Pro.handlePending(t, words)?.let { return it }
         Comms.handlePending(hands, t, words)?.let { return it }
         if (pendingWhatsApp == 0L) return null
         if (System.currentTimeMillis() - pendingWhatsApp > 90_000) {
@@ -287,7 +287,7 @@ object Extras {
 
     private fun weather(): String? {
         return try {
-            val c = URL("[https://wttr.in/?format=%25C,+%25t&lang=hi](https://wttr.in/?format=%25C,+%25t&lang=hi)").openConnection() as HttpURLConnection
+            val c = URL("https://wttr.in/?format=%25C,+%25t&lang=hi").openConnection() as HttpURLConnection
             c.connectTimeout = 5000
             c.readTimeout = 6000
             c.setRequestProperty("User-Agent", "curl/8")

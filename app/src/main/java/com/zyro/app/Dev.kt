@@ -810,11 +810,9 @@ Rules: a file bigger than 9 KB arrives as an outline (lines like "12: fun x"): t
         val sha = jo(gh("GET", "/repos/$owner/$REPO/git/ref/heads/$BRANCH").second).optJSONObject("object")?.optString("sha").orEmpty()
         if (sha.isBlank()) return null
         val tree = jo(gh("GET", "/repos/$owner/$REPO/git/commits/$sha").second).optJSONObject("tree")?.optString("sha").orEmpty()
-        if (tree.Blank()) return null
+        if (tree.isBlank()) return null
         return sha to tree
     }
-
-    private fun String.isBlankOrNull() = this.isBlank()
 
     private fun makeTree(files: Map<String, String>, baseTree: String): Pair<String?, String> {
         val entries = JSONArray()
