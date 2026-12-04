@@ -6,7 +6,6 @@ import android.database.Cursor
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import java.io.File
-import java.io.FileNotFoundException
 
 /** Lets the phone's camera app write one photo into Zyro's private cache. */
 class PhotoProvider : ContentProvider() {
@@ -14,21 +13,9 @@ class PhotoProvider : ContentProvider() {
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor? {
         val dir = context?.cacheDir ?: return null
-        val rawName = uri.lastPathSegment.orEmpty()
-        val safeName = if (
-            rawName.matches(Regex("[A-Za-z0-9_\\-]+\\.jpg"))
-        ) {
-            rawName
-        } else {
-            "shot.jpg"
-        }
-        val f = File(dir, safeName)
-        if (!f.canonicalPath.startsWith(dir.canonicalPath + File.separator)) {
-            throw FileNotFoundException("Invalid path")
-        }
-        if (!f.exists()) {
-            f.createNewFile()
-        }
+        val name = uri.lastPathSegment?.takeIf { it.endsWith(".jpg") && !it.contains("/") && !it.contains("..") } ?: "shot.jpg"
+        val f = File(dir, name)
+        if (!f.exists()) f.createNewFile()
         return ParcelFileDescriptor.open(f, ParcelFileDescriptor.parseMode(mode))
     }
 

@@ -4,11 +4,12 @@ import android.app.KeyguardManager
 import android.content.Context
 import android.net.Uri
 import android.os.PowerManager
-import org.json.JSONArray
-import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Calendar
+import java.util.Locale
+import org.json.JSONArray
+import org.json.JSONObject
 
 /** Screen wake / unlock, notes, lists, expenses and weather. Everything is stored only on the phone. */
 object Daily {
@@ -22,11 +23,14 @@ object Daily {
     private fun strip(s: String) = Local.strip(s)
     private fun sir() = if (Prefs.jarvisMode) "सर, " else ""
 
+    // ------------------------------------------------------------------ screen
+
     fun screenIsOn(ctx: Context): Boolean {
         val pm = ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
         return pm.isInteractive
     }
 
+    /** Turns the screen on if it is off. */
     fun wakeScreen(ctx: Context) {
         try {
             if (screenIsOn(ctx)) return
@@ -37,7 +41,9 @@ object Daily {
                 "micro:wakeScreen"
             )
             wl.acquire(6000)
-        } catch (_: Exception) { }
+        } catch (e: Exception) {
+            // not possible on this phone
+        }
     }
 
     private fun openPhone(hands: Hands, ctx: Context): String {
@@ -48,64 +54,63 @@ object Daily {
         if (km.isKeyguardSecure) {
             return "स्क्रीन चालू कर दी। फ़ोन पिन, पैटर्न या फ़िंगरप्रिंट से लॉक है, सुरक्षा के लिए उसे आपको खुद खोलना होगा।"
         }
-        try { Thread.sleep(900) } catch (_: InterruptedException) { }
+        // only a "swipe up" lock screen: swipe it away
+        try { Thread.sleep(900) } catch (e: InterruptedException) { /* ignore */ }
         val dm = ctx.resources.displayMetrics
-        val r = hands.swipe(
-            dm.widthPixels / 2,
-            (dm.heightPixels * 0.85).toInt(),
-            dm.widthPixels / 2,
-            (dm.heightPixels * 0.2).toInt(),
-            350
-        )
-        return if (r.contains("Accessibility", ignoreCase = true)) {
-            "स्क्रीन चालू है, पर खोलने के लिए Accessibility में Zyro ON होना चाहिए।"
-        } else {
-            "${sir()}फ़ोन खोल दिया।"
-        }
+        val r = hands.swipe(dm.widthPixels / 2, (dm.heightPixels * 0.85).toInt(), dm.widthPixels / 2, (dm.heightPixels * 0.2).toInt(), 350)
+        return if (r.contains("Accessibility", ignoreCase = true)) "स्क्रीन चालू है, पर खोलने के लिए Accessibility में Zyro ON होना चाहिए।"
+        else "${sir()}फ़ोन खोल दिया।"
     }
 
-    private fun arr(s: String): JSONArray = try { JSONArray(s) } catch (_: Exception) { JSONArray() }
-    private fun obj(s: String): JSONObject = try { JSONObject(s) } catch (_: Exception) { JSONObject() }
+    // ------------------------------------------------------------------ storage
+
+    private fun arr(s: String): JSONArray = try { JSONArray(s) } catch (e: Exception) { JSONArray() }
+    private fun obj(s: String): JSONObject = try { JSONObject(s) } catch (e: Exception) { JSONObject() }
+
+    // ------------------------------------------------------------------ main entry
 
     fun handle(hands: Hands, t: String, words: List<String>, raw: String): String? {
         val ctx = appCtx ?: return null
         fun any(vararg w: String) = w.any { t.contains(strip(it)) }
 
+        // ----- open / unlock the phone -----
         if (any(
-                "mobile kholo", "मोबाइल खोलो", "mobile khol", "मोबाइल खोल", "phone kholo", "फोन खोलो",
-                "फ़ोन खोलो", "phone khol", "फोन खोल", "unlock", "अनलॉक", "screen on", "स्क्रीन ऑन",
-                "स्क्रीन चालू", "screen chalu", "screen jalao", "स्क्रीन जलाओ", "phone on karo",
-                "फोन ऑन करो", "mobile on karo", "मोबाइल ऑन करो", "phone jagao", "फोन जगाओ",
-                "wake up phone", "open my mobile", "open my phone"
+                "mobile kholo", "मोबाइल खोलो", "mobile khol", "मोबाइल खोल", "phone kholo", "फोन खोलो", "फ़ोन खोलो", "phone khol", "फोन खोल",
+                "unlock", "अनलॉक", "screen on", "स्क्रीन ऑन", "स्क्रीन चालू", "screen chalu", "screen jalao", "स्क्रीन जलाओ",
+                "phone on karo", "फोन ऑन करो", "mobile on karo", "मोबाइल ऑन करो", "phone jagao", "फोन जगाओ", "wake up phone", "open my mobile", "open my phone"
             ) && words.size <= 6
         ) {
             return openPhone(hands, ctx)
         }
 
-        if (any("mausam", "मौसम", "weather")) return weather(words)
+        // ----- weather -----
+        if (any("mausam", "मौसम", "weather")) return weather(t, words)
 
+        // ----- expenses -----
         val money = any("kharch", "खर्च", "kharcha", "खर्चा", "spent", "spend")
         if (money) {
             expenses(t, words)?.let { return it }
         }
 
+        // ----- lists -----
         if (words.any { it == "list" || it == "lists" || it == "लिस्ट" || it == "shoppinglist" }) {
             lists(t, words)?.let { return it }
         }
 
-        notes(t)?.let { return it }
+        // ----- notes -----
+        notes(t, words)?.let { return it }
         return null
     }
 
+    // ------------------------------------------------------------------ weather
+
     private val WEATHER_NOISE = setOf(
-        "aaj", "आज", "kal", "कल", "ka", "का", "ki", "की", "ke", "के", "kaisa", "कैसा", "kaisi", "कैसी",
-        "hai", "है", "batao", "बताओ", "bata", "बता", "kya", "क्या", "me", "में", "mein", "mausam", "मौसम",
-        "weather", "today", "the", "in", "of", "hey", "micro", "माइक्रो", "abhi", "अभी", "kaise", "कैसे",
-        "ho", "हो", "raha", "रहा", "rahi", "रही", "mujhe", "मुझे", "please", "plz", "ji", "जी", "is",
-        "इस", "samay", "समय", "shahar", "शहर", "city"
+        "aaj", "आज", "kal", "कल", "ka", "का", "ki", "की", "ke", "के", "kaisa", "कैसा", "kaisi", "कैसी", "hai", "है", "batao", "बताओ", "bata", "बता", "kya", "क्या",
+        "me", "में", "mein", "mausam", "मौसम", "weather", "today", "the", "in", "of", "hey", "micro", "माइक्रो", "abhi", "अभी", "kaise", "कैसे", "ho", "हो", "raha", "रहा", "rahi", "रही",
+        "mujhe", "मुझे", "please", "plz", "ji", "जी", "is", "इस", "samay", "समय", "shahar", "शहर", "city"
     ).map { strip(it) }.toSet()
 
-    private fun weather(words: List<String>): String {
+    private fun weather(t: String, words: List<String>): String {
         val city = words.filter { it !in WEATHER_NOISE }.joinToString(" ").trim()
         return try {
             val url = "https://wttr.in/" + Uri.encode(city) + "?format=" + Uri.encode("%l: %C, %t, नमी %h") + "&lang=hi"
@@ -115,17 +120,16 @@ object Daily {
             c.setRequestProperty("User-Agent", "curl/8")
             val s = c.inputStream.bufferedReader().use { it.readText() }.trim()
             c.disconnect()
-            if (s.isBlank() || s.length > 140 || s.contains("Unknown", ignoreCase = true)) {
-                "मौसम की जानकारी नहीं मिली। शहर का नाम साफ़ बोलो।"
-            } else {
-                "आज का मौसम: $s।"
-            }
-        } catch (_: Exception) {
+            if (s.isBlank() || s.length > 140 || s.contains("Unknown", ignoreCase = true)) "मौसम की जानकारी नहीं मिली। शहर का नाम साफ़ बोलो।"
+            else "आज का मौसम: $s।"
+        } catch (e: Exception) {
             "मौसम की जानकारी नहीं ला पाया। इंटरनेट देख लो।"
         }
     }
 
-    private fun notes(t: String): String? {
+    // ------------------------------------------------------------------ notes
+
+    private fun notes(t: String, words: List<String>): String? {
         fun any(vararg w: String) = w.any { t.contains(strip(it)) }
         val add = Regex("(?:^|\\s)(?:note|नोट)\\s*(?:karo|करो|kar|कर|likho|लिखो|kar lo|कर लो)\\s*(?:ki|कि|that)?\\s*(.*)").find(t)
             ?: Regex("(?:^|\\s)(?:yaad|याद)\\s*(?:rakhna|रखना|rakho|रखो)\\s*(?:ki|कि|that)?\\s*(.*)").find(t)
@@ -137,7 +141,7 @@ object Daily {
             Prefs.notes = a.toString()
             return "नोट कर लिया: $body।"
         }
-        if (any("notes", "नोट्स", "mere note", "मेरे नोट")) {
+        if (any("notes", "नोट्स", "नोट्स", "mere note", "मेरे नोट") ) {
             if (any("hatao", "हटाओ", "delete", "clear", "saaf", "साफ", "मिटाओ", "mitao")) {
                 Prefs.notes = "[]"
                 return "सारे नोट्स हटा दिए।"
@@ -154,11 +158,11 @@ object Daily {
         return null
     }
 
+    // ------------------------------------------------------------------ lists
+
     private val LIST_NOISE = setOf(
-        "meri", "मेरी", "mera", "मेरा", "ki", "की", "ka", "का", "ke", "के", "koi", "कोई", "wo", "वो",
-        "my", "the", "aur", "और", "ye", "ये", "is", "इस", "us", "उस", "hey", "micro", "माइक्रो",
-        "padho", "पढ़ो", "सुनाओ", "sunao", "batao", "बताओ", "dikhao", "दिखाओ", "kya", "क्या", "hai", "है",
-        "mein", "में", "me", "se", "से", "ko", "को", "ek", "एक"
+        "meri", "मेरी", "mera", "मेरा", "ki", "की", "ka", "का", "ke", "के", "koi", "कोई", "wo", "वो", "my", "the", "aur", "और", "ye", "ये", "is", "इस", "us", "उस",
+        "hey", "micro", "माइक्रो", "padho", "पढ़ो", "सुनाओ", "sunao", "batao", "बताओ", "dikhao", "दिखाओ", "kya", "क्या", "hai", "है", "mein", "में", "me", "se", "से", "ko", "को", "me", "ek", "एक"
     ).map { strip(it) }.toSet()
 
     private fun listName(words: List<String>): String {
@@ -173,15 +177,13 @@ object Daily {
 
     private fun lists(t: String, words: List<String>): String? {
         fun any(vararg w: String) = w.any { t.contains(strip(it)) }
-        val name = listName(words).let {
-            if (it == "shopping" || it == strip("शॉपिंग") || it == strip("सामान")) "शॉपिंग" else it
-        }
+        val name = listName(words).let { if (it == "shopping" || it == strip("शॉपिंग") || it == strip("सामान")) "शॉपिंग" else it }
         val all = obj(Prefs.lists)
         val items = all.optJSONArray(name) ?: JSONArray()
 
-        val addPattern = strip("(?:jodo|जोड़ो|जोड़|jod do|जोड़ दो|add|daalo|डालो|dalo|डाल दो|likho|लिखो|rakho|रखो)")
-        val addRe = Regex("(?:me|mein|में|मे)\\s+(.+?)\\s+$addPattern").find(t)
-            ?: Regex("(.+?)\\s+(?:ko\\s+)?(?:\\S+\\s+)?(?:list|लिस्ट)\\s*(?:me|mein|में|मे)\\s*$addPattern").find(t)
+        val ADD = strip("(?:jodo|जोड़ो|जोड़|jod do|जोड़ दो|add|daalo|डालो|dalo|डाल दो|likho|लिखो|rakho|रखो)")
+        val addRe = Regex("(?:me|mein|में|मे)\\s+(.+?)\\s+$ADD").find(t)
+            ?: Regex("(.+?)\\s+(?:ko\\s+)?(?:\\S+\\s+)?(?:list|लिस्ट)\\s*(?:me|mein|में|मे)\\s*$ADD").find(t)
         if (addRe != null) {
             val item = addRe.groupValues[1].replace(Regex("^(?:aur|और)\\s+"), "").trim()
             if (item.isBlank()) return null
@@ -218,13 +220,12 @@ object Daily {
         return null
     }
 
+    // ------------------------------------------------------------------ expenses
+
     private val EXP_NOISE = setOf(
-        "aaj", "आज", "kal", "कल", "kharch", "खर्च", "kharcha", "खर्चा", "kharche", "hue", "हुए", "hua",
-        "हुआ", "kiya", "किया", "rupaye", "रुपये", "रुपए", "rupees", "rupiye", "rs", "₹", "pe", "पे",
-        "par", "पर", "ka", "का", "ke", "के", "ki", "की", "liye", "लिए", "mein", "में", "me", "mujhe",
-        "मुझे", "maine", "मैंने", "spent", "spend", "on", "for", "the", "ek", "एक", "hey", "micro",
-        "माइक्रो", "likh", "लिख", "lo", "लो", "do", "दो", "add", "karo", "करो", "kar", "कर", "total",
-        "kitna", "कितना", "gaya", "गया", "hai", "है", "tha", "था", "diye", "दिए"
+        "aaj", "आज", "kal", "कल", "kharch", "खर्च", "kharcha", "खर्चा", "kharche", "hue", "हुए", "hua", "हुआ", "kiya", "किया", "rupaye", "रुपये", "रुपए", "rupees", "rupiye", "rs", "₹",
+        "pe", "पे", "par", "पर", "ka", "का", "ke", "के", "ki", "की", "liye", "लिए", "mein", "में", "me", "mujhe", "मुझे", "maine", "मैंने", "spent", "spend", "on", "for", "the", "ek", "एक",
+        "hey", "micro", "माइक्रो", "likh", "लिख", "lo", "लो", "do", "दो", "add", "karo", "करो", "kar", "कर", "total", "kitna", "कितना", "gaya", "गया", "hai", "है", "tha", "था", "diye", "दिए"
     ).map { strip(it) }.toSet()
 
     private fun amountOf(words: List<String>): Int? =
@@ -243,12 +244,12 @@ object Daily {
             val amount = amountOf(words) ?: return null
             if (amount <= 0) return null
             val numTokens = words.filter { it.toIntOrNull() != null }.toSet()
-            val cat = words.filter { it !in EXP_NOISE && it !in numTokens && Local.numberOf(it) == null }
-                .take(2).joinToString(" ").ifBlank { "अन्य" }
+            val cat = words.filter { it !in EXP_NOISE && it !in numTokens && Local.numberOf(it) == null }.take(2).joinToString(" ").ifBlank { "अन्य" }
             a.put(JSONObject().put("a", amount).put("c", cat).put("ts", System.currentTimeMillis()))
             Prefs.expenses = a.toString()
             return "$cat पर $amount रुपये का खर्च लिख लिया।"
         }
+        // report
         val cal = Calendar.getInstance()
         val now = cal.timeInMillis
         val dayStart = (cal.clone() as Calendar).apply {
@@ -264,11 +265,7 @@ object Daily {
             any("aaj", "आज") -> Triple(dayStart, now + 1, "आज")
             else -> Triple(monthStart, now + 1, "इस महीने")
         }
-        val catFilter = words.firstOrNull {
-            it !in EXP_NOISE && it !in WEATHER_NOISE && it.toIntOrNull() == null &&
-                !listOf("mahine", "महीने", "hafte", "हफ्ते", "week", "month", "hisab", "हिसाब", "batao", "बताओ", "bata", "बता", "kitne", "कितने", "is", "इस")
-                    .map { s -> strip(s) }.contains(it)
-        }
+        val catFilter = words.firstOrNull { it !in EXP_NOISE && it !in WEATHER_NOISE && it.toIntOrNull() == null && !listOf("mahine", "महीने", "hafte", "हफ्ते", "week", "month", "hisab", "हिसाब", "batao", "बताओ", "bata", "बता", "kitne", "कितने", "is", "इस").map { strip(it) }.contains(it) }
         var total = 0
         val byCat = HashMap<String, Int>()
         for (i in 0 until a.length()) {

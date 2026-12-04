@@ -8,7 +8,7 @@ import android.media.RingtoneManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 
-/** Rings the device loudly on a remote find request and restores alarm volume on stop. */
+/** Rings the phone loudly when the owner texts "micro find <code>" from another phone. */
 object FindMe {
     private var player: MediaPlayer? = null
     private var oldVolume = -1
@@ -28,30 +28,27 @@ object FindMe {
                 prepare()
                 start()
             }
-        } catch (_: Exception) { }
+        } catch (e: Exception) {
+            // no sound available
+        }
         try {
-            @Suppress("DEPRECATION")
-            (ctx.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator)
-                .vibrate(VibrationEffect.createWaveform(longArrayOf(0, 600, 400), 0))
-        } catch (_: Exception) { }
+            (ctx.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator).vibrate(VibrationEffect.createWaveform(longArrayOf(0, 600, 400), 0))
+        } catch (e: Exception) {
+            // ignore
+        }
     }
 
     fun stop(ctx: Context) {
-        try {
-            player?.stop()
-            player?.release()
-        } catch (_: Exception) { }
+        try { player?.stop(); player?.release() } catch (e: Exception) { /* ignore */ }
         player = null
-        try {
-            @Suppress("DEPRECATION")
-            (ctx.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator).cancel()
-        } catch (_: Exception) { }
+        try { (ctx.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator).cancel() } catch (e: Exception) { /* ignore */ }
         try {
             if (oldVolume >= 0) {
-                val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-                am.setStreamVolume(AudioManager.STREAM_ALARM, oldVolume, 0)
+                (ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager).setStreamVolume(AudioManager.STREAM_ALARM, oldVolume, 0)
             }
-        } catch (_: Exception) { }
+        } catch (e: Exception) {
+            // ignore
+        }
         oldVolume = -1
     }
 }

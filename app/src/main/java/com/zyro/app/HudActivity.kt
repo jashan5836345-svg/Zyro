@@ -13,17 +13,13 @@ import android.os.BatteryManager
 import android.os.Bundle
 import android.view.View
 import android.view.WindowManager
-import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
-import kotlin.math.min
-import kotlin.math.sin
 
 /** A Jarvis style heads-up display: arc reactor, clock and phone status. Tap to close. */
 class HudActivity : Activity() {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        @Suppress("DEPRECATION")
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED)
         val v = HudView(this)
         v.setOnClickListener { finish() }
@@ -42,7 +38,7 @@ class HudActivity : Activity() {
             val scale = i?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
             val status = i?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
             val charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
-            return Pair(if (level >= 0 && scale > 0) level * 100 / scale else 0, charging)
+            return Pair(if (level >= 0) level * 100 / scale else 0, charging)
         }
 
         override fun onDraw(c: Canvas) {
@@ -50,10 +46,10 @@ class HudActivity : Activity() {
             val w = width.toFloat()
             val h = height.toFloat()
             val d = resources.displayMetrics.density
-            val cx = w / 2f
+            val cx = w / 2
             val cy = h * 0.42f
             val t = (System.currentTimeMillis() - born) / 1000f
-            val base = min(w, h * 0.7f) * 0.42f
+            val base = Math.min(w, h * 0.7f) * 0.42f
 
             // rotating rings
             p.style = Paint.Style.STROKE
@@ -66,11 +62,10 @@ class HudActivity : Activity() {
                 val start = dir * t * (30f + k * 25f)
                 for (seg in 0 until 4) c.drawArc(rect, start + seg * 90f, 55f, false, p)
             }
-
             // glowing core
             p.style = Paint.Style.FILL
             p.color = Color.parseColor("#33B8FF")
-            p.alpha = (140 + 80 * sin(t * 2.5)).toInt().coerceIn(60, 255)
+            p.alpha = (140 + 80 * Math.sin(t * 2.5)).toInt().coerceIn(60, 255)
             c.drawCircle(cx, cy, base * 0.16f, p)
             p.alpha = 255
             p.color = Color.WHITE
@@ -82,22 +77,11 @@ class HudActivity : Activity() {
             p.color = cyan
             p.textAlign = Paint.Align.CENTER
             p.textSize = 44f * d
-            c.drawText(
-                String.format(
-                    Locale.US,
-                    "%02d:%02d:%02d",
-                    cal.get(Calendar.HOUR_OF_DAY),
-                    cal.get(Calendar.MINUTE),
-                    cal.get(Calendar.SECOND)
-                ),
-                cx,
-                h * 0.76f,
-                p
-            )
+            c.drawText(String.format(Locale.US, "%02d:%02d:%02d", cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE), cal.get(Calendar.SECOND)), cx, h * 0.76f, p)
             p.typeface = Typeface.DEFAULT
             p.textSize = 16f * d
             p.color = Color.parseColor("#7FDBFF")
-            val day = SimpleDateFormat("EEEE, d MMMM yyyy", Locale.forLanguageTag("en-IN")).format(cal.time)
+            val day = java.text.SimpleDateFormat("EEEE, d MMMM yyyy", Locale("en", "IN")).format(cal.time)
             c.drawText(day.uppercase(Locale.ROOT), cx, h * 0.80f, p)
 
             // status line

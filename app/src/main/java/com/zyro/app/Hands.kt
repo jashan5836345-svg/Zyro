@@ -1,30 +1,28 @@
 package com.zyro.app
 
-import android.Manifest
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
-import android.content.ActivityNotFoundException
-import android.content.Context
-import android.content.Intent
+import android.Manifest
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
-import android.graphics.Path
-import android.graphics.Rect
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
+import android.provider.ContactsContract
+import android.provider.Settings
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.graphics.Path
+import android.graphics.Rect
 import android.net.Uri
 import android.os.Bundle
 import android.provider.AlarmClock
-import android.provider.ContactsContract
-import android.provider.Settings
 import android.view.accessibility.AccessibilityNodeInfo
-import java.text.Normalizer
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.math.abs
 
 /**
  * Everything the friend can physically do on the phone.
@@ -256,7 +254,7 @@ class Hands(private val app: Context) {
     // ---------- Opening things ----------
 
     private fun squash(s: String): String =
-        Normalizer.normalize(s.lowercase(Locale.ROOT), Normalizer.Form.NFD)
+        java.text.Normalizer.normalize(s.lowercase(Locale.ROOT), java.text.Normalizer.Form.NFD)
             .replace("\u093C", "")
             .replace(Regex("[\\s\\-_.]+"), "")
 
@@ -298,7 +296,7 @@ class Hands(private val app: Context) {
     )
 
     private fun editDistance(a: String, b: String): Int {
-        if (abs(a.length - b.length) > 2) return 99
+        if (kotlin.math.abs(a.length - b.length) > 2) return 99
         var prev = IntArray(b.length + 1) { it }
         for (i in 1..a.length) {
             val cur = IntArray(b.length + 1)
@@ -417,7 +415,7 @@ class Hands(private val app: Context) {
         return try {
             launch(Intent(action))
             "Opened the $page settings page."
-        } catch (_: Exception) {
+        } catch (e: Exception) {
             "Couldn't open that settings page."
         }
     }
@@ -436,12 +434,10 @@ class Hands(private val app: Context) {
     )
 
     private fun translit(t: String): String {
-        val cons = mapOf(
-            'क' to "k", 'ख' to "kh", 'ग' to "g", 'घ' to "gh", 'च' to "ch", 'छ' to "chh", 'ज' to "j", 'झ' to "jh",
+        val cons = mapOf('क' to "k", 'ख' to "kh", 'ग' to "g", 'घ' to "gh", 'च' to "ch", 'छ' to "chh", 'ज' to "j", 'झ' to "jh",
             'ट' to "t", 'ठ' to "th", 'ड' to "d", 'ढ' to "dh", 'ण' to "n", 'त' to "t", 'थ' to "th", 'द' to "d", 'ध' to "dh", 'न' to "n",
             'प' to "p", 'फ' to "f", 'ब' to "b", 'भ' to "bh", 'म' to "m", 'य' to "y", 'र' to "r", 'ल' to "l", 'व' to "v", 'श' to "sh",
-            'ष' to "sh", 'स' to "s", 'ह' to "h"
-        )
+            'ष' to "sh", 'स' to "s", 'ह' to "h")
         val vow = mapOf('अ' to "a", 'आ' to "a", 'इ' to "i", 'ई' to "i", 'उ' to "u", 'ऊ' to "u", 'ए' to "e", 'ऐ' to "ai", 'ओ' to "o", 'औ' to "au", 'ऑ' to "o")
         val mat = mapOf('ा' to "a", 'ि' to "i", 'ी' to "i", 'ु' to "u", 'ू' to "u", 'े' to "e", 'ै' to "ai", 'ो' to "o", 'ौ' to "au", 'ॉ' to "o", 'ं' to "n", 'ँ' to "n")
         val u = t.replace("\u093c", "")
@@ -454,31 +450,20 @@ class Hands(private val app: Context) {
                 sb.append(c)
                 val nx = u.getOrNull(i + 1)
                 val end = nx == null || !(nx in 'ऀ'..'ॿ')
-                if (nx == '्') {
-                    i += 2
-                    continue
-                }
-                if (nx != null && mat.containsKey(nx)) {
-                    sb.append(mat[nx])
-                    i += 2
-                    continue
-                }
+                if (nx == '्') { i += 2; continue }
+                if (nx != null && mat.containsKey(nx)) { sb.append(mat[nx]); i += 2; continue }
                 if (!end) sb.append("a")
-            } else if (vow.containsKey(ch)) {
-                sb.append(vow[ch])
-            } else if (ch == '़' || ch == '्') {
-            } else {
-                sb.append(ch)
-            }
+            } else if (vow.containsKey(ch)) sb.append(vow[ch])
+            else if (ch == '़' || ch == '्') { }
+            else sb.append(ch)
             i++
         }
         return sb.toString()
     }
 
     private fun phon(t: String): String {
-        var x = translit(t.lowercase(Locale.ROOT)).replace(Regex("[^a-z]"), "")
-        x = x.replace("ch", "C").replace("sh", "S").replace("kh", "k").replace("gh", "g")
-            .replace("ph", "f").replace("th", "t").replace("dh", "d").replace("bh", "b").replace("jh", "j")
+        var x = translit(t.lowercase()).replace(Regex("[^a-z]"), "")
+        x = x.replace("ch", "C").replace("sh", "S").replace("kh", "k").replace("gh", "g").replace("ph", "f").replace("th", "t").replace("dh", "d").replace("bh", "b").replace("jh", "j")
         x = x.replace("c", "k").replace("q", "k").replace("w", "v").replace("z", "j").replace("x", "ks")
         x = x.replace(Regex("[aeiouyh]"), "")
         return x.replace(Regex("(.)\\1+"), "$1")
@@ -486,15 +471,11 @@ class Hands(private val app: Context) {
 
     fun findContact(name: String): Pair<String, String>? {
         if (name.isBlank() || !hasContactsPermission()) return null
-        val n = name.trim().lowercase(Locale.ROOT)
+        val n = name.trim().lowercase()
         val terms = LinkedHashSet<String>()
         terms.add(n)
         val parts = n.split(Regex("\\s+"))
-        for (g in KIN) {
-            if (g.any { it.lowercase(Locale.ROOT) == n || parts.contains(it.lowercase(Locale.ROOT)) }) {
-                g.forEach { terms.add(it.lowercase(Locale.ROOT)) }
-            }
-        }
+        for (g in KIN) if (g.any { it.lowercase() == n || parts.contains(it.lowercase()) }) g.forEach { terms.add(it.lowercase()) }
         var bestName: String? = null
         var bestNum: String? = null
         var bestScore = 0
@@ -506,9 +487,10 @@ class Hands(private val app: Context) {
                 "starred",
                 "times_contacted"
             )
-            ctx.contentResolver.query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI, cols, null, null, null)?.use {
+            val cur = ctx.contentResolver.query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI, cols, null, null, null)
+            cur?.use {
                 while (it.moveToNext()) {
-                    val dn = (it.getString(0) ?: "").lowercase(Locale.ROOT)
+                    val dn = (it.getString(0) ?: "").lowercase()
                     val num = it.getString(1) ?: continue
                     if (dn.isEmpty()) continue
                     var s = 0
@@ -527,15 +509,10 @@ class Hands(private val app: Context) {
                     if (it.getInt(3) == 1) s += 10
                     s += minOf(it.getInt(4), 50) / 5
                     if (it.getInt(2) == ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE) s += 5
-                    if (s > bestScore) {
-                        bestScore = s
-                        bestName = it.getString(0)
-                        bestNum = num
-                    }
+                    if (s > bestScore) { bestScore = s; bestName = it.getString(0); bestNum = num }
                 }
             }
-        } catch (_: Exception) {
-        }
+        } catch (e: Exception) { }
         if (bestName != null && bestNum != null) return Pair(bestName!!, bestNum!!)
         try {
             val want = phon(name)
@@ -559,17 +536,12 @@ class Hands(private val app: Context) {
                         if (sc == 0) continue
                         if (it.getInt(2) == 1) sc += 10
                         sc += minOf(it.getInt(3), 50) / 5
-                        if (sc > pscore) {
-                            pscore = sc
-                            pn = dn
-                            pnum = num
-                        }
+                        if (sc > pscore) { pscore = sc; pn = dn; pnum = num }
                     }
                 }
                 if (pn != null && pnum != null) return Pair(pn!!, pnum!!)
             }
-        } catch (_: Exception) {
-        }
+        } catch (e: Exception) { }
         val cur = ctx.contentResolver.query(
             ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
             arrayOf(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER),
@@ -590,7 +562,7 @@ class Hands(private val app: Context) {
         return try {
             launch(Intent(if (granted) Intent.ACTION_CALL else Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(n))))
             if (granted) "Calling now." else "Dialer opened with the number. The user must press call."
-        } catch (_: Exception) {
+        } catch (e: Exception) {
             "Couldn't start the call."
         }
     }
@@ -611,14 +583,14 @@ class Hands(private val app: Context) {
                 "sms", "smsto", "mailto", "whatsapp" -> "Opened the draft. Nothing is sent until the user presses send."
                 else -> "Opened."
             }
-        } catch (_: ActivityNotFoundException) {
+        } catch (e: ActivityNotFoundException) {
             "No app on this phone can open that."
         }
     }
 
     fun webSearch(query: String): String {
         if (query.isBlank()) return "No search text given."
-        return openUri("[https://www.google.com/search?q=](https://www.google.com/search?q=)" + Uri.encode(query))
+        return openUri("https://www.google.com/search?q=" + Uri.encode(query))
     }
 
     fun setAlarm(hour: Int, minute: Int, label: String): String {
@@ -632,7 +604,7 @@ class Hands(private val app: Context) {
         return try {
             launch(i)
             String.format(Locale.ENGLISH, "Alarm set for %02d:%02d.", hour, minute)
-        } catch (_: ActivityNotFoundException) {
+        } catch (e: ActivityNotFoundException) {
             "No clock app found."
         }
     }
@@ -647,7 +619,7 @@ class Hands(private val app: Context) {
         return try {
             launch(i)
             "Timer started for $seconds seconds."
-        } catch (_: ActivityNotFoundException) {
+        } catch (e: ActivityNotFoundException) {
             "No clock app found."
         }
     }

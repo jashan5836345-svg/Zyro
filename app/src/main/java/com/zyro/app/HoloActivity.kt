@@ -23,11 +23,7 @@ class HoloActivity : Activity() {
         window.attributes = lp
         window.statusBarColor = Color.BLACK
         window.navigationBarColor = Color.BLACK
-        @Suppress("DEPRECATION")
-        window.decorView.systemUiVisibility =
-            View.SYSTEM_UI_FLAG_FULLSCREEN or
-                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
-                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
 
         val a = Assistant.get(this)
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }

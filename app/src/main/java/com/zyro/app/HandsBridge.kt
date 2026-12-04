@@ -41,7 +41,7 @@ class HandsBridge(
         for ((index, step) in plan.steps.withIndex()) {
             val isLastStep = index == plan.steps.lastIndex
             if (isLastStep && plan.safetyWarning.isNotBlank()) {
-                pauseForUser("${plan.appName}:${plan.safetyWarning}")
+                pauseForUser("${plan.appName}: ${plan.safetyWarning}")
                 return true
             }
 

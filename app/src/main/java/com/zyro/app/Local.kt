@@ -140,7 +140,7 @@ object Local {
         }
 
         // ----- Wi-Fi, Bluetooth, location... on/off: Quick Settings tile, checked before and after -----
-        QuickToggle.run(hands, t.lowercase(Locale.ROOT))?.let { return it }
+        QuickToggle.run(hands, t.lowercase())?.let { return it }
 
         // ----- settings pages (Android does not let apps flip Wi-Fi etc. directly) -----
         val page = when {
@@ -199,7 +199,7 @@ object Local {
         if (any("call", "कॉल", "फोन करो", "फोन लगा", "dial", "डायल")) {
             val digits = raw.filter { it.isDigit() }
             if (digits.length >= 6) return doIt(hands.callNumber(digits), "ठीक है, कॉल लगा रहा हूँ।", true)
-            val name = extractQuery(t, emptyArray(), false, true)
+            val name = extractQuery(t, emptyArray<String>(), false, true)
             if (name.isNotBlank() && words.size <= 6) {
                 if (!hands.hasContactsPermission()) return "Contacts की permission दे दो, फिर मैं नाम से कॉल लगा दूँगा।"
                 val c = hands.findContact(name) ?: return "$name नाम का contact मुझे नहीं मिला।"
@@ -209,13 +209,13 @@ object Local {
 
         // ----- web search -----
         if (any("search", "सर्च", "ढूंढ", "ढूँढ", "खोजो", "dhundo", "google par", "गूगल पर")) {
-            val q = extractQuery(t, emptyArray(), true, false)
+            val q = extractQuery(t, emptyArray<String>(), true, false)
             if (q.isNotBlank()) return doIt(hands.webSearch(q), "$q search कर दिया।")
         }
 
         // ----- open an app -----
         if (any(*OPEN_WORDS)) {
-            val app = extractQuery(t, emptyArray(), false, false)
+            val app = extractQuery(t, emptyArray<String>(), false, false)
             if (app.isNotBlank() && app.split(" ").size <= 3) {
                 return openAppReply(hands, app)
             }

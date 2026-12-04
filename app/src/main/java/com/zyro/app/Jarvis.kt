@@ -14,7 +14,6 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.location.Location
 import android.location.LocationManager
-import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.RingtoneManager
@@ -26,14 +25,12 @@ import android.os.Handler
 import android.os.Looper
 import android.os.StatFs
 import android.os.SystemClock
-import android.provider.Settings
-import org.json.JSONArray
-import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
-import kotlin.math.abs
+import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * The "Jarvis" extras: system report, welcome greeting, guard (anti-theft) mode,
@@ -53,6 +50,8 @@ object Jarvis {
 
     private fun has(ctx: Context, perm: String) = ctx.checkSelfPermission(perm) == PackageManager.PERMISSION_GRANTED
 
+    // ------------------------------------------------------------------ small readers
+
     private fun batteryInfo(ctx: Context): Triple<Int, Boolean, Double> {
         val i = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return Triple(-1, false, 0.0)
         val level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
@@ -65,6 +64,8 @@ object Jarvis {
     }
 
     private fun timeText(): String = SimpleDateFormat("h:mm a", Locale.ENGLISH).format(Date())
+
+    // ------------------------------------------------------------------ greeting and day summary
 
     fun greeting(ctx: Context): String {
         val h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
@@ -91,7 +92,8 @@ object Jarvis {
             am.nextAlarmClock?.let {
                 sb.append("अगला अलार्म ").append(SimpleDateFormat("h:mm a", Locale.ENGLISH).format(Date(it.triggerTime))).append(" पर है। ")
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            // ignore
         }
         try {
             val shop = JSONObject(Prefs.lists).optJSONArray("शॉपिंग")
@@ -99,10 +101,7 @@ object Jarvis {
             val notes = JSONArray(Prefs.notes)
             if (notes.length() > 0) sb.append("आपके ${notes.length()} नोट्स सेव हैं। ")
             val cal = Calendar.getInstance().apply {
-                set(Calendar.HOUR_OF_DAY, 0)
-                set(Calendar.MINUTE, 0)
-                set(Calendar.SECOND, 0)
-                set(Calendar.MILLISECOND, 0)
+                set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
             }
             val ex = JSONArray(Prefs.expenses)
             var total = 0
@@ -111,10 +110,13 @@ object Jarvis {
                 if (o.optLong("ts") >= cal.timeInMillis) total += o.optInt("a")
             }
             if (total > 0) sb.append("आज अब तक $total रुपये खर्च हुए हैं। ")
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            // ignore
         }
         return sb.toString()
     }
+
+    // ------------------------------------------------------------------ system report
 
     private fun systemReport(ctx: Context): String {
         val (pct, charging, temp) = batteryInfo(ctx)
@@ -135,14 +137,16 @@ object Jarvis {
             val free = (mi.availMem * 100 / mi.totalMem).toInt()
             parts.add("रैम $free प्रतिशत खाली")
             if (free < 12) warnings.add("रैम बहुत कम बची है, कुछ ऐप बंद कर दीजिए")
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            // ignore
         }
         try {
             val st = StatFs(Environment.getDataDirectory().path)
             val freeGb = st.availableBytes / 1_000_000_000.0
             parts.add(String.format(Locale.ENGLISH, "स्टोरेज %.1f जीबी खाली", freeGb))
             if (freeGb < 1.5) warnings.add("स्टोरेज लगभग भर गया है")
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            // ignore
         }
         try {
             val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
@@ -154,7 +158,8 @@ object Jarvis {
             } else null
             parts.add("इंटरनेट: ${net ?: "नहीं है"}")
             if (net == null) warnings.add("इंटरनेट नहीं है")
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            // ignore
         }
         val hours = SystemClock.elapsedRealtime() / 3_600_000
         if (hours >= 1) parts.add("फ़ोन $hours घंटे से चालू है")
@@ -166,7 +171,7 @@ object Jarvis {
     }
 
     private fun accessibilityOn(ctx: Context): Boolean {
-        val s = Settings.Secure.getString(ctx.contentResolver, "enabled_accessibility_services") ?: return false
+        val s = android.provider.Settings.Secure.getString(ctx.contentResolver, "enabled_accessibility_services") ?: return false
         return s.contains(ctx.packageName)
     }
 
@@ -176,9 +181,7 @@ object Jarvis {
     private var sensorListener: SensorEventListener? = null
     private var unlockReceiver: BroadcastReceiver? = null
     private var player: MediaPlayer? = null
-
     @Volatile private var armed = false
-
     @Volatile private var ringing = false
     private val stopRunnable = Runnable { stopAlarm() }
 
@@ -198,15 +201,12 @@ object Jarvis {
                 val y = e.values[1]
                 val z = e.values[2]
                 if (init && System.currentTimeMillis() > armAt) {
-                    val d = abs(x - lx) + abs(y - ly) + abs(z - lz)
+                    val d = Math.abs(x - lx) + Math.abs(y - ly) + Math.abs(z - lz)
                     if (d > 3.5f && !ringing) triggerAlarm(ctx)
                 }
-                lx = x
-                ly = y
-                lz = z
+                lx = x; ly = y; lz = z
                 init = true
             }
-
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
         }
         sensorListener = l
@@ -217,10 +217,7 @@ object Jarvis {
             }
         }
         unlockReceiver = r
-        try {
-            ctx.registerReceiver(r, IntentFilter(Intent.ACTION_USER_PRESENT))
-        } catch (_: Exception) {
-        }
+        try { ctx.registerReceiver(r, IntentFilter(Intent.ACTION_USER_PRESENT)) } catch (e: Exception) { /* ignore */ }
         armed = true
         return "गार्ड मोड दस सेकंड में चालू होगा। इसके बाद फ़ोन को हिलाया या उठाया गया तो तेज़ अलार्म बजेगा। फ़ोन अनलॉक करने पर या मेरे कहने पर बंद होगा।"
     }
@@ -228,15 +225,9 @@ object Jarvis {
     private fun disarm(ctx: Context): String {
         val was = armed || ringing
         stopAlarm()
-        try {
-            sensorListener?.let { sm?.unregisterListener(it) }
-        } catch (_: Exception) {
-        }
+        try { sensorListener?.let { sm?.unregisterListener(it) } } catch (e: Exception) { /* ignore */ }
         sensorListener = null
-        try {
-            unlockReceiver?.let { ctx.unregisterReceiver(it) }
-        } catch (_: Exception) {
-        }
+        try { unlockReceiver?.let { ctx.unregisterReceiver(it) } } catch (e: Exception) { /* ignore */ }
         unlockReceiver = null
         armed = false
         return if (was) "गार्ड मोड बंद कर दिया।" else "गार्ड मोड चालू नहीं था।"
@@ -247,17 +238,16 @@ object Jarvis {
         try {
             val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
             am.setStreamVolume(AudioManager.STREAM_ALARM, am.getStreamMaxVolume(AudioManager.STREAM_ALARM), 0)
-            val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-            val mp = MediaPlayer().apply {
-                setDataSource(ctx, uri)
-                setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build())
-                isLooping = true
-                prepare()
-                start()
-            }
+            val mp = MediaPlayer()
+            mp.setDataSource(ctx, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM))
+            @Suppress("DEPRECATION")
+            mp.setAudioStreamType(AudioManager.STREAM_ALARM)
+            mp.isLooping = true
+            mp.prepare()
+            mp.start()
             player = mp
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            // no sound possible
         }
         main.postDelayed(stopRunnable, 120_000)
     }
@@ -267,7 +257,8 @@ object Jarvis {
         try {
             player?.stop()
             player?.release()
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            // ignore
         }
         player = null
         ringing = false
@@ -279,13 +270,7 @@ object Jarvis {
         val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as LocationManager
         var best: Location? = null
         for (p in lm.getProviders(true)) {
-            val l = try {
-                lm.getLastKnownLocation(p)
-            } catch (_: SecurityException) {
-                null
-            } catch (_: Exception) {
-                null
-            }
+            val l = try { lm.getLastKnownLocation(p) } catch (e: SecurityException) { null } catch (e: Exception) { null }
             if (l != null && (best == null || l.time > best.time)) best = l
         }
         return best
@@ -310,7 +295,7 @@ object Jarvis {
                     .setPackage("com.google.android.apps.maps")
             )
             "गाड़ी तक पैदल रास्ता खोल दिया।"
-        } catch (_: Exception) {
+        } catch (e: Exception) {
             hands.openUri("https://www.google.com/maps/dir/?api=1&travelmode=walking&destination=${p[0]},${p[1]}")
             "गाड़ी तक का रास्ता खोल दिया।"
         }
@@ -323,10 +308,12 @@ object Jarvis {
         fun any(vararg w: String) = w.any { t.contains(strip(it)) }
         fun word(vararg w: String) = w.any { x -> words.contains(strip(x)) }
 
+        // system report
         if (words.size <= 6 && any("system check", "सिस्टम चेक", "status report", "स्टेटस रिपोर्ट", "diagnostic", "डायग्नोस्टिक", "sab theek hai", "सब ठीक है", "phone ki halat", "फोन की हालत", "फ़ोन की हालत", "health check", "सिस्टम रिपोर्ट", "system report")) {
             return systemReport(ctx)
         }
 
+        // guard mode
         if (any("guard mode", "गार्ड मोड", "suraksha mode", "सुरक्षा मोड", "anti theft", "एंटी थेफ्ट", "chor alarm", "चोर अलार्म", "theft alarm")) {
             val off = word("off", "band", "disarm", "stop") || any("बंद", "हटाओ", "बन्द")
             return if (off) disarm(ctx) else arm(ctx)
@@ -335,16 +322,15 @@ object Jarvis {
             return disarm(ctx)
         }
 
+        // read new messages aloud
         if (any("driving mode", "ड्राइविंग मोड", "message khud padho", "मैसेज खुद पढ़ो", "मैसेज खुद पढो", "नोटिफिकेशन खुद पढ़ो", "नोटिफिकेशन खुद पढो", "notification khud padho", "read messages aloud", "msg khud padho")) {
             val off = word("off", "band", "stop", "disable") || any("बंद", "बन्द", "हटाओ")
             Prefs.readAloud = !off
-            return if (off) {
-                "ड्राइविंग मोड बंद। अब नए मैसेज खुद नहीं पढ़ूँगा।"
-            } else {
-                "ड्राइविंग मोड चालू। अब नए WhatsApp और SMS मैसेज आते ही मैं बोलकर सुना दूँगा। Notification access ON होना ज़रूरी है।"
-            }
+            return if (off) "ड्राइविंग मोड बंद। अब नए मैसेज खुद नहीं पढ़ूँगा."
+            else "ड्राइविंग मोड चालू। अब नए WhatsApp और SMS मैसेज आते ही मैं बोलकर सुना दूँगा। Notification access ON होना ज़रूरी है।"
         }
 
+        // parking
         val vehicle = any("gaadi", "गाड़ी", "gadi", "गाडी", "car", "bike", "बाइक", "scooter", "स्कूटर", "vehicle")
         if (vehicle && any("kahan", "कहाँ", "कहां", "kidhar", "किधर", "kaha", "कहा", "where")) return parkFind(hands)
         if (vehicle && any("park", "पार्क", "khadi", "खड़ी", "yahan", "यहाँ", "यहां", "rakhi", "रखी", "yaad", "याद")) return parkSave(ctx)

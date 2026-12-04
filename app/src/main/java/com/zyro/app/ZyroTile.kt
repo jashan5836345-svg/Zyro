@@ -6,7 +6,6 @@ import android.service.quicksettings.TileService
 
 /** A "Zyro" tile for the quick settings panel: one tap to start or stop listening. */
 class ZyroTile : TileService() {
-
     override fun onStartListening() {
         super.onStartListening()
         refresh()
@@ -15,36 +14,17 @@ class ZyroTile : TileService() {
     override fun onClick() {
         super.onClick()
         unlockAndRun {
-            val currentlyActive = isListeningActive()
-            if (currentlyActive) {
-                ListenService.stop(this)
-            } else {
-                ListenService.start(this)
-            }
-            applyTileState(!currentlyActive)
+            if (Assistant.get(this).active) ListenService.stop(this) else ListenService.start(this)
+            qsTile?.state = if (Assistant.get(this).active) Tile.STATE_INACTIVE else Tile.STATE_ACTIVE
+            qsTile?.updateTile()
         }
-    }
-
-    private fun isListeningActive(): Boolean = try {
-        Assistant.get(this).active
-    } catch (_: Exception) {
-        false
-    }
-
-    private fun applyTileState(active: Boolean) {
-        val tile = qsTile ?: return
-        tile.label = "Zyro"
-        tile.contentDescription = if (active) {
-            "Zyro is listening. Tap to stop."
-        } else {
-            "Zyro is idle. Tap to start listening."
-        }
-        tile.icon = Icon.createWithResource(this, android.R.drawable.ic_btn_speak_now)
-        tile.state = if (active) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-        tile.updateTile()
     }
 
     private fun refresh() {
-        applyTileState(isListeningActive())
+        val t = qsTile ?: return
+        t.label = "Zyro"
+        t.icon = Icon.createWithResource(this, android.R.drawable.ic_btn_speak_now)
+        t.state = if (Assistant.get(this).active) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+        t.updateTile()
     }
 }

@@ -1,7 +1,5 @@
 package com.zyro.app
 
-import java.util.Locale
-
 /**
  * Everything Zyro should know about using WhatsApp: chats, messages, media, voice notes, calls, groups, status, channels,
  * communities, message actions, search, organising chats, disappearing messages, privacy, account, linked devices,
@@ -70,6 +68,7 @@ object WhatsAppSkills {
             "WA FIXES: one grey tick or a clock = no internet on your side or theirs: check data and Wi-Fi, switch flight mode on and off. 'Waiting for this message. This may take a while' = the sender must open WhatsApp: wait. Stuck on Connecting: Android Settings > Apps > WhatsApp > Storage > Clear cache (NOT Clear data, which removes local chats), allow background data, Battery Unrestricted; the phone date and time must be automatic; update WhatsApp in the Play Store. No verification code: wait 60 seconds, choose 'Call me', check the number and the signal. Never share the six-digit code."
     )
 
+    /** True when the key is in the text as a whole word (or word start for long words); Hindi keys match anywhere. */
     private fun hit(t: String, k: String): Boolean {
         if (k.any { it.code > 127 }) return t.contains(k)
         var i = t.indexOf(k)
@@ -83,8 +82,9 @@ object WhatsAppSkills {
         return false
     }
 
+    /** Rules first (so they survive any cut-off), then the best 2 matching procedures and the links. */
     fun forTask(job: String): String {
-        val t = job.lowercase(Locale.ROOT)
+        val t = job.lowercase()
         val best = FLOWS.map { (keys, text) -> keys.count { hit(t, it) } to text }
             .filter { it.first > 0 }
             .sortedByDescending { it.first }
@@ -93,9 +93,7 @@ object WhatsAppSkills {
         sb.append(RULES).append('\n')
         for ((_, text) in best) sb.append(text).append('\n')
         sb.append(LINKS).append('\n')
-        if (t.contains("business") || t.contains("catalog") || t.contains("quick reply") || t.contains("away message") || t.contains("बिजनेस")) {
-            sb.append(BUSINESS).append('\n')
-        }
+        if (t.contains("business") || t.contains("catalog") || t.contains("quick reply") || t.contains("away message") || t.contains("बिजनेस")) sb.append(BUSINESS).append('\n')
         return sb.toString().take(3600)
     }
 }

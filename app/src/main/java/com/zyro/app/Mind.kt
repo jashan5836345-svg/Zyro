@@ -65,7 +65,7 @@ object Mind {
         return "तुम्हारे बारे में ${facts.size} बातें याद हैं: " + parts.joinToString(", ") + "। किसी के बारे में पूछना हो तो बोलो, राहुल के बारे में क्या पता है।"
     }
 
-    private val SELF = setOf("mere", "मेरे", "mera", "मेरा", "meri", "मेरी", "my", "me", "मुझे", "mujhe").map { Local.strip(it) }.toSet()
+    private val SELF = setOf("mere", "मेरे", "mera", "मेरा", "meri", "मेरी", "my", "me", "मुझे", "mujhe")
     private val FILLER = setOf(
         "tum", "तुम", "tumhe", "तुम्हे", "तुम्हें", "aap", "आप", "apko", "आपको", "mujhe", "मुझे", "batao", "बताओ", "bata", "बता", "please", "plz", "zyro", "ziro", "hey", "ok", "okay", "ab", "अब",
         "ye", "ये", "wo", "वो", "kya", "क्या", "bhai", "यार", "yaar", "toh", "तो", "to", "ki", "की", "ka", "का", "ke", "के", "ko", "को", "jo", "aur", "और", "ek", "एक", "zara", "ज़रा", "जरा"
@@ -79,8 +79,8 @@ object Mind {
         val asks = has("kya pata", "kya yaad", "kya jaan", "क्या पता", "क्या याद", "क्या जान", "yaad hai", "याद है", "batao", "बताओ", "kya malum", "क्या मालूम")
         if (aboutAt >= 0 && asks) {
             val tokens = t.substring(0, aboutAt).trim().split(Regex("\\s+")).filter { it.isNotBlank() }
-            val isSelf = tokens.any { it in SELF }
-            val rest = tokens.filter { it !in FILLER && it !in SELF }
+            val isSelf = tokens.any { it in SELF.map { x -> Local.strip(x) } }
+            val rest = tokens.filter { it !in FILLER && it !in SELF.map { x -> Local.strip(x) } }
             if (rest.isEmpty()) return if (isSelf) summary() else null
             val name = rest.takeLast(2).joinToString(" ")
             val hits = Memory.facts().filter { it.lowercase(Locale.ROOT).contains(name) || Local.strip(it).contains(name) }

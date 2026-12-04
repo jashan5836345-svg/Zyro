@@ -1,6 +1,5 @@
 package com.zyro.app
 
-import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -28,8 +27,8 @@ object AppPlaybook {
             packageName = "com.whatsapp",
             category = "Messaging",
             deepLinks = mapOf(
-                "chat_number" to "[https://wa.me/](https://wa.me/){phone}",
-                "send_text" to "[https://wa.me/](https://wa.me/){phone}?text={encoded_text}"
+                "chat_number" to "https://wa.me/{phone}",
+                "send_text" to "https://wa.me/{phone}?text={encoded_text}"
             ),
             workflows = mapOf(
                 "send_message" to listOf(
@@ -61,7 +60,7 @@ object AppPlaybook {
             aliases = listOf("tg", "telegram"),
             packageName = "org.telegram.messenger",
             category = "Messaging",
-            deepLinks = mapOf("user" to "[https://t.me/](https://t.me/){username}"),
+            deepLinks = mapOf("user" to "https://t.me/{username}"),
             workflows = mapOf(
                 "send_message" to listOf(
                     "Open org.telegram.messenger -> Tap top-right Search lens",
@@ -269,7 +268,7 @@ object AppPlaybook {
             aliases = listOf("insta", "instagram", "ig"),
             packageName = "com.instagram.android",
             category = "Social",
-            deepLinks = mapOf("profile" to "[https://instagram.com/](https://instagram.com/){username}"),
+            deepLinks = mapOf("profile" to "https://instagram.com/{username}"),
             workflows = mapOf(
                 "send_dm" to listOf("Open Instagram -> Tap DM icon -> Search username -> Type message -> Tap 'Send'"),
                 "watch_reels" to listOf("Tap bottom Reels icon -> Swipe up to next reel"),
@@ -282,7 +281,7 @@ object AppPlaybook {
             aliases = listOf("yt", "youtube"),
             packageName = "com.google.android.youtube",
             category = "Video",
-            deepLinks = mapOf("search" to "[https://www.youtube.com/results?search_query=](https://www.youtube.com/results?search_query=){query}"),
+            deepLinks = mapOf("search" to "https://www.youtube.com/results?search_query={query}"),
             workflows = mapOf(
                 "play_video" to listOf("Open YouTube -> Tap top-right Search icon -> Type query -> Tap video"),
                 "skip_ad" to listOf("Tap 'Skip' button on bottom-right of player when visible"),
@@ -815,7 +814,7 @@ object AppPlaybook {
     private val byPackage: Map<String, AppGuide> by lazy(LazyThreadSafetyMode.PUBLICATION) {
         HashMap<String, AppGuide>(apps.size * 2).apply {
             for (app in apps) {
-                put(app.packageName.lowercase(Locale.ROOT), app)
+                put(app.packageName.lowercase(), app)
             }
         }
     }
@@ -823,9 +822,9 @@ object AppPlaybook {
     private val byAlias: Map<String, AppGuide> by lazy(LazyThreadSafetyMode.PUBLICATION) {
         HashMap<String, AppGuide>(apps.size * 4).apply {
             for (app in apps) {
-                put(app.name.lowercase(Locale.ROOT), app)
+                put(app.name.lowercase(), app)
                 for (alias in app.aliases) {
-                    put(alias.lowercase(Locale.ROOT), app)
+                    put(alias.lowercase(), app)
                 }
             }
         }
@@ -842,18 +841,18 @@ object AppPlaybook {
     }
 
     fun findApp(query: String): AppGuide? {
-        val clean = query.trim().lowercase(Locale.ROOT)
+        val clean = query.trim().lowercase()
         if (clean.isEmpty()) return null
         return byPackage[clean]
             ?: byAlias[clean]
             ?: apps.firstOrNull { app ->
-                app.name.lowercase(Locale.ROOT).contains(clean) ||
+                app.name.lowercase().contains(clean) ||
                     app.aliases.any { clean.contains(it) || it.contains(clean) }
             }
     }
 
     fun detectAppFromCommand(command: String): AppGuide? {
-        val lower = command.lowercase(Locale.ROOT)
+        val lower = command.lowercase()
         val words = lower.split(Regex("[^a-z0-9.+]+"))
         for (word in words) {
             if (word.length >= 2) {

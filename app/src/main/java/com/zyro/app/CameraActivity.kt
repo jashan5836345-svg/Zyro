@@ -29,7 +29,7 @@ class CameraActivity : Activity() {
         try {
             @Suppress("DEPRECATION")
             startActivityForResult(i, 7)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
             finish()
         }
     }
@@ -39,12 +39,10 @@ class CameraActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         val f = File(cacheDir, "shot.jpg")
         if (resultCode == RESULT_OK && f.exists() && f.length() > 0) {
-            val b64 = try { encode(f) } catch (_: Exception) { null }
+            val b64 = try { encode(f) } catch (e: Exception) { null }
             if (b64 != null) {
                 Scan.begin(b64)
-                try {
-                    startActivity(Intent(this, ScanActivity::class.java))
-                } catch (_: Exception) {
+                try { startActivity(Intent(this, ScanActivity::class.java)) } catch (e: Exception) {
                     Assistant.get(applicationContext).describePhoto(b64)
                 }
             }
@@ -59,29 +57,24 @@ class CameraActivity : Activity() {
         while (bounds.outWidth / sample > 2600 || bounds.outHeight / sample > 2600) sample *= 2
         val opts = BitmapFactory.Options().apply { inSampleSize = sample }
         var bmp = BitmapFactory.decodeFile(f.absolutePath, opts) ?: throw IllegalStateException("no image")
-        @Suppress("DEPRECATION")
         val rot = when (ExifInterface(f.absolutePath).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1)) {
-            @Suppress("DEPRECATION") ExifInterface.ORIENTATION_ROTATE_90 -> 90f
-            @Suppress("DEPRECATION") ExifInterface.ORIENTATION_ROTATE_180 -> 180f
-            @Suppress("DEPRECATION") ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+            ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+            ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+            ExifInterface.ORIENTATION_ROTATE_270 -> 270f
             else -> 0f
         }
         if (rot != 0f) {
             val m = Matrix().apply { postRotate(rot) }
-            val rotated = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
-            if (rotated != bmp) bmp.recycle()
-            bmp = rotated
+            bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
         }
+        // keep small print readable: up to 2048 px on the long side, good quality
         val big = maxOf(bmp.width, bmp.height)
         if (big > 2048) {
-            val scale = 2048f / big
-            val scaled = Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt(), (bmp.height * scale).toInt(), true)
-            if (scaled != bmp) bmp.recycle()
-            bmp = scaled
+            val f = 2048f / big
+            bmp = Bitmap.createScaledBitmap(bmp, (bmp.width * f).toInt(), (bmp.height * f).toInt(), true)
         }
         val out = ByteArrayOutputStream()
         bmp.compress(Bitmap.CompressFormat.JPEG, 88, out)
-        bmp.recycle()
         return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
     }
 }

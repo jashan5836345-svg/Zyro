@@ -10,7 +10,6 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
-import java.util.Locale
 
 /**
  * Turns phone features on or off like a person would: opens the Quick Settings panel, taps the tile, checks the
@@ -45,7 +44,8 @@ object QuickToggle {
     private fun pause(ms: Long) {
         try {
             Thread.sleep(ms)
-        } catch (_: InterruptedException) {
+        } catch (e: InterruptedException) {
+            // ignore
         }
     }
 
@@ -58,34 +58,26 @@ object QuickToggle {
         return out
     }
 
+    /** The real on/off state from the system, or null when it cannot be read. */
     private fun state(ctx: Context, id: String): Boolean? = try {
         when (id) {
-            "wifi" -> {
-                @Suppress("DEPRECATION")
-                (ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager)?.isWifiEnabled
-            }
-            "bluetooth" -> {
-                @Suppress("DEPRECATION")
-                BluetoothAdapter.getDefaultAdapter()?.isEnabled
-            }
-            "location" -> if (Build.VERSION.SDK_INT >= 28) {
-                (ctx.getSystemService(Context.LOCATION_SERVICE) as? LocationManager)?.isLocationEnabled
-            } else {
-                null
-            }
+            "wifi" -> (ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager).isWifiEnabled
+            "bluetooth" -> BluetoothAdapter.getDefaultAdapter()?.isEnabled
+            "location" -> if (Build.VERSION.SDK_INT >= 28) (ctx.getSystemService(Context.LOCATION_SERVICE) as LocationManager).isLocationEnabled else null
             "airplane" -> Settings.Global.getInt(ctx.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) == 1
-            "dnd" -> (ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)?.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL
+            "dnd" -> (ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL
             "rotate" -> Settings.System.getInt(ctx.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) == 1
-            "saver" -> (ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isPowerSaveMode
+            "saver" -> (ctx.getSystemService(Context.POWER_SERVICE) as PowerManager).isPowerSaveMode
             "dark" -> (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
             else -> null
         }
-    } catch (_: Throwable) {
+    } catch (e: Throwable) {
         null
     }
 
+    /** On or off as written on the tile ("Wi-Fi, On"), or null. */
     private fun tileState(label: String): Boolean? {
-        val l = label.lowercase(Locale.ROOT)
+        val l = label.lowercase()
         val on = Regex("(^|[ ,.:])on($|[ ,.:])").containsMatchIn(l)
         val off = Regex("(^|[ ,.:])off($|[ ,.:])").containsMatchIn(l)
         return when {
@@ -98,16 +90,14 @@ object QuickToggle {
     private fun findTile(hands: Hands, f: F, ms: Long): E? {
         val end = System.currentTimeMillis() + ms
         while (true) {
-            val el = screen(hands).firstOrNull { e ->
-                val l = e.label.lowercase(Locale.ROOT).trim()
-                f.tiles.any { l.startsWith(it) }
-            }
+            val el = screen(hands).firstOrNull { e -> val l = e.label.lowercase().trim(); f.tiles.any { l.startsWith(it) } }
             if (el != null) return el
             if (System.currentTimeMillis() >= end) return null
             pause(150)
         }
     }
 
+    /** Spoken reply, or null when this is not a simple "<feature> on / off" command (then the old route runs). */
     fun run(hands: Hands, jl: String): String? {
         if (jl.contains("settings") || jl.contains("setting") || jl.contains("सेटिंग")) return null
         val f = FEATURES.firstOrNull { ft -> ft.keys.any { jl.contains(it) } } ?: return null
@@ -119,9 +109,7 @@ object QuickToggle {
         val ctx = hands.appContext
         val svc = hands.service ?: return null
         val before = state(ctx, f.id)
-        if (before != null && before == want) {
-            return f.name + (if (want) " पहले से चालू है" else " पहले से बंद है")
-        }
+        if (before != null && before == want) return f.name + (if (want) " पहले से चालू है" else " पहले से बंद है")
 
         svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS)
         val tile = findTile(hands, f, 3500)
@@ -136,8 +124,9 @@ object QuickToggle {
         }
         hands.tap(tile.x, tile.y)
 
+        // check the result: the system state when it can be read, otherwise what the tile says now
         var ok = false
-        val end = System.currentTimeMillis() + 3000L
+        val end = System.currentTimeMillis() + 3000
         while (System.currentTimeMillis() < end) {
             pause(250)
             val now = state(ctx, f.id)
@@ -157,10 +146,7 @@ object QuickToggle {
         }
         pause(300)
         svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
-        return if (ok) {
-            f.name + (if (want) " चालू कर दिया" else " बंद कर दिया")
-        } else {
-            f.name + " का टाइल दबाया, पर बदला नहीं। एक बार स्क्रीन देख लो"
-        }
+        return if (ok) f.name + (if (want) " चालू कर दिया" else " बंद कर दिया")
+        else f.name + " का टाइल दबाया, पर बदला नहीं। एक बार स्क्रीन देख लो"
     }
 }

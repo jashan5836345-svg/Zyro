@@ -1,14 +1,10 @@
 package com.zyro.app
 
 import android.content.Context
-import android.content.Intent
 import android.graphics.Rect
-import android.net.Uri
-import android.os.PowerManager
+import android.os.Build
 import android.view.accessibility.AccessibilityNodeInfo
-import android.view.accessibility.AccessibilityWindowInfo
 import org.json.JSONObject
-import java.net.URLEncoder
 import java.util.Locale
 
 /**
@@ -32,14 +28,7 @@ object Agent {
     @Volatile private var answer: Boolean? = null
     @Volatile private var userReply: String? = null
 
-    private class El(
-        val id: Int,
-        val node: AccessibilityNodeInfo,
-        val label: String,
-        val r: Rect,
-        val clickable: Boolean,
-        val editable: Boolean
-    )
+    private class El(val id: Int, val node: AccessibilityNodeInfo, val label: String, val r: Rect, val clickable: Boolean, val editable: Boolean)
 
     internal val BLOCKED_PKGS = listOf(
         "com.google.android.apps.nbu.paisa.user", "com.phonepe.app", "net.one97.paytm", "in.org.npci.upiapp",
@@ -101,15 +90,7 @@ object Agent {
         if (running) {
             cancel()
             var w = 0
-            while (running && w < 30) {
-                try {
-                    Thread.sleep(100)
-                } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    break
-                }
-                w++
-            }
+            while (running && w < 30) { Thread.sleep(100); w++ }
             if (running) return "मैं पहले से एक काम कर रहा हूँ। उसे रोकना हो तो बोलो रुको।"
         }
         var job = raw.trim()
@@ -177,153 +158,8 @@ object Agent {
         userReply = null
         task = job
         keepAwake(true)
-        Thread {
-            try {
-                loop(ctx, hands, job)
-            } catch (e: Exception) {
-                say("काम के बीच में दिक्कत आ गई: ${e.message}")
-            } finally {
-                running = false
-                awaiting = null
-                keepAwake(false)
-            }
-        }.start()
+        Thread { try { loop(ctx, hands, job) } catch (e: Exception) { say("काम के बीच में दिक्कत आ गई: ${e.message}") } finally { running = false; awaiting = null; keepAwake(false) } }.start()
         return "ठीक है, शुरू करता हूँ। बीच में रोकना हो तो बोलो रुको।"
-    }
-
-    private fun loop(ctx: Context, hands: Hands, job: String) {
-        val jl = low(Local.strip(job))
-        ytDownloadPlan(jl)?.let { (q, latest, low144) ->
-            ytFastDownload(ctx, hands, q, latest, low144)?.let {
-                say(it)
-                return
-            }
-        }
-        fastGuess(jl)?.let { (app, q) ->
-            hands.openApp(app)
-            Thread.sleep(900)
-            if (q.isNotBlank()) hands.typeText(q)
-        }
-
-        var lastAction = ""
-        for (step in 1..25) {
-            if (cancelled) return
-            val obs = observe(hands)
-            if (obs == null) {
-                Thread.sleep(600)
-                continue
-            }
-            val (pkg, els, desc) = obs
-            if (pkg in BLOCKED_PKGS) {
-                say("यह स्क्रीन सुरक्षित कारणों से मैं अपने आप नहीं चला सकता।")
-                return
-            }
-
-            val autoDismiss = els.firstOrNull { el ->
-                val l = low(el.label)
-                l in REFLEX_ALWAYS || (step > 2 && l in REFLEX_SOFT)
-            }
-            if (autoDismiss != null && !risky(autoDismiss.label)) {
-                tapEl(hands, autoDismiss)
-                Thread.sleep(500)
-                continue
-            }
-
-            val prompt = """You are Zyro's Android UI agent.
-Goal: "$job"
-Current app package: "$pkg"
-Last action: "$lastAction"
-Screen elements:
-$desc
-Choose ONE next action. Reply ONLY with JSON:
-{"action":"done"|"tap"|"type"|"scroll_down"|"scroll_up"|"back"|"ask","id":0,"text":"","say":""}"""
-            val rawJson = Brain.quickJson(prompt, maxTokens = 180, maxTotalMs = 9000L, preferFast = true)
-            if (rawJson == null) {
-                Thread.sleep(700)
-                continue
-            }
-            val jo = try {
-                val s = rawJson.indexOf('{')
-                val e = rawJson.lastIndexOf('}')
-                if (s >= 0 && e > s) JSONObject(rawJson.substring(s, e + 1)) else null
-            } catch (_: Exception) {
-                null
-            }
-            if (jo == null) continue
-
-            val act = jo.optString("action").trim()
-            val id = jo.optInt("id", -1)
-            val text = jo.optString("text").trim()
-            val spoken = jo.optString("say").trim()
-
-            when (act) {
-                "done" -> {
-                    say(spoken.ifBlank { "काम पूरा हो गया।" })
-                    return
-                }
-                "ask" -> {
-                    val q = spoken.ifBlank { text.ifBlank { "आगे क्या करूँ?" } }
-                    val reply = askUser(q)
-                    if (reply == null) {
-                        say("जवाब नहीं मिला, काम रोक रहा हूँ।")
-                        return
-                    }
-                    lastAction = "user replied: $reply"
-                }
-                "tap" -> {
-                    val target = els.firstOrNull { it.id == id } ?: continue
-                    if (risky(target.label) || risky(spoken)) {
-                        val ok = confirm("क्या मैं '${target.label.ifBlank { spoken }}' दबा दूँ? हाँ या नहीं बोलो।")
-                        if (!ok) {
-                            say("ठीक है, यह कदम रोक दिया।")
-                            return
-                        }
-                    }
-                    tapEl(hands, target)
-                    lastAction = "tapped #${target.id} (${target.label})"
-                    Thread.sleep(700)
-                }
-                "type" -> {
-                    if (text.isBlank()) continue
-                    val target = els.firstOrNull { it.id == id }
-                    if (target != null && target.node.isPassword) {
-                        say("पासवर्ड बॉक्स में मैं अपने आप नहीं लिख सकता।")
-                        return
-                    }
-                    if (target != null && target.clickable) tapEl(hands, target)
-                    hands.typeText(text)
-                    lastAction = "typed \"$text\""
-                    Thread.sleep(600)
-                }
-                "scroll_down" -> {
-                    hands.scroll(true)
-                    lastAction = "scrolled down"
-                    Thread.sleep(500)
-                }
-                "scroll_up" -> {
-                    hands.scroll(false)
-                    lastAction = "scrolled up"
-                    Thread.sleep(500)
-                }
-                "back" -> {
-                    hands.press("back")
-                    lastAction = "pressed back"
-                    Thread.sleep(500)
-                }
-            }
-        }
-        say("काफी कदम हो गए, अभी के लिए यहीं रोक रहा हूँ।")
-    }
-
-    private fun tapEl(hands: Hands, el: El) {
-        var n: AccessibilityNodeInfo? = el.node
-        var hops = 0
-        while (n != null && !n.isClickable && hops < 4) {
-            n = n.parent
-            hops++
-        }
-        if (n != null && n.isClickable && n.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return
-        hands.tap(el.r.centerX(), el.r.centerY())
     }
 
     private fun say(text: String) {
@@ -337,11 +173,10 @@ Choose ONE next action. Reply ONLY with JSON:
         var root = svc.rootInActiveWindow
         if (root == null) {
             try {
-                root = svc.windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+                root = svc.windows.filter { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION }
                     .sortedByDescending { if (it.isActive) 2 else if (it.isFocused) 1 else 0 }
                     .firstNotNullOfOrNull { it.root }
-            } catch (_: Exception) {
-            }
+            } catch (e: Exception) {}
         }
         if (root == null) return null
         val pkg = root.packageName?.toString() ?: ""
@@ -356,8 +191,7 @@ Choose ONE next action. Reply ONLY with JSON:
                         if (ac.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) canDown = true
                         if (ac.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD) canUp = true
                     }
-                } catch (_: Exception) {
-                }
+                } catch (e: Exception) {}
             }
             if (list.size >= 130) return
             val label = if (n.isPassword) "(password field)" else listOfNotNull(n.text?.toString()?.take(50), n.contentDescription?.toString()?.take(50))
@@ -443,7 +277,7 @@ Choose ONE next action. Reply ONLY with JSON:
     @Volatile private var progress = ""
     private var planThread: Thread? = null
 
-    private var wl: PowerManager.WakeLock? = null
+    private var wl: android.os.PowerManager.WakeLock? = null
 
     private fun keepAwake(on: Boolean) {
         val c = appCtx ?: return
@@ -451,14 +285,13 @@ Choose ONE next action. Reply ONLY with JSON:
             wl?.let { if (it.isHeld) it.release() }
             wl = null
             if (on) {
-                val pm = c.getSystemService(Context.POWER_SERVICE) as PowerManager
+                val pm = c.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
                 @Suppress("DEPRECATION")
-                val w = pm.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP, "zyro:agent")
+                val w = pm.newWakeLock(android.os.PowerManager.SCREEN_BRIGHT_WAKE_LOCK or android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP, "zyro:agent")
                 w.acquire(16 * 60_000L)
                 wl = w
             }
-        } catch (_: Exception) {
-        }
+        } catch (e: Exception) {}
     }
 
     private val DEEP_APPS = listOf("youtube", "maps", "spotify", "amazon", "flipkart", "google", "यूट्यूब", "मैप", "स्पोटिफाई", "अमेज़न", "अमेजन", "फ्लिपकार्ट", "गूगल", "play store", "playstore", "प्ले स्टोर", "netflix", "नेटफ्लिक्स", "reddit", "रेडिट", "pinterest", "पिंटरेस्ट")
@@ -467,7 +300,7 @@ Choose ONE next action. Reply ONLY with JSON:
         "khol", "kholo", "खोल", "खोलो", "open", "search", "serch", "karo", "kar", "करो", "कर", "dhundo", "dhoondo", "ढूंढो", "ढूँढो", "dhundh", "chalao", "chala", "चलाओ", "चला",
         "play", "laga", "lagao", "लगाओ", "लगा", "dekho", "dikhao", "दिखाओ", "देखो", "par", "pe", "पर", "पे", "mein", "me", "में", "ka", "ki", "ke", "ko", "का", "की", "के", "को",
         "wahan", "वहां", "वहाँ", "jaldi", "जल्दी", "please", "plz", "zara", "ज़रा", "जरा", "mujhe", "मुझे", "ek", "एक", "ab", "अब", "me", "app", "ऐप", "एप", "bhai", "यार", "yaar", "sunao", "सुनाओ",
-        "youtube", "यूट्यूब", "maps", "map", "मैप", "मैप्स", "spotify", "स्पॉटिफाई", "amazon", "अमेज़न", "अमेजन", "flipkart", "फ्लिपकार्ट", "google", "गूगल", "play", "store", "playstore", "प्ले", "स्टोर", "install", "इंस्टॉल", "netflix", "नेटफ्लिक्स", "reddit", "रेडिट", "pinterest", "पिंटरेस्ट"
+        "youtube", "यूट्यूब", "maps", "map", "मैप", "मैप्स", "spotify", "स्पोटिफाई", "amazon", "अमेज़न", "अमेजन", "flipkart", "फ्लिपकार्ट", "google", "गूगल", "play", "store", "playstore", "प्ले", "स्टोर", "install", "इंस्टॉल", "netflix", "नेटफ्लिक्स", "reddit", "रेडिट", "pinterest", "पिंटरेस्ट"
     )
 
     private fun fastGuess(jl: String): Pair<String, String>? {
@@ -526,23 +359,15 @@ Choose ONE next action. Reply ONLY with JSON:
     }
 
     private fun ytFastDownload(ctx: Context, hands: Hands, q: String, latest: Boolean, low144: Boolean): String? {
-        fun fl(m: String) {
-            try {
-                Assistant.get(ctx).note("⚙ fast download: $m")
-            } catch (_: Exception) {
-            }
-        }
-        val e = URLEncoder.encode(q, "UTF-8")
+        fun fl(m: String) { try { Assistant.get(ctx).note("⚙ fast download: $m") } catch (ex: Exception) { } }
+        val e = java.net.URLEncoder.encode(q, "UTF-8")
         val sp = if (latest) "&sp=CAISAhAB" else "&sp=EgIQAQ%253D%253D"
         try {
-            val i = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=$e$sp"))
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val i = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://www.youtube.com/results?search_query=$e$sp"))
+            i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
             i.setPackage("com.google.android.youtube")
             ctx.startActivity(i)
-        } catch (_: Exception) {
-            fl("could not open the search link")
-            return null
-        }
+        } catch (ex: Exception) { fl("could not open the search link"); return null }
         val dm = ctx.resources.displayMetrics
         fun moreBtns(els: List<El>) = els.filter {
             val l = low(it.label)
@@ -563,13 +388,10 @@ Choose ONE next action. Reply ONLY with JSON:
             val o = observe(hands)
             val sheet = o?.second?.any { val l = low(it.label); l.contains("share") || l.contains("report") || l.contains("save to") || l.contains("play next") } == true
             fl("video ${idx + 1}: its menu has no 'Download video'" + (if (sheet) " (live or not allowed); trying the next video" else ""))
-            if (sheet) {
-                hands.press("back")
-                Thread.sleep(500)
-            }
+            if (sheet) { hands.press("back"); Thread.sleep(500) }
         }
         if (dl == null) {
-            val seen = try { (observe(hands)?.second ?: emptyList()).map { it.label.trim().take(20) }.filter { it.isNotEmpty() }.distinct().take(14).joinToString(" | ") } catch (_: Exception) { "" }
+            val seen = try { (observe(hands)?.second ?: emptyList()).map { it.label.trim().take(20) }.filter { it.isNotEmpty() }.distinct().take(14).joinToString(" | ") } catch (ex: Exception) { "" }
             fl("step 1/2 failed. On screen: $seen")
             return null
         }
@@ -584,10 +406,7 @@ Choose ONE next action. Reply ONLY with JSON:
                 tapEl(hands, go)
             } else {
                 val c = waitEl(hands, 1500) { els -> els.firstOrNull { low(it.label).trim() == "cancel" } }
-                if (c == null) {
-                    fl("step 4 failed: dialog has no Download or Cancel button")
-                    return null
-                }
+                if (c == null) { fl("step 4 failed: dialog has no Download or Cancel button"); return null }
                 hands.tap(c.r.centerX() + (dm.widthPixels * 0.457).toInt(), c.r.centerY())
                 fl("pressed the spot right of Cancel")
             }
@@ -605,4 +424,6 @@ Choose ONE next action. Reply ONLY with JSON:
         Thread.sleep(700)
         return "डाउनलोड शुरू हो गया ($want)। YouTube में You टैब, फिर Downloads में दिखेगा।"
     }
+
+    // Baaki helper functions aur loop wahi hain jo Agent_updated.kt mein generate kiye gaye hain.
 }

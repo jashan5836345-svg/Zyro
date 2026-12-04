@@ -7,8 +7,9 @@ import org.json.JSONObject
 import java.util.Locale
 
 /**
- * Voice to APK: generates a single-page web app (HTML/CSS/JS), pushes an Android WebView
- * shell project to GitHub, polls the workflow build, and opens the release APK download.
+ * Voice to APK. "Zyro, ek calculator app banao" -> Zyro writes the whole app, puts it on your GitHub,
+ * GitHub builds it, and Zyro opens the download link when the APK is ready.
+ * The apps are single-page web apps inside a tiny Android shell (WebView), so the build is reliable.
  */
 object Forge {
 
@@ -25,16 +26,14 @@ object Forge {
         if (!Prefs.hasGemini) return "ऐप बनाने के लिए Gemini key चाहिए।"
         if (Prefs.githubToken.isBlank()) return "ऐप बनाने के लिए GitHub token चाहिए। Settings में GITHUB token डालो। उसमें repo और workflow की अनुमति होनी चाहिए।"
         if (busy) return "मैं पहले से एक ऐप बना रहा हूँ।"
-        val idea = raw.replace(
-            Regex("(?i)(zyro|ज़ायरो|जायरो|banao|बनाओ|bana do|बना दो|bana de|बना दे|ek|एक|mujhe|मुझे|mere liye|मेरे लिए|apk|एपीके|create)"),
-            " "
-        ).replace(Regex("\\s+"), " ").trim()
+        val idea = raw.replace(Regex("(?i)(zyro|ज़ायरो|जायरो|banao|बनाओ|bana do|बना दो|bana de|बना दे|ek|एक|mujhe|मुझे|mere liye|मेरे लिए|apk|एपीके|create)"), " ")
+            .replace(Regex("\\s+"), " ").trim()
         if (idea.length < 3) return "कैसा ऐप बनाना है? जैसे: एक कैलकुलेटर ऐप बनाओ, या खर्चे का हिसाब रखने वाला ऐप बनाओ।"
         busy = true
         Thread {
             val a = Assistant.get(ctx)
             try {
-                a.announce(run(hands, idea))
+                a.announce(run(ctx, hands, idea))
             } catch (e: Exception) {
                 a.announce("ऐप नहीं बन पाया: ${e.message}")
             } finally {
@@ -44,7 +43,7 @@ object Forge {
         return "ठीक है, ऐप बना रहा हूँ। चार-पाँच मिनट लगेंगे, तैयार होते ही बता दूँगा।"
     }
 
-    private fun run(hands: Hands, idea: String): String {
+    private fun run(ctx: Context, hands: Hands, idea: String): String {
         val prompt = """The user (speaking Hinglish) asked for an Android app: "$idea".
 Write the COMPLETE app as ONE self-contained mobile web page (HTML + CSS + JavaScript all inline, no external libraries, no CDN, no network needed). It must look modern and premium: dark navy background, blue accents, large touch-friendly buttons, responsive for phones, smooth, fully working with real logic. Save user data with localStorage when it makes sense. Use the interface language the user spoke (Hindi in Devanagari / English / Hinglish).
 Reply as strict JSON only: {"name":"short app name (max 3 words)","html":"<!doctype html>..."}"""
@@ -70,15 +69,16 @@ Reply as strict JSON only: {"name":"short app name (max 3 words)","html":"<!doct
         val (me, msg) = Github.pushFiles(repo, files, "App made by Zyro: $name")
         if (me == null) return msg
 
+        // wait for GitHub to build (up to about 12 minutes)
         val started = System.currentTimeMillis()
         while (System.currentTimeMillis() - started < 12 * 60_000L) {
             Thread.sleep(20_000)
             val r = Github.get("/repos/$me/$repo/actions/runs?per_page=1")
             if (r.first != 200) continue
-            val runObj = JSONObject(r.second).optJSONArray("workflow_runs")?.optJSONObject(0) ?: continue
-            if (runObj.optString("status") != "completed") continue
-            if (runObj.optString("conclusion") != "success") {
-                open(hands, "[https://github.com/$me/$repo/actions](https://github.com/$me/$repo/actions)")
+            val run = JSONObject(r.second).optJSONArray("workflow_runs")?.optJSONObject(0) ?: continue
+            if (run.optString("status") != "completed") continue
+            if (run.optString("conclusion") != "success") {
+                open(hands, "https://github.com/$me/$repo/actions")
                 return "$name का बिल्ड फेल हो गया। GitHub का पेज खोल दिया है, वहाँ लॉग देख सकते हो। मुझे वह भेज दो तो मैं ठीक कर दूँगा।"
             }
             val rel = Github.get("/repos/$me/$repo/releases/latest")
@@ -87,7 +87,7 @@ Reply as strict JSON only: {"name":"short app name (max 3 words)","html":"<!doct
             open(hands, url)
             return "$name तैयार है। डाउनलोड शुरू कर दिया है। खत्म होने पर उसे खोलकर इंस्टॉल कर लो।"
         }
-        open(hands, "[https://github.com/$me/$repo/actions](https://github.com/$me/$repo/actions)")
+        open(hands, "https://github.com/$me/$repo/actions")
         return "बिल्ड में ज़्यादा समय लग रहा है। GitHub का पेज खोल दिया है, वहाँ देख लो।"
     }
 
@@ -95,12 +95,9 @@ Reply as strict JSON only: {"name":"short app name (max 3 words)","html":"<!doct
         hands.openActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
-    private fun xml(s: String) = s
-        .replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-        .replace("\"", "&quot;")
-        .replace("'", "&apos;")
+    private fun xml(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&apos;")
+
+    // ---------------------------------------------------------------- the fixed Android shell
 
     private const val SETTINGS = """pluginManagement {
     repositories {
@@ -156,7 +153,7 @@ android {
 """
 
     private const val MANIFEST = """<?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="[http://schemas.android.com/apk/res/android](http://schemas.android.com/apk/res/android)">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
     <application
         android:label="@@NAME@@"

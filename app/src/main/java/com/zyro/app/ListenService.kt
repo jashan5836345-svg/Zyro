@@ -1,6 +1,5 @@
 package com.zyro.app
 
-import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -8,14 +7,9 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
-import android.os.Handler
 import android.os.IBinder
-import android.os.Looper
-import android.telephony.SmsManager
-import android.widget.Toast
 
 /**
  * Keeps Zyro alive and listening when the app is minimised or the screen is off.
@@ -50,7 +44,7 @@ class ListenService : Service() {
         if (intent?.action == ACTION_FIND) {
             try {
                 goForeground()
-            } catch (_: Exception) {
+            } catch (e: Exception) {
                 stopSelf()
                 return START_NOT_STICKY
             }
@@ -61,17 +55,15 @@ class ListenService : Service() {
                 Thread {
                     try {
                         val l = Safety.fresh(app)
-                        val text = "Zyro: your phone is ringing now. " +
-                            if (l != null) "Location: " + Safety.link(l) else "Location not found yet."
-                        @Suppress("DEPRECATION")
-                        val sm = SmsManager.getDefault()
-                        @Suppress("DEPRECATION")
+                        val text = "Zyro: your phone is ringing now. " + if (l != null) "Location: " + Safety.link(l) else "Location not found yet."
+                        val sm = android.telephony.SmsManager.getDefault()
                         sm.sendMultipartTextMessage(to, null, sm.divideMessage(text), null, null)
-                    } catch (_: Exception) {
+                    } catch (e: Exception) {
+                        // the ringing is the important part
                     }
                 }.start()
             }
-            Handler(Looper.getMainLooper()).postDelayed({
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
                 FindMe.stop(this)
                 if (!Assistant.get(this).active) stopSelf()
             }, 90_000)
@@ -85,7 +77,8 @@ class ListenService : Service() {
         }
         try {
             goForeground()
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            // for example the microphone permission is missing
             stopSelf()
             return START_NOT_STICKY
         }
@@ -93,9 +86,7 @@ class ListenService : Service() {
         if (Prefs.liveOnly) {
             val r = Live.start(this, a.hands, 0L)
             if (!r.startsWith("ठीक है")) {
-                Handler(Looper.getMainLooper()).post {
-                    Toast.makeText(applicationContext, r, Toast.LENGTH_LONG).show()
-                }
+                android.os.Handler(android.os.Looper.getMainLooper()).post { android.widget.Toast.makeText(applicationContext, r, android.widget.Toast.LENGTH_LONG).show() }
                 stopSelf()
             }
         } else {
@@ -129,12 +120,8 @@ class ListenService : Service() {
             .build()
         if (Build.VERSION.SDK_INT >= 29) {
             val cam = Build.VERSION.SDK_INT >= 30 &&
-                checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-            startForeground(
-                NOTIF_ID,
-                n,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or (if (cam) ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA else 0)
-            )
+                checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or (if (cam) ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA else 0))
         } else {
             startForeground(NOTIF_ID, n)
         }

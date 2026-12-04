@@ -1,10 +1,9 @@
 package com.zyro.app
 
+import android.Manifest
 import android.app.Activity
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
@@ -12,6 +11,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import android.text.InputType
+import android.view.Gravity
 import android.view.View
 import android.widget.Button
 import android.widget.CheckBox
@@ -87,11 +87,8 @@ class SettingsActivity : Activity() {
             setTextColor(SOFT)
             setHintTextColor(DIM)
             backgroundTintList = ColorStateList.valueOf(Color.argb(150, 60, 210, 250))
-            inputType = if (secret) {
-                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            } else {
-                InputType.TYPE_CLASS_TEXT
-            }
+            inputType = if (secret) InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            else InputType.TYPE_CLASS_TEXT
         }
 
         fun button(text: String, filled: Boolean = false, action: () -> Unit) = Button(this).apply {
@@ -109,6 +106,7 @@ class SettingsActivity : Activity() {
             setOnClickListener { action() }
         }
 
+        // --- top bar: back icon only ---
         box.addView(IconView(this, IconView.BACK).apply {
             layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
             setOnClickListener { finish() }
@@ -138,6 +136,7 @@ class SettingsActivity : Activity() {
         logScroll.addView(logView)
         box.addView(logScroll)
 
+        // --- Setup (do once) ---
         box.addView(section("SETUP (DO ONCE)"))
         box.addView(button("1. Allow microphone, notifications, contacts, calls") { Perms.request(this) })
         box.addView(button("2. Turn ON Zyro in Accessibility") {
@@ -148,7 +147,7 @@ class SettingsActivity : Activity() {
                 startActivity(
                     Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))
                 )
-            } catch (_: Exception) {
+            } catch (e: Exception) {
                 startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
             }
         })
@@ -160,19 +159,13 @@ class SettingsActivity : Activity() {
             val a = Assistant.get(this)
             Toast.makeText(this, "Checking...", Toast.LENGTH_SHORT).show()
             Thread {
-                val r = try {
-                    Health.run(applicationContext, a.hands)
-                } catch (e: Exception) {
-                    "Check failed: ${e.message}"
-                }
-                runOnUiThread {
-                    if (!isFinishing) Toast.makeText(this, r, Toast.LENGTH_LONG).show()
-                }
+                val r = try { Health.run(applicationContext, a.hands) } catch (e: Exception) { "Check failed: ${e.message}" }
+                runOnUiThread { Toast.makeText(this, r, Toast.LENGTH_LONG).show() }
             }.start()
         })
         box.addView(button("Copy log (send it to Claude)") {
-            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-            cm?.setPrimaryClip(ClipData.newPlainText("Zyro log", Assistant.get(this).logText()))
+            val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("Zyro log", Assistant.get(this).logText()))
             Toast.makeText(this, "Log copied. Paste it in the chat.", Toast.LENGTH_LONG).show()
         })
         box.addView(button("Agent vision: ON (agent can see the screen picture)") {
@@ -224,9 +217,7 @@ class SettingsActivity : Activity() {
             Toast.makeText(this, "Looking for the TV...", Toast.LENGTH_SHORT).show()
             Thread {
                 val r = Tv.startPairing()
-                runOnUiThread {
-                    if (!isFinishing) Toast.makeText(this, r, Toast.LENGTH_LONG).show()
-                }
+                runOnUiThread { Toast.makeText(this, r, Toast.LENGTH_LONG).show() }
             }.start()
         })
         val tvCode = field("code shown on the TV")
@@ -235,17 +226,13 @@ class SettingsActivity : Activity() {
             val c = tvCode.text.toString()
             Thread {
                 val r = Tv.finishPairing(c)
-                runOnUiThread {
-                    if (!isFinishing) Toast.makeText(this, r, Toast.LENGTH_LONG).show()
-                }
+                runOnUiThread { Toast.makeText(this, r, Toast.LENGTH_LONG).show() }
             }.start()
         })
         box.addView(button("Test TV: volume up") {
             Thread {
                 val r = Tv.run("volume_up")
-                runOnUiThread {
-                    if (!isFinishing) Toast.makeText(this, r, Toast.LENGTH_LONG).show()
-                }
+                runOnUiThread { Toast.makeText(this, r, Toast.LENGTH_LONG).show() }
             }.start()
         })
 
@@ -355,18 +342,18 @@ class SettingsActivity : Activity() {
     }
 
     private fun saveSettings() {
-        Prefs.geminiKeysRaw = geminiKey.text.toString().trim()
-        Prefs.groqKey = groqKey.text.toString().trim()
-        Prefs.cerebrasKey = cerebrasKey.text.toString().trim()
-        Prefs.apiKey = apiKey.text.toString().trim()
-        Prefs.liveProxy = proxyUrl.text.toString().trim()
-        Prefs.liveToken = proxyToken.text.toString().trim()
-        Prefs.githubToken = githubTok.text.toString().trim()
-        Prefs.friendName = friendName.text.toString().trim().ifBlank { "Zyro" }
-        Prefs.userName = userName.text.toString().trim()
+        Prefs.geminiKeysRaw = geminiKey.text.toString()
+        Prefs.groqKey = groqKey.text.toString()
+        Prefs.cerebrasKey = cerebrasKey.text.toString()
+        Prefs.apiKey = apiKey.text.toString()
+        Prefs.liveProxy = proxyUrl.text.toString()
+        Prefs.liveToken = proxyToken.text.toString()
+        Prefs.githubToken = githubTok.text.toString()
+        Prefs.friendName = friendName.text.toString()
+        Prefs.userName = userName.text.toString()
         Prefs.customVoice = customVoice.isChecked
-        Prefs.voiceKey = voiceKey.text.toString().trim()
-        Prefs.voiceId = voiceId.text.toString().trim()
+        Prefs.voiceKey = voiceKey.text.toString()
+        Prefs.voiceId = voiceId.text.toString()
         Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show()
         refresh()
     }

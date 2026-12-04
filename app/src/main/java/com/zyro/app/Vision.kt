@@ -44,20 +44,13 @@ object Vision {
 
     fun ask(ctx: Context): String {
         if (on) return "स्क्रीन देखना पहले से चालू है।"
-        return try {
-            val i = Intent(ctx, VisionActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            ctx.startActivity(i)
-            "ठीक है, अनुमति वाली स्क्रीन खुल रही है। उसमें 'Start now' दबाओ।"
-        } catch (_: Exception) {
-            "अनुमति वाली स्क्रीन नहीं खुल पाई।"
-        }
+        val i = Intent(ctx, VisionActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        ctx.startActivity(i)
+        return "ठीक है, अनुमति वाली स्क्रीन खुल रही है। उसमें 'Start now' दबाओ।"
     }
 
     fun stop(ctx: Context): String {
-        try {
-            ctx.stopService(Intent(ctx, VisionService::class.java))
-        } catch (_: Exception) {
-        }
+        ctx.stopService(Intent(ctx, VisionService::class.java))
         return "स्क्रीन देखना बंद।"
     }
 
@@ -65,8 +58,8 @@ object Vision {
     fun realSize(ctx: Context): Pair<Int, Int> {
         val dm = DisplayMetrics()
         @Suppress("DEPRECATION")
-        (ctx.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)?.defaultDisplay?.getRealMetrics(dm)
-        return Pair(dm.widthPixels.coerceAtLeast(1), dm.heightPixels.coerceAtLeast(1))
+        (ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(dm)
+        return Pair(dm.widthPixels, dm.heightPixels)
     }
 
     /** The current screen as a small JPEG (base64), or null when vision is off. */
@@ -75,26 +68,20 @@ object Vision {
         lastUse = System.currentTimeMillis()
         synchronized(lock) {
             val img = held ?: return null
-            var fullBmp: Bitmap? = null
-            var cropBmp: Bitmap? = null
             return try {
-                val p = img.planes.firstOrNull() ?: return null
+                val p = img.planes[0]
                 val w = img.width
                 val h = img.height
-                if (w <= 0 || h <= 0 || p.pixelStride <= 0) return null
-                val pad = ((p.rowStride - p.pixelStride * w) / p.pixelStride).coerceAtLeast(0)
-                fullBmp = Bitmap.createBitmap(w + pad, h, Bitmap.Config.ARGB_8888)
+                val pad = (p.rowStride - p.pixelStride * w) / p.pixelStride
+                val bmp = Bitmap.createBitmap(w + pad, h, Bitmap.Config.ARGB_8888)
                 p.buffer.rewind()
-                fullBmp.copyPixelsFromBuffer(p.buffer)
-                cropBmp = Bitmap.createBitmap(fullBmp, 0, 0, w, h)
+                bmp.copyPixelsFromBuffer(p.buffer)
+                val crop = Bitmap.createBitmap(bmp, 0, 0, w, h)
                 val bos = ByteArrayOutputStream()
-                cropBmp.compress(Bitmap.CompressFormat.JPEG, 62, bos)
+                crop.compress(Bitmap.CompressFormat.JPEG, 62, bos)
                 Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP)
-            } catch (_: Exception) {
+            } catch (e: Exception) {
                 null
-            } finally {
-                if (cropBmp != null && cropBmp !== fullBmp) cropBmp.recycle()
-                fullBmp?.recycle()
             }
         }
     }
@@ -108,7 +95,7 @@ class VisionActivity : Activity() {
             val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             @Suppress("DEPRECATION")
             startActivityForResult(mpm.createScreenCaptureIntent(), 77)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
             finish()
         }
     }
@@ -118,13 +105,10 @@ class VisionActivity : Activity() {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == 77 && resultCode == RESULT_OK && data != null) {
-            val i = Intent(this, VisionService::class.java)
-                .putExtra("code", resultCode)
-                .putExtra("data", data)
+            val i = Intent(this, VisionService::class.java).putExtra("code", resultCode).putExtra("data", data)
             try {
                 if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
-            } catch (_: Exception) {
-            }
+            } catch (e: Exception) { /* ignore */ }
         }
         finish()
     }
@@ -132,7 +116,6 @@ class VisionActivity : Activity() {
 
 class VisionService : Service() {
     private var hd: Handler? = null
-    private var idleRunnable: Runnable? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -140,43 +123,31 @@ class VisionService : Service() {
         val code = intent?.getIntExtra("code", 0) ?: 0
         @Suppress("DEPRECATION")
         val data = intent?.getParcelableExtra<Intent>("data")
-        if (data == null || code == 0) {
+        if (data == null) {
             stopSelf()
             return START_NOT_STICKY
         }
         try {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            if (Build.VERSION.SDK_INT >= 26) {
-                nm.createNotificationChannel(
-                    NotificationChannel("zyro_vision", "Zyro screen vision", NotificationManager.IMPORTANCE_LOW)
-                )
-            }
-            val n = if (Build.VERSION.SDK_INT >= 26) {
-                Notification.Builder(this, "zyro_vision")
-            } else {
-                @Suppress("DEPRECATION")
-                Notification.Builder(this)
-            }.setContentTitle("Zyro agent vision is on")
+            nm.createNotificationChannel(NotificationChannel("zyro_vision", "Zyro screen vision", NotificationManager.IMPORTANCE_LOW))
+            val n = Notification.Builder(this, "zyro_vision")
+                .setContentTitle("Zyro agent vision is on")
                 .setContentText("The agent can see the screen while it works. Turn it off in Zyro settings.")
                 .setSmallIcon(android.R.drawable.ic_menu_view)
                 .setOngoing(true)
                 .build()
-            if (Build.VERSION.SDK_INT >= 29) {
-                startForeground(4242, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
-            } else {
-                startForeground(4242, n)
-            }
+            if (Build.VERSION.SDK_INT >= 29) startForeground(4242, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+            else startForeground(4242, n)
 
             val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-            val mp = mpm.getMediaProjection(code, data) ?: run {
-                stopSelf()
-                return START_NOT_STICKY
-            }
-            val (realW, realH) = Vision.realSize(this)
-            val dm = resources.displayMetrics
+            val mp = mpm.getMediaProjection(code, data)
+            val dm = DisplayMetrics()
+            @Suppress("DEPRECATION")
+            (getSystemService(Context.WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(dm)
             val w = 540
-            val h = (realH * 540f / realW.coerceAtLeast(1)).toInt().coerceAtLeast(200)
-            val t = HandlerThread("zyro-vision").apply { start() }
+            val h = (dm.heightPixels * 540f / dm.widthPixels).toInt().coerceAtLeast(200)
+            val t = HandlerThread("zyro-vision")
+            t.start()
             val handler = Handler(t.looper)
             hd = handler
             mp.registerCallback(object : MediaProjection.Callback() {
@@ -187,47 +158,28 @@ class VisionService : Service() {
             }, handler)
             val r = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 3)
             r.setOnImageAvailableListener({ rd ->
-                val img = try {
-                    rd.acquireLatestImage()
-                } catch (_: Exception) {
-                    null
-                }
-                if (img != null) {
-                    synchronized(Vision.lock) {
-                        try {
-                            Vision.held?.close()
-                        } catch (_: Exception) {
-                        }
-                        Vision.held = img
-                    }
+                val img = try { rd.acquireLatestImage() } catch (e: Exception) { null }
+                if (img != null) synchronized(Vision.lock) {
+                    Vision.held?.close()
+                    Vision.held = img
                 }
             }, handler)
-            val vd = mp.createVirtualDisplay(
-                "zyro-vision", w, h, dm.densityDpi,
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, r.surface, null, handler
-            )
+            val vd = mp.createVirtualDisplay("zyro-vision", w, h, dm.densityDpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, r.surface, null, handler)
             Vision.projection = mp
             Vision.reader = r
             Vision.display = vd
             Vision.thread = t
             Vision.lastUse = System.currentTimeMillis()
             Vision.on = true
+            // switch itself off after 30 quiet minutes (saves battery)
             val idle = object : Runnable {
                 override fun run() {
-                    if (System.currentTimeMillis() - Vision.lastUse > 30 * 60_000L) {
-                        stopSelf()
-                    } else {
-                        handler.postDelayed(this, 60_000L)
-                    }
+                    if (System.currentTimeMillis() - Vision.lastUse > 30 * 60_000L) stopSelf() else handler.postDelayed(this, 60_000L)
                 }
             }
-            idleRunnable = idle
             handler.postDelayed(idle, 60_000L)
-            try {
-                Assistant.get(applicationContext).note("${Prefs.friendName}: (एजेंट अब स्क्रीन देख सकता है)")
-            } catch (_: Exception) {
-            }
-        } catch (_: Exception) {
+            try { Assistant.get(applicationContext).note("${Prefs.friendName}: (एजेंट अब स्क्रीन देख सकता है)") } catch (e: Exception) {}
+        } catch (e: Exception) {
             Vision.on = false
             stopSelf()
         }
@@ -236,36 +188,18 @@ class VisionService : Service() {
 
     override fun onDestroy() {
         Vision.on = false
-        idleRunnable?.let { hd?.removeCallbacks(it) }
-        idleRunnable = null
         synchronized(Vision.lock) {
-            try {
-                Vision.held?.close()
-            } catch (_: Exception) {
-            }
+            try { Vision.held?.close() } catch (e: Exception) {}
             Vision.held = null
         }
-        try {
-            Vision.display?.release()
-        } catch (_: Exception) {
-        }
-        try {
-            Vision.reader?.close()
-        } catch (_: Exception) {
-        }
-        try {
-            Vision.projection?.stop()
-        } catch (_: Exception) {
-        }
-        try {
-            Vision.thread?.quitSafely()
-        } catch (_: Exception) {
-        }
+        try { Vision.display?.release() } catch (e: Exception) {}
+        try { Vision.reader?.close() } catch (e: Exception) {}
+        try { Vision.projection?.stop() } catch (e: Exception) {}
+        try { Vision.thread?.quitSafely() } catch (e: Exception) {}
         Vision.display = null
         Vision.reader = null
         Vision.projection = null
         Vision.thread = null
-        hd = null
         super.onDestroy()
     }
 }

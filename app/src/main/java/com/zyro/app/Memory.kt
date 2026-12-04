@@ -2,7 +2,6 @@ package com.zyro.app
 
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.Locale
 
 /** Long-term facts the friend remembers about you, plus the recent chat. */
 object Memory {
@@ -10,7 +9,7 @@ object Memory {
     private const val MAX_HISTORY = 40 // messages (20 back-and-forth turns)
 
     fun facts(): List<String> {
-        val arr = try { JSONArray(Prefs.facts) } catch (_: Exception) { JSONArray() }
+        val arr = try { JSONArray(Prefs.facts) } catch (e: Exception) { JSONArray() }
         return List(arr.length()) { arr.optString(it) }.filter { it.isNotBlank() }
     }
 
@@ -43,7 +42,7 @@ object Memory {
             return
         }
         try {
-            val obj = JSONObject(j.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim())
+            val obj = org.json.JSONObject(j.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim())
             val old = obj.optJSONArray("outdated")
             if (old != null && old.length() > 0) {
                 val cur = facts().toMutableList()
@@ -55,7 +54,7 @@ object Memory {
             }
             val arr = obj.optJSONArray("facts") ?: return
             for (i in 0 until minOf(3, arr.length())) addFact(arr.optString(i))
-        } catch (_: Exception) {
+        } catch (e: Exception) {
             // ignore a bad answer
         }
     }
@@ -70,7 +69,7 @@ object Memory {
     }
 
     private fun tokens(t: String): Set<String> =
-        t.lowercase(Locale.ROOT).split(Regex("[^\\p{L}\\p{N}]+")).filter { it.length > 1 }.toSet()
+        t.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.length > 1 }.toSet()
 
     fun addFact(fact: String) {
         val clean = fact.trim().take(300)
@@ -135,10 +134,10 @@ object Memory {
 
     /** Removes every remembered fact containing [match]. Returns how many were removed. */
     fun forget(match: String): Int {
-        val m = match.trim().lowercase(Locale.ROOT)
+        val m = match.trim().lowercase()
         if (m.isEmpty()) return 0
         val before = facts()
-        val after = before.filterNot { it.lowercase(Locale.ROOT).contains(m) }
+        val after = before.filterNot { it.lowercase().contains(m) }
         saveFacts(after)
         return before.size - after.size
     }
@@ -150,7 +149,7 @@ object Memory {
 
     /** (role, text) pairs, role is "user" or "assistant". */
     fun history(): MutableList<Pair<String, String>> {
-        val arr = try { JSONArray(Prefs.history) } catch (_: Exception) { JSONArray() }
+        val arr = try { JSONArray(Prefs.history) } catch (e: Exception) { JSONArray() }
         val out = ArrayList<Pair<String, String>>()
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue

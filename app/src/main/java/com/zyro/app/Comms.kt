@@ -5,17 +5,16 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
 import android.provider.CallLog
 import android.provider.ContactsContract
 import android.telecom.TelecomManager
 import android.telephony.SmsManager
-import org.json.JSONArray
-import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * Calls, SMS / OTP, navigation (home / office) and learning your daily habits.
@@ -34,29 +33,25 @@ object Comms {
 
     private fun has(ctx: Context, perm: String) = ctx.checkSelfPermission(perm) == PackageManager.PERMISSION_GRANTED
 
-    private var pendingSms: Triple<String, String, String>? = null
+    // ------------------------------------------------------------------ pending questions
+
+    private var pendingSms: Triple<String, String, String>? = null // name, number, text
     private var pendingSmsAt = 0L
 
     internal fun stageSms(name: String, number: String, body: String) {
         pendingSms = Triple(name, number, body)
         pendingSmsAt = System.currentTimeMillis()
     }
-
     private var pendingCallAt = 0L
     private var pendingHabit: String? = null
     private var pendingHabitAt = 0L
 
-    private val YES = listOf(
-        "हाँ", "हां", "haan", "han", "yes", "ok", "okay", "ओके", "ठीक", "bhejo", "भेजो",
-        "send", "uthao", "उठाओ", "utha", "उठा", "receive", "accept", "कर", "kar", "karo", "करो", "दो", "do"
-    )
-    private val NO = listOf(
-        "नहीं", "nahi", "nahin", "no", "cancel", "mat", "मत", "रहने", "kaat", "काट", "cut", "reject", "कैंसिल"
-    )
+    private val YES = listOf("हाँ", "हां", "haan", "han", "yes", "ok", "okay", "ओके", "ठीक", "bhejo", "भेजो", "send", "uthao", "उठाओ", "utha", "उठा", "receive", "accept", "कर", "kar", "karo", "करो", "दो", "do")
+    private val NO = listOf("नहीं", "nahi", "nahin", "no", "cancel", "mat", "मत", "रहने", "kaat", "काट", "cut", "reject", "कैंसिल")
 
     fun handlePending(hands: Hands, t: String, words: List<String>): String? {
         val ctx = appCtx ?: return null
-        if (words.size > 3) return null
+        if (words.size > 3) return null // a yes/no answer is short; longer sentences are new commands
         val now = System.currentTimeMillis()
         fun word(list: List<String>) = list.any { x -> words.contains(strip(x)) }
         val yes = word(YES)
@@ -92,18 +87,21 @@ object Comms {
                 return "ठीक है, अगली बार नहीं पूछूँगा... या कम पूछूँगा।"
             } else if (yes) {
                 pendingHabit = null
-                val r = try { Local.handle(hands, ph) } catch (_: Exception) { null }
+                val r = try { Local.handle(hands, ph) } catch (e: Exception) { null }
                 return r ?: "ठीक है, कर दिया।"
             }
         }
         return null
     }
 
+    // ------------------------------------------------------------------ main entry
+
     fun handle(hands: Hands, t: String, words: List<String>, raw: String): String? {
         val ctx = appCtx ?: return null
         fun any(vararg w: String) = w.any { t.contains(strip(it)) }
         val whatsapp = any("whatsapp", "व्हाट्सएप", "व्हाट्सऐप", "वॉट्सऐप", "वाट्सएप", "व्हाट्सअप")
 
+        // ----- habits -----
         if (any("aadat", "आदत", "aadaten", "आदतें", "आदतों")) {
             if (any("band", "बंद", "hatao", "हटाओ", "bhool", "भूल", "delete", "clear", "मिटाओ", "mitao")) {
                 Prefs.habits = "{}"
@@ -112,16 +110,11 @@ object Comms {
             return Habit.list()
         }
 
-        if (any("missed", "मिस्ड", "मिस कॉल", "मिस काल", "miss call", "छूटी", "chhooti") &&
-            any("call", "कॉल", "काल", "फोन", "फ़ोन", "phone")
-        ) {
+        // ----- calls -----
+        if (any("missed", "मिस्ड", "मिस कॉल", "मिस काल", "miss call", "छूटी", "chhooti") && any("call", "कॉल", "काल", "फोन", "फ़ोन", "phone")) {
             return missedCalls(ctx)
         }
-        if (any(
-                "kiska phone", "किसका फोन", "किसका फ़ोन", "kisne phone", "किसने फोन", "kisne call",
-                "किसने कॉल", "last call", "आखिरी कॉल", "आख़िरी कॉल", "पिछली कॉल", "kiska call", "किसका कॉल"
-            )
-        ) {
+        if (any("kiska phone", "किसका फोन", "किसका फ़ोन", "kisne phone", "किसने फोन", "kisne call", "किसने कॉल", "last call", "आखिरी कॉल", "आख़िरी कॉल", "पिछली कॉल", "kiska call", "किसका कॉल")) {
             return lastCall(ctx)
         }
         if (any("wapas call", "वापस कॉल", "call back", "कॉल बैक", "वापस फोन", "wapas phone", "palat ke call", "पलट के कॉल") ||
@@ -130,6 +123,7 @@ object Comms {
             return callBack(hands, ctx)
         }
 
+        // ----- SMS -----
         val smsWord = any("sms", "एसएमएस", "text message", "टेक्स्ट मैसेज", "टेक्स्ट")
         val msgWord = smsWord || any("message", "मैसेज", "मेसेज", "संदेश")
         if (!whatsapp) {
@@ -149,9 +143,9 @@ object Comms {
             }
         }
 
+        // ----- places and navigation -----
         val placeWords = listOf("ghar", "घर", "home", "office", "ऑफिस", "ऑफ़िस", "दफ्तर", "दफ़्तर", "daftar", "work")
-        if (any("pata", "पता", "address", "एड्रेस") &&
-            any("save", "सेव", "yaad", "याद", "set", "सेट", "rakho", "रखो", "ye hai", "यह है", "ये है", "likh", "लिख") &&
+        if (any("pata", "पता", "address", "एड्रेस") && any("save", "सेव", "yaad", "याद", "set", "सेट", "rakho", "रखो", "ye hai", "यह है", "ये है", "likh", "लिख") &&
             placeWords.any { t.contains(strip(it)) }
         ) {
             return savePlace(t, words)
@@ -164,6 +158,8 @@ object Comms {
         }
         return null
     }
+
+    // ------------------------------------------------------------------ calls
 
     private class CallRow(val number: String, val name: String?, val type: Int, val date: Long)
 
@@ -179,15 +175,16 @@ object Comms {
                     out.add(CallRow(c.getString(0) ?: "", c.getString(1), c.getInt(2), c.getLong(3)))
                 }
             }
-        } catch (_: Exception) { }
+        } catch (e: Exception) {
+            // no permission or no log
+        }
         return out
     }
 
     private fun spell(number: String): String = number.filter { it.isDigit() }.takeLast(10).toCharArray().joinToString(" ")
 
     private fun who(ctx: Context, r: CallRow): String =
-        (r.name?.takeIf { it.isNotBlank() } ?: nameFor(ctx, r.number))
-            ?: if (r.number.isBlank()) "अनजान नंबर" else "नंबर ${spell(r.number)}"
+        (r.name?.takeIf { it.isNotBlank() } ?: nameFor(ctx, r.number)) ?: if (r.number.isBlank()) "अनजान नंबर" else "नंबर ${spell(r.number)}"
 
     private fun missedCalls(ctx: Context): String {
         if (!has(ctx, Manifest.permission.READ_CALL_LOG)) return "कॉल लॉग देखने की अनुमति चाहिए। Zyro में पहला बटन दबाकर permission दे दो।"
@@ -224,9 +221,12 @@ object Comms {
             ctx.contentResolver.query(uri, arrayOf(ContactsContract.PhoneLookup.DISPLAY_NAME), null, null, null)?.use {
                 if (it.moveToFirst()) it.getString(0) else null
             }
-        } catch (_: Exception) { null }
+        } catch (e: Exception) {
+            null
+        }
     }
 
+    /** Called when the phone starts ringing. Returns the sentence Zyro should say, or null. */
     fun incomingCallText(number: String): String? {
         val ctx = appCtx ?: return null
         val name = nameFor(ctx, number)
@@ -238,28 +238,26 @@ object Comms {
     private fun answerCall(ctx: Context): String {
         if (!has(ctx, Manifest.permission.ANSWER_PHONE_CALLS)) return "कॉल उठाने की अनुमति चाहिए। Zyro में पहला बटन दबाकर permission दे दो।"
         return try {
-            if (Build.VERSION.SDK_INT >= 26) {
-                (ctx.getSystemService(Context.TELECOM_SERVICE) as TelecomManager).acceptRingingCall()
-                "कॉल उठा ली।"
-            } else {
-                "इस फ़ोन पर मैं कॉल उठा नहीं सकता।"
-            }
-        } catch (_: Exception) {
+            (ctx.getSystemService(Context.TELECOM_SERVICE) as TelecomManager).acceptRingingCall()
+            "कॉल उठा ली।"
+        } catch (e: Exception) {
             "कॉल नहीं उठा पाया।"
         }
     }
 
     private fun rejectCall(ctx: Context): String {
-        if (Build.VERSION.SDK_INT < 28) return "इस फ़ोन पर मैं कॉल काट नहीं सकता, आप खुद काट दीजिए।"
+        if (android.os.Build.VERSION.SDK_INT < 28) return "इस फ़ोन पर मैं कॉल काट नहीं सकता, आप खुद काट दीजिए।"
         if (!has(ctx, Manifest.permission.ANSWER_PHONE_CALLS)) return "कॉल काटने की अनुमति चाहिए।"
         return try {
-            @Suppress("DEPRECATION")
-            val ok = (ctx.getSystemService(Context.TELECOM_SERVICE) as TelecomManager).endCall()
-            if (ok) "कॉल काट दी।" else "कॉल नहीं काट पाया।"
-        } catch (_: Exception) {
+            val tm = ctx.getSystemService(Context.TELECOM_SERVICE) as TelecomManager
+            tm.endCall()
+            "कॉल काट दी।"
+        } catch (e: Exception) {
             "कॉल नहीं काट पाया।"
         }
     }
+
+    // ------------------------------------------------------------------ SMS
 
     private class SmsRow(val address: String, val body: String, val date: Long)
 
@@ -271,7 +269,9 @@ object Comms {
                     out.add(SmsRow(c.getString(0) ?: "", c.getString(1) ?: "", c.getLong(2)))
                 }
             }
-        } catch (_: Exception) { }
+        } catch (e: Exception) {
+            // no permission
+        }
         return out
     }
 
@@ -298,9 +298,8 @@ object Comms {
     }
 
     private val SMS_LEAD = setOf(
-        "sms", "एसएमएस", "text", "टेक्स्ट", "message", "मैसेज", "मेसेज", "संदेश", "bhejo", "भेजो", "भेज",
-        "send", "karo", "करो", "कर", "likho", "लिखो", "लिख", "कि", "ki", "ke", "ye", "ये", "that",
-        "pe", "पे", "पर", "par", "hey", "micro", "माइक्रो", "aur", "और", "ek", "एक", "do", "दो", "से", "se"
+        "sms", "एसएमएस", "text", "टेक्स्ट", "message", "मैसेज", "मेसेज", "संदेश", "bhejo", "भेजो", "भेज", "send", "karo", "करो", "कर",
+        "likho", "लिखो", "लिख", "कि", "ki", "ke", "ye", "ये", "that", "pe", "पे", "पर", "par", "hey", "micro", "माइक्रो", "aur", "और", "ek", "एक", "do", "दो", "से", "se"
     ).map { strip(it) }.toSet()
 
     private fun composeSms(hands: Hands, ctx: Context, raw: String): String {
@@ -337,34 +336,29 @@ object Comms {
     private fun sendSms(ctx: Context, name: String, number: String, body: String): String {
         if (!has(ctx, Manifest.permission.SEND_SMS)) return "SMS भेजने की अनुमति चाहिए। Zyro में पहला बटन दबाकर permission दे दो।"
         return try {
-            @Suppress("DEPRECATION")
             val sm = SmsManager.getDefault()
             sm.sendMultipartTextMessage(number, null, sm.divideMessage(body), null, null)
             "$name को SMS भेज दिया।"
-        } catch (_: Exception) {
+        } catch (e: Exception) {
             "SMS नहीं जा पाया।"
         }
     }
 
-    private fun places(): JSONObject = try { JSONObject(Prefs.places) } catch (_: Exception) { JSONObject() }
+    // ------------------------------------------------------------------ places and navigation
+
+    private fun places(): JSONObject = try { JSONObject(Prefs.places) } catch (e: Exception) { JSONObject() }
 
     private fun isHome(t: String) = listOf("ghar", "घर", "home").any { t.contains(strip(it)) }
     private fun isOffice(t: String) = listOf("office", "ऑफिस", "ऑफ़िस", "दफ्तर", "दफ़्तर", "daftar", "work").any { t.contains(strip(it)) }
 
-    private val SAVE_WORDS = setOf(
-        "save", "सेव", "karo", "करो", "kar", "कर", "hai", "है", "yaad", "याद", "rakho", "रखो",
-        "set", "सेट", "likho", "लिखो", "ye", "ये", "यह", "yeh", "do", "दो", "isko", "इसको"
-    ).map { strip(it) }.toSet()
+    private val SAVE_WORDS = setOf("save", "सेव", "karo", "करो", "kar", "कर", "hai", "है", "yaad", "याद", "rakho", "रखो", "set", "सेट", "likho", "लिखो", "ye", "ये", "यह", "yeh", "do", "दो", "isko", "इसको").map { strip(it) }.toSet()
 
     private fun savePlace(t: String, words: List<String>): String {
         val key = if (isHome(t)) "home" else "office"
         val idxAddr = words.indexOfFirst { it == strip("pata") || it == strip("पता") || it == "address" || it == strip("एड्रेस") }
         var i = idxAddr + 1
-        while (i < words.size && (words[i] in SAVE_WORDS || words[i] in setOf(
-                "ka", "का", "ke", "के", "ki", "की", "mera", "मेरा", "meri", "मेरी",
-                "ghar", "घर", "home", "office", "ऑफिस", "दफ्तर", "work"
-            ).map { strip(it) })
-        ) i++
+        // skip small words after the word "pata"/"address" such as "ka", "save karo", "hai"
+        while (i < words.size && (words[i] in SAVE_WORDS || words[i] in setOf("ka", "का", "ke", "के", "ki", "की", "mera", "मेरा", "meri", "मेरी", "ghar", "घर", "home", "office", "ऑफिस", "दफ्तर", "work").map { strip(it) })) i++
         val addr = words.drop(i).joinToString(" ").trim()
         if (addr.length < 3) return "पता भी बोलो। जैसे: घर का पता सेव करो सेक्टर सत्रह चंडीगढ़।"
         val o = places()
@@ -374,13 +368,11 @@ object Comms {
     }
 
     private val NAV_WORDS = setOf(
-        "rasta", "रास्ता", "रस्ता", "dikhao", "दिखाओ", "batao", "बताओ", "navigate", "नेविगेट", "navigation", "नेविगेशन",
-        "to", "jana", "जाना", "hai", "है", "mujhe", "मुझे", "ko", "को", "ka", "का", "ke", "के", "ki", "की",
-        "le", "ले", "chalo", "चलो", "directions", "डायरेक्शन", "route", "रूट", "kaise", "कैसे", "pahunchna", "पहुँचना",
-        "पहुंचना", "pahuchna", "pahunch", "पहुँच", "पहुंच", "kitna", "कितना", "time", "टाइम", "lagega", "लगेगा",
-        "samay", "समय", "me", "में", "se", "से", "tak", "तक", "map", "maps", "मैप", "मैप्स", "google", "गूगल",
-        "hey", "micro", "माइक्रो", "please", "plz", "kitni", "कितनी", "der", "देर", "mera", "मेरा", "meri", "मेरी",
-        "karo", "करो", "kholo", "खोलो", "chalu", "चालू", "start", "शुरू", "a", "the"
+        "rasta", "रास्ता", "रस्ता", "dikhao", "दिखाओ", "batao", "बताओ", "navigate", "नेविगेट", "navigation", "नेविगेशन", "to", "jana", "जाना", "hai", "है",
+        "mujhe", "मुझे", "ko", "को", "ka", "का", "ke", "के", "ki", "की", "le", "ले", "chalo", "चलो", "directions", "डायरेक्शन", "route", "रूट",
+        "kaise", "कैसे", "pahunchna", "पहुँचना", "पहुंचना", "pahuchna", "pahunch", "पहुँच", "पहुंच", "kitna", "कितना", "time", "टाइम", "lagega", "लगेगा",
+        "samay", "समय", "me", "में", "se", "से", "tak", "तक", "map", "maps", "मैप", "मैप्स", "google", "गूगल", "hey", "micro", "माइक्रो", "please", "plz",
+        "kitni", "कितनी", "der", "देर", "mera", "मेरा", "meri", "मेरी", "karo", "करो", "kholo", "खोलो", "chalu", "चालू", "start", "शुरू", "a", "the", "navigate"
     ).map { strip(it) }.toSet()
 
     private fun navigateTo(hands: Hands, ctx: Context, t: String, words: List<String>): String {
@@ -406,12 +398,15 @@ object Comms {
                     .setPackage("com.google.android.apps.maps")
             )
             "$label के लिए नेविगेशन चालू कर दिया। पहुँचने का समय Maps में दिख जाएगा।"
-        } catch (_: Exception) {
+        } catch (e: Exception) {
             hands.openUri("https://www.google.com/maps/dir/?api=1&destination=" + Uri.encode(dest))
             "$label का रास्ता खोल दिया।"
         }
     }
 
+    // ------------------------------------------------------------------ habits
+
+    /** Asked every minute by the assistant. Returns a question to speak when one of your habits is due. */
     fun habitOffer(): String? {
         val cmd = Habit.due() ?: return null
         pendingHabit = cmd
@@ -420,14 +415,15 @@ object Comms {
     }
 }
 
+/** Remembers which command you say at which hour, on how many days, and offers it again later. */
 object Habit {
     private val SKIP = listOf(
-        "whatsapp", "व्हाट्सएप", "व्हाट्सऐप", "sms", "एसएमएस", "message", "मैसेज", "call", "कॉल",
-        "otp", "ओटीपी", "routine", "रूटीन", "pata", "पता", "address", "password", "पासवर्ड", " ko ", " को "
+        "whatsapp", "व्हाट्सएप", "व्हाट्सऐप", "sms", "एसएमएस", "message", "मैसेज", "call", "कॉल", "otp", "ओटीपी", "routine", "रूटीन",
+        "pata", "पता", "address", "password", "पासवर्ड", " ko ", " को "
     )
     private val offered = HashSet<String>()
 
-    private fun load(): JSONObject = try { JSONObject(Prefs.habits) } catch (_: Exception) { JSONObject() }
+    private fun load(): JSONObject = try { JSONObject(Prefs.habits) } catch (e: Exception) { JSONObject() }
     private fun today(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
     private fun hour(): Int = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
 

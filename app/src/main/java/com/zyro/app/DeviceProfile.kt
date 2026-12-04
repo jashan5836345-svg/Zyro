@@ -3,8 +3,10 @@ package com.zyro.app
 import android.os.Build
 
 /**
- * Detects device brand, model, Android SDK/version, and UI skin at runtime,
- * and returns brand-relevant menu paths for common settings topics.
+ * Knows WHICH phone Zyro is running on (brand, model, Android version, skin such as One UI / HyperOS /
+ * ColorOS) and gives the menu path for that brand, because the same setting has different names and places on
+ * Samsung, Xiaomi, Oppo/Realme/OnePlus, Vivo, Pixel and others. Detected at runtime with android.os.Build and
+ * system properties (read with a safe try/catch), so it adapts to every device the app is installed on.
  */
 object DeviceProfile {
 
@@ -22,18 +24,16 @@ object DeviceProfile {
     private fun prop(key: String): String = try {
         val c = Class.forName("android.os.SystemProperties")
         (c.getMethod("get", String::class.java).invoke(null, key) as? String) ?: ""
-    } catch (_: Throwable) {
+    } catch (e: Throwable) {
         ""
     }
 
     private fun detectFamily(m: String, b: String): String {
-        val x = "$m $b".lowercase()
+        val x = (m + " " + b).lowercase()
         return when {
             x.contains("samsung") -> "SAMSUNG"
-            x.contains("xiaomi") || x.contains("redmi") || x.contains("poco") ||
-                prop("ro.miui.ui.version.name").isNotEmpty() || prop("ro.mi.os.version.name").isNotEmpty() -> "XIAOMI"
-            x.contains("oppo") || x.contains("realme") || x.contains("oneplus") ||
-                prop("ro.build.version.oplusrom").isNotEmpty() -> "OPLUS"
+            x.contains("xiaomi") || x.contains("redmi") || x.contains("poco") || prop("ro.miui.ui.version.name").isNotEmpty() || prop("ro.mi.os.version.name").isNotEmpty() -> "XIAOMI"
+            x.contains("oppo") || x.contains("realme") || x.contains("oneplus") || prop("ro.build.version.oplusrom").isNotEmpty() -> "OPLUS"
             x.contains("vivo") || x.contains("iqoo") -> "VIVO"
             x.contains("google") -> "STOCK"
             x.contains("motorola") || x.contains("lenovo") -> "MOTO"
@@ -49,14 +49,14 @@ object DeviceProfile {
             when (family) {
                 "SAMSUNG" -> {
                     val v = prop("ro.build.version.oneui").toIntOrNull() ?: 0
-                    if (v > 0) "One UI ${v / 10000}.${(v % 10000) / 100}" else "One UI"
+                    if (v > 0) "One UI " + (v / 10000) + "." + ((v % 10000) / 100) else "One UI"
                 }
                 "XIAOMI" -> {
                     val hy = prop("ro.mi.os.version.name")
-                    if (hy.isNotEmpty()) "HyperOS $hy" else "MIUI ${prop("ro.miui.ui.version.name")}"
+                    if (hy.isNotEmpty()) "HyperOS " + hy else "MIUI " + prop("ro.miui.ui.version.name")
                 }
-                "OPLUS" -> "ColorOS/OxygenOS ${prop("ro.build.version.oplusrom")}"
-                "VIVO" -> "${prop("ro.vivo.os.name").ifEmpty { "Funtouch/OriginOS" }} ${prop("ro.vivo.os.version")}"
+                "OPLUS" -> "ColorOS/OxygenOS " + prop("ro.build.version.oplusrom")
+                "VIVO" -> (prop("ro.vivo.os.name").ifEmpty { "Funtouch/OriginOS" }) + " " + prop("ro.vivo.os.version")
                 "STOCK" -> if (Build.MANUFACTURER.lowercase().contains("google")) "Pixel (stock Android)" else "near-stock Android"
                 "MOTO" -> "Motorola (near-stock Android)"
                 "NOTHING" -> "Nothing OS"
@@ -64,7 +64,7 @@ object DeviceProfile {
                 "HUAWEI" -> "EMUI/MagicOS/HarmonyOS"
                 else -> ""
             }.trim()
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
             ""
         }
     }
@@ -74,22 +74,16 @@ object DeviceProfile {
         val m = Build.MANUFACTURER ?: ""
         val b = Build.BRAND ?: ""
         val fam = detectFamily(m, b)
-        val info = Info(
-            fam,
-            m.replaceFirstChar { it.uppercase() },
-            Build.MODEL ?: "",
-            Build.VERSION.RELEASE ?: "",
-            Build.VERSION.SDK_INT,
-            detectSkin(fam)
-        )
+        val info = Info(fam, m.replaceFirstChar { it.uppercase() }, Build.MODEL ?: "", Build.VERSION.RELEASE ?: "", Build.VERSION.SDK_INT, detectSkin(fam))
         cached = info
         return info
     }
 
+    /** One short line: what phone this is. */
     fun describe(): String {
         val i = get()
-        return "THIS PHONE: ${i.brand} ${i.model}, Android ${i.release} (API ${i.sdk})" +
-            (if (i.skin.isNotEmpty()) ", ${i.skin}" else "") + ". Use the menu names of THIS brand below."
+        return "THIS PHONE: " + i.brand + " " + i.model + ", Android " + i.release + " (API " + i.sdk + ")" +
+            (if (i.skin.isNotEmpty()) ", " + i.skin else "") + ". Use the menu names of THIS brand below."
     }
 
     private fun versionNote(sdk: Int): String {
@@ -224,6 +218,7 @@ object DeviceProfile {
             "battery" to "Settings > Battery (Power saving, Ultra power saving); Phone Manager > Battery.",
             "keepalive" to "Settings > Battery > App launch > Zyro > Manage manually: turn ON Auto-launch, Secondary launch and Run in background; lock the app in Recents. NOTE: newer Huawei phones have no Google services and may not run Android-only apps like Zyro well."
         )
+
     )
 
     private val TOPICS: List<Pair<String, List<String>>> = listOf(
@@ -245,11 +240,13 @@ object DeviceProfile {
         "keepalive" to listOf("zyro", "listening", "wake word", "autostart", "auto start", "background", "keep alive", "kill", "killed", "stops working", "stop working", "restricted settings", "allow restricted", "not responding", "setup", "permissions for zyro"),
         "screenshot" to listOf("screenshot", "screen record", "screen recording", "स्क्रीनशॉट"),
         "restart" to listOf("restart", "reboot", "force restart", "power off", "safe mode", "factory reset", "frozen", "hang", "रीस्टार्ट")
+
     )
 
     private fun path(family: String, topic: String): String =
         PATHS[family]?.get(topic) ?: PATHS["STOCK"]?.get(topic) ?: ""
 
+    /** This phone's identity, the Android version notes, and the matching menu paths for this brand (up to 3 topics). */
     fun forTask(t: String): String {
         val i = get()
         val sb = StringBuilder(describe()).append('\n')

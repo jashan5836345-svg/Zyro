@@ -17,6 +17,11 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Zyro's black box: an honest record of everything it did, and a real "undo".
+ *   "aaj kya kya kiya"          -> reads the last commands back (from the record, never invented)
+ *   "undo" / "pichla kaam wapas" -> puts the phone settings back as they were before the last command
+ * Before every command it takes a snapshot of volume, ringer, brightness, rotation, Do Not Disturb, Wi-Fi,
+ * Bluetooth and torch; a second later it takes another one. What changed is what an undo can restore.
+ * Opening an app or sending a message cannot be undone, and Zyro says so.
  */
 object BlackBox {
 
@@ -43,10 +48,12 @@ object BlackBox {
         else -> v.toString()
     }
 
+    // ------------------------------------------------------------------ entry point
+
     /** Wraps one command: answers the black-box questions itself, otherwise runs [core] and records what it changed. */
     fun track(hands: Hands, raw: String, core: () -> String?): String? {
         if (running.get() == true) return core()
-        val c = (try { hands.service?.applicationContext } catch (_: Exception) { null }) ?: return core()
+        val c = (try { hands.service?.applicationContext } catch (e: Exception) { null }) ?: return core()
         init(c)
         query(c, raw)?.let { return it }
         val before = snapshot(c)
@@ -57,7 +64,7 @@ object BlackBox {
                 try {
                     Thread.sleep(1100)
                     record(c, raw, r, before, snapshot(c))
-                } catch (_: Exception) { }
+                } catch (e: Exception) { /* the record is optional */ }
             }.start()
         }
         return r
@@ -72,8 +79,10 @@ object BlackBox {
             cm.registerTorchCallback(object : CameraManager.TorchCallback() {
                 override fun onTorchModeChanged(cameraId: String, enabled: Boolean) { torch[cameraId] = enabled }
             }, null)
-        } catch (_: Exception) { }
+        } catch (e: Exception) { /* no torch */ }
     }
+
+    // ------------------------------------------------------------------ snapshot, restore
 
     private fun snapshot(c: Context): Map<String, Int> {
         val m = LinkedHashMap<String, Int>()
@@ -84,23 +93,22 @@ object BlackBox {
             m["vol_alarm"] = am.getStreamVolume(AudioManager.STREAM_ALARM)
             m["vol_notif"] = am.getStreamVolume(AudioManager.STREAM_NOTIFICATION)
             m["ringer"] = am.ringerMode
-        } catch (_: Exception) { }
-        try { m["bright"] = Settings.System.getInt(c.contentResolver, Settings.System.SCREEN_BRIGHTNESS) } catch (_: Exception) { }
-        try { m["brightmode"] = Settings.System.getInt(c.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE) } catch (_: Exception) { }
-        try { m["rotate"] = Settings.System.getInt(c.contentResolver, Settings.System.ACCELEROMETER_ROTATION) } catch (_: Exception) { }
+        } catch (e: Exception) { /* skip */ }
+        try { m["bright"] = Settings.System.getInt(c.contentResolver, Settings.System.SCREEN_BRIGHTNESS) } catch (e: Exception) { /* skip */ }
+        try { m["brightmode"] = Settings.System.getInt(c.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE) } catch (e: Exception) { /* skip */ }
+        try { m["rotate"] = Settings.System.getInt(c.contentResolver, Settings.System.ACCELEROMETER_ROTATION) } catch (e: Exception) { /* skip */ }
         try {
             val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             m["dnd"] = nm.currentInterruptionFilter
-        } catch (_: Exception) { }
+        } catch (e: Exception) { /* skip */ }
         try {
             val w = c.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
             m["wifi"] = if (w.isWifiEnabled) 1 else 0
-        } catch (_: Exception) { }
+        } catch (e: Exception) { /* skip */ }
         try {
-            @Suppress("DEPRECATION")
             val b = BluetoothAdapter.getDefaultAdapter()
             if (b != null) m["bt"] = if (b.isEnabled) 1 else 0
-        } catch (_: Exception) { }
+        } catch (e: Exception) { /* skip */ }
         if (torch.isNotEmpty()) m["torch"] = if (torch.values.any { it }) 1 else 0
         return m
     }
@@ -137,7 +145,9 @@ object BlackBox {
             }
             else -> false
         }
-    } catch (_: Exception) { false }
+    } catch (e: Exception) { false }
+
+    // ------------------------------------------------------------------ the record
 
     private fun record(c: Context, said: String, reply: String, before: Map<String, Int>, after: Map<String, Int>) {
         val ch = ArrayList<Change>()
@@ -179,7 +189,7 @@ object BlackBox {
                     entries.add(Entry(o.optLong("t"), o.optString("s"), o.optString("r"), ch, o.optBoolean("u")))
                 }
             }
-        } catch (_: Exception) { }
+        } catch (e: Exception) { /* start with an empty record */ }
     }
 
     private fun save(c: Context) {
@@ -193,8 +203,10 @@ object BlackBox {
                 }
             }
             file(c).writeText(a.toString())
-        } catch (_: Exception) { }
+        } catch (e: Exception) { /* ignore */ }
     }
+
+    // ------------------------------------------------------------------ questions
 
     private fun query(c: Context, raw: String): String? {
         val t = Local.strip(raw.lowercase(Locale.ROOT))

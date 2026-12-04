@@ -3,7 +3,6 @@ package com.zyro.app
 import android.content.Context
 import android.content.Intent
 import android.graphics.Rect
-import android.os.Bundle
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -40,10 +39,7 @@ object Teach {
         if (!recording) return
         val pkg = e.packageName?.toString() ?: return
         if (pkg == "com.zyro.app" || Agent.BLOCKED_PKGS.any { pkg.startsWith(it) } || pkg == "com.android.systemui") return
-        if (SystemClock.elapsedRealtime() - startedAt > 5 * 60_000L) {
-            recording = false
-            return
-        }
+        if (SystemClock.elapsedRealtime() - startedAt > 5 * 60_000L) { recording = false; return }
         if (steps.size >= 80) return
         when (e.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
@@ -59,14 +55,9 @@ object Teach {
                 n.getBoundsInScreen(r)
                 val text = (n.text?.toString() ?: e.text?.joinToString(" ") ?: "").take(60)
                 steps.add(
-                    JSONObject()
-                        .put("k", "click")
-                        .put("pkg", pkg)
-                        .put("id", n.viewIdResourceName ?: "")
-                        .put("text", text)
-                        .put("desc", n.contentDescription?.toString()?.take(60) ?: "")
-                        .put("x", r.centerX())
-                        .put("y", r.centerY())
+                    JSONObject().put("k", "click").put("pkg", pkg).put("id", n.viewIdResourceName ?: "")
+                        .put("text", text).put("desc", n.contentDescription?.toString()?.take(60) ?: "")
+                        .put("x", r.centerX()).put("y", r.centerY())
                 )
             }
             AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> {
@@ -74,10 +65,9 @@ object Teach {
                 if (n.isPassword) return
                 val txt = e.text?.joinToString("") ?: return
                 val id = n.viewIdResourceName ?: ""
+                // typing is many events: keep only the last text of the same field
                 val prev = steps.lastOrNull()
-                if (prev != null && prev.optString("k") == "type" && prev.optString("id") == id) {
-                    steps.removeAt(steps.size - 1)
-                }
+                if (prev != null && prev.optString("k") == "type" && prev.optString("id") == id) steps.removeAt(steps.size - 1)
                 steps.add(JSONObject().put("k", "type").put("pkg", pkg).put("id", id).put("text", txt.take(300)))
             }
             AccessibilityEvent.TYPE_VIEW_SCROLLED -> {
@@ -94,21 +84,13 @@ object Teach {
         }
     }
 
-    private fun taught(): JSONObject = try {
-        JSONObject(Prefs.taught)
-    } catch (_: Exception) {
-        JSONObject()
-    }
+    private fun taught(): JSONObject = try { JSONObject(Prefs.taught) } catch (e: Exception) { JSONObject() }
 
     private fun save() {
         val r = taught()
-        val arr = JSONArray()
-        for (step in steps) arr.put(step)
-        r.put(name, arr)
-        while (r.length() > 20) {
-            val firstKey = r.keys().asSequence().firstOrNull() ?: break
-            r.remove(firstKey)
-        }
+        r.put(name, JSONArray(steps))
+        // keep at most 20 routines
+        while (r.length() > 20) r.remove(r.keys().next())
         Prefs.taught = r.toString()
     }
 
@@ -126,12 +108,11 @@ object Teach {
             return "रुक गया।"
         }
 
+        // start
         if (has(t, "seekho", "सीखो", "sikho", "teach mode", "सिखाता हूँ", "sikhata hoon", "sikhaata hoon", "seekhna shuru", "सीखना शुरू")) {
             if (hands.service == null) return "पहले Accessibility में Zyro चालू करो।"
-            var nm = raw.replace(
-                Regex("(?i)(zyro|ज़ायरो|जायरो|seekho|सीखो|sikho|सीख|teach mode|teach|सिखाता हूँ|sikhata hoon|sikhaata hoon|seekhna shuru|सीखना शुरू|ye|यह|ये|kaam|काम|ko|को|naam|नाम|se|से|karo|करो)"),
-                " "
-            ).replace(Regex("\\s+"), " ").trim().lowercase(Locale.ROOT)
+            var nm = raw.replace(Regex("(?i)(zyro|ज़ायरो|जायरो|seekho|सीखो|sikho|सीख|teach mode|teach|सिखाता हूँ|sikhata hoon|sikhaata hoon|seekhna shuru|सीखना शुरू|ye|यह|ये|kaam|काम|ko|को|naam|नाम|se|से|karo|करो)"), " ")
+                .replace(Regex("\\s+"), " ").trim().lowercase(Locale.ROOT)
             if (nm.isBlank()) nm = "kaam " + (taught().length() + 1)
             name = nm
             steps.clear()
@@ -142,39 +123,28 @@ object Teach {
             return "ठीक है, \"$nm\" सीखने के लिए तैयार हूँ। अब आप वह काम करके दिखाओ। हो जाए तो बोलना, सीखना बंद।"
         }
 
+        // list / delete
         if (has(t, "kya kya seekha", "क्या क्या सीखा", "seekhe hue", "सीखे हुए")) {
             val r = taught()
             if (has(t, "mita", "मिटा", "hatao", "हटाओ", "delete", "bhool", "भूल")) {
                 val hit = r.keys().asSequence().firstOrNull { t.contains(Local.strip(it)) }
-                return if (hit != null) {
-                    r.remove(hit)
-                    Prefs.taught = r.toString()
-                    "$hit भूल गया।"
-                } else {
-                    Prefs.taught = "{}"
-                    "सारे सीखे हुए काम मिटा दिए।"
-                }
+                return if (hit != null) { r.remove(hit); Prefs.taught = r.toString(); "$hit भूल गया।" } else { Prefs.taught = "{}"; "सारे सीखे हुए काम मिटा दिए।" }
             }
             return if (r.length() == 0) "अभी कुछ नहीं सीखा। बोलो: ज़ायरो सीखो, और नाम।" else "मुझे ये काम आते हैं: " + r.keys().asSequence().joinToString(", ")
         }
 
+        // run: "<name> chalao"
         if (has(t, "chalao", "चलाओ", "run", "dohrao", "दोहराओ", "karke dikhao", "करके दिखाओ", "kar do", "कर दो", "shuru karo", "शुरू करो")) {
             val r = taught()
             val hit = r.keys().asSequence().filter { t.contains(Local.strip(it)) }.maxByOrNull { it.length } ?: return null
             if (hands.service == null) return "पहले Accessibility में Zyro चालू करो।"
             if (replaying) return "मैं पहले से एक काम दोहरा रहा हूँ।"
-            val arr = r.optJSONArray(hit) ?: return "सीखा हुआ काम खाली है।"
+            val arr = r.getJSONArray(hit)
             replaying = true
             cancel = false
             Thread {
                 val a = Assistant.get(ctx)
-                val msg = try {
-                    replay(ctx, hands, arr)
-                } catch (_: Exception) {
-                    "बीच में दिक्कत आ गई।"
-                } finally {
-                    replaying = false
-                }
+                val msg = try { replay(ctx, hands, arr) } catch (e: Exception) { "बीच में दिक्कत आ गई।" } finally { replaying = false }
                 a.announce(msg)
             }.start()
             return ""
@@ -184,11 +154,7 @@ object Teach {
 
     // ---------------------------------------------------------------- replay
 
-    private fun root(hands: Hands): AccessibilityNodeInfo? = try {
-        hands.service?.rootInActiveWindow
-    } catch (_: Exception) {
-        null
-    }
+    private fun root(hands: Hands): AccessibilityNodeInfo? = try { hands.service?.rootInActiveWindow } catch (e: Exception) { null }
 
     private fun findNode(hands: Hands, s: JSONObject): AccessibilityNodeInfo? {
         val r = root(hands) ?: return null
@@ -200,22 +166,15 @@ object Teach {
         }
         val text = s.optString("text")
         val desc = s.optString("desc")
-        if (text.isBlank() && desc.isBlank()) return null
         var found: AccessibilityNodeInfo? = null
         fun walk(n: AccessibilityNodeInfo?, depth: Int) {
             if (n == null || found != null || depth > 30) return
             if (n.isVisibleToUser) {
                 val nt = n.text?.toString() ?: ""
                 val nd = n.contentDescription?.toString() ?: ""
-                if ((text.isNotBlank() && nt == text) || (desc.isNotBlank() && nd == desc)) {
-                    found = n
-                    return
-                }
+                if ((text.isNotBlank() && nt == text) || (desc.isNotBlank() && nd == desc)) { found = n; return }
             }
-            for (i in 0 until n.childCount) {
-                walk(n.getChild(i), depth + 1)
-                if (found != null) return
-            }
+            for (i in 0 until n.childCount) walk(n.getChild(i), depth + 1)
         }
         walk(r, 0)
         return found
@@ -236,7 +195,7 @@ object Teach {
         var done = 0
         for (i in 0 until arr.length()) {
             if (cancel) return "रोक दिया।"
-            val s = arr.optJSONObject(i) ?: continue
+            val s = arr.getJSONObject(i)
             val pkg = s.optString("pkg")
             if (Agent.BLOCKED_PKGS.any { pkg.startsWith(it) }) continue
             when (s.optString("k")) {
@@ -253,10 +212,7 @@ object Teach {
                     for (tries in 0 until 8) {
                         if (cancel) return "रोक दिया।"
                         val n = findNode(hands, s)
-                        if (n != null && clickNode(n)) {
-                            ok = true
-                            break
-                        }
+                        if (n != null && clickNode(n)) { ok = true; break }
                         Thread.sleep(500)
                     }
                     if (!ok) {
@@ -271,12 +227,9 @@ object Teach {
                     for (tries in 0 until 6) {
                         val n = findNode(hands, JSONObject().put("id", s.optString("id")))
                         if (n != null && !n.isPassword) {
-                            val args = Bundle()
+                            val args = android.os.Bundle()
                             args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, s.optString("text"))
-                            if (n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
-                                ok = true
-                                break
-                            }
+                            if (n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) { ok = true; break }
                         }
                         Thread.sleep(500)
                     }

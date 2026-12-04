@@ -18,32 +18,16 @@ class SmsFindReceiver : BroadcastReceiver() {
             Prefs.init(app)
             val code = Prefs.findCode.trim().lowercase(Locale.ROOT)
             if (code.length < 4) return
-            val msgs = Telephony.Sms.Intents.getMessagesFromIntent(i)
-            if (msgs.isNullOrEmpty()) return
-            val from = msgs.firstOrNull()?.originatingAddress?.trim().orEmpty()
+            val msgs = Telephony.Sms.Intents.getMessagesFromIntent(i) ?: return
+            val from = msgs.firstOrNull()?.originatingAddress ?: return
             val body = msgs.joinToString("") { it.messageBody ?: "" }.trim().lowercase(Locale.ROOT)
             when (body) {
-                "micro find $code" -> {
-                    if (from.isBlank()) return
-                    val intent = Intent(app, ListenService::class.java)
-                        .setAction(ListenService.ACTION_FIND)
-                        .putExtra("to", from)
-                    try {
-                        app.startForegroundService(intent)
-                    } catch (_: Exception) {
-                        app.startService(intent)
-                    }
-                }
-                "micro stop $code" -> {
-                    val intent = Intent(app, ListenService::class.java)
-                        .setAction(ListenService.ACTION_FIND_STOP)
-                    try {
-                        app.startService(intent)
-                    } catch (_: Exception) {
-                    }
-                }
+                "micro find $code" ->
+                    app.startForegroundService(Intent(app, ListenService::class.java).setAction(ListenService.ACTION_FIND).putExtra("to", from))
+                "micro stop $code" ->
+                    app.startService(Intent(app, ListenService::class.java).setAction(ListenService.ACTION_FIND_STOP))
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
             // never crash on an incoming SMS
         }
     }

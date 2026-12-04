@@ -11,10 +11,7 @@ import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
-import android.os.Handler
-import android.os.Looper
 import android.util.Base64
-import android.view.accessibility.AccessibilityNodeInfo
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -23,14 +20,8 @@ import okhttp3.WebSocketListener
 import okio.ByteString
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.URLEncoder
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Date
-import java.util.Locale
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
-import kotlin.math.sqrt
 
 /**
  * Live voice mode: a real streamed conversation with Gemini Live.
@@ -44,35 +35,25 @@ object Live {
 
     @Volatile var active = false
         private set
-
     @Volatile private var ws: WebSocket? = null
-
     @Volatile private var ready = false
-
     @Volatile private var gen = 0
     private var rec: AudioRecord? = null
     private var track: AudioTrack? = null
     private var aec: AcousticEchoCanceler? = null
     private var ns: NoiseSuppressor? = null
     private val playQ = LinkedBlockingQueue<ByteArray>()
-
     @Volatile private var lastPlay = 0L
-
     @Volatile private var lastActivity = 0L
     private var startedAt = 0L
     private var oldMode = AudioManager.MODE_NORMAL
     private var oldSpeaker = false
     private val outText = StringBuilder()
     private val inText = StringBuilder()
-
     @Volatile private var modelTry = 0
-
     @Volatile private var endAfterTurn = false
-
     @Volatile private var devFired = false
-
     @Volatile private var watchFired = false
-
     @Volatile private var sharing = false
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder().readTimeout(0, TimeUnit.MILLISECONDS).pingInterval(20, TimeUnit.SECONDS).build()
@@ -85,14 +66,14 @@ object Live {
     /** The speech recogniser writes things like "<!-- Silence -->" or "No speech." for quiet moments; they are not words. */
     private fun noise(t: String): String {
         val x = t.replace(Regex("<!--.*?-->|<no speech>|\\{pause\\}|<noise>|<silence>", RegexOption.IGNORE_CASE), "")
-        val bare = x.trim().trim('.', '!', '?').lowercase(Locale.ROOT)
+        val bare = x.trim().trim('.', '!', '?').lowercase()
         if (bare == "no speech" || bare == "silence" || bare == "no speech detected") return ""
         return x
     }
 
     /** True when the user is telling Zyro to stop what it is doing ("ruko", "isko band karo", "stop"). */
     private fun wantsStop(x: String): Boolean {
-        val l = x.lowercase(Locale.ROOT)
+        val l = x.lowercase()
         return listOf("ruko", "ruk ja", "rok do", "rok ", "stop", "cancel", "band kar", "band ", "chhod do", "बंद", "रुको", "रुक ", "रोक", "छोड़ दो").any { l.contains(it) }
     }
 
@@ -102,7 +83,7 @@ object Live {
         val ctx = appCtx ?: return null
         fun any(vararg w: String) = w.any { t.contains(s(it)) }
         if (any("live model", "लाइव मॉडल")) {
-            val m = Regex("""gemini[\w.\-]+""").find(raw.lowercase(Locale.ROOT))?.value
+            val m = Regex("""gemini[\w.\-]+""").find(raw.lowercase())?.value
             if (m != null) {
                 Prefs.liveModel = m
                 return "लाइव मॉडल बदलकर $m कर दिया।"
@@ -120,10 +101,7 @@ object Live {
         }
         if (any("live mode", "लाइव मोड", "live baat", "लाइव बात", "seedhi baat", "सीधी बात", "live chat", "लाइव चैट", "live conversation", "लाइव कन्वर्सेशन")) {
             if (any("band", "बंद", "stop", "khatam", "खत्म", "off")) {
-                return if (active) {
-                    stop()
-                    "लाइव मोड बंद।"
-                } else "लाइव मोड चालू ही नहीं है।"
+                return if (active) { stop(); "लाइव मोड बंद।" } else "लाइव मोड चालू ही नहीं है।"
             }
             return start(ctx, hands)
         }
@@ -162,23 +140,19 @@ object Live {
     // ---- screen co-pilot: the voice AI sees the phone screen, one picture a second
 
     private fun wantsStopWatch(x: String): Boolean {
-        val l = Local.strip(x.lowercase(Locale.ROOT))
+        val l = Local.strip(x.lowercase(java.util.Locale.ROOT))
         return listOf("screen dekhna band", "screen share band", "screen dekhna roko", "स्क्रीन देखना बंद", "स्क्रीन शेयर बंद", "स्क्रीन देखना रोको").any { l.contains(Local.strip(it)) }
     }
 
     private fun wantsWatch(x: String): Boolean {
         if (wantsStopWatch(x)) return false
-        val l = Local.strip(x.lowercase(Locale.ROOT))
+        val l = Local.strip(x.lowercase(java.util.Locale.ROOT))
         return listOf("meri screen dekh", "mera screen dekh", "screen dekh", "screen share", "screen par kya", "screen pe kya", "स्क्रीन देख", "स्क्रीन शेयर", "स्क्रीन पर क्या", "स्क्रीन पे क्या").any { l.contains(Local.strip(it)) }
     }
 
     private fun passwordOnScreen(): Boolean {
-        val root = (try {
-            hands?.service?.rootInActiveWindow
-        } catch (_: Exception) {
-            null
-        }) ?: return false
-        fun walk(n: AccessibilityNodeInfo, d: Int): Boolean {
+        val root = (try { hands?.service?.rootInActiveWindow } catch (e: Exception) { null }) ?: return false
+        fun walk(n: android.view.accessibility.AccessibilityNodeInfo, d: Int): Boolean {
             if (d > 25) return false
             if (n.isPassword) return true
             for (i in 0 until n.childCount) {
@@ -206,11 +180,7 @@ object Live {
                         val b = Vision.grab()
                         if (b != null) {
                             val msg = JSONObject().put("realtimeInput", JSONObject().put("video", JSONObject().put("data", b).put("mimeType", "image/jpeg")))
-                            try {
-                                ws?.send(msg.toString())
-                            } catch (_: Exception) {
-                                break
-                            }
+                            try { ws?.send(msg.toString()) } catch (e: Exception) { break }
                         }
                     }
                     Thread.sleep(1000)
@@ -226,16 +196,9 @@ object Live {
         val c = appCtx ?: return
         val h = hands ?: return
         Thread {
-            val msg = try {
-                Dev.handle(c, h, Local.strip(raw.lowercase(Locale.ROOT)), raw)
-            } catch (e: Exception) {
-                "अपग्रेड शुरू नहीं हो पाया: ${e.message}"
-            }
+            val msg = try { Dev.handle(c, h, Local.strip(raw.lowercase(java.util.Locale.ROOT)), raw) } catch (e: Exception) { "अपग्रेड शुरू नहीं हो पाया: ${e.message}" }
             stop()
-            if (!msg.isNullOrBlank()) try {
-                Assistant.get(c).announce(msg)
-            } catch (_: Exception) {
-            }
+            if (!msg.isNullOrBlank()) try { Assistant.get(c).announce(msg) } catch (e: Exception) { }
         }.start()
     }
 
@@ -244,18 +207,10 @@ object Live {
         active = false
         ready = false
         gen++
-        try {
-            ws?.close(1000, "bye")
-        } catch (_: Exception) {
-        }
+        try { ws?.close(1000, "bye") } catch (e: Exception) {}
         ws = null
         releaseAudio()
-        Thread {
-            try {
-                Memory.learn(true)
-            } catch (_: Exception) {
-            }
-        }.start()
+        Thread { try { Memory.learn(true) } catch (e: Exception) {} }.start()
         val c = appCtx ?: return
         Assistant.get(c).setLive(false)
         if (!restarting) Assistant.get(c).note("${Prefs.friendName}: (लाइव मोड बंद)")
@@ -269,14 +224,13 @@ object Live {
         if (!active || restarting) return
         restarting = true
         stop()
-        Handler(Looper.getMainLooper()).postDelayed({
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
             restarting = false
             start(c, h, 0L)
         }, 800)
     }
 
     @Volatile private var noCompress = false
-
     @Volatile private var restarting = false
     private val reconnects = ArrayList<Long>()
 
@@ -287,7 +241,6 @@ object Live {
         reconnects.add(now)
         return true
     }
-
     @Volatile private var plain = false
 
     private fun models(): List<String> = listOf(Prefs.liveModel, "gemini-3.1-flash-live-preview").distinct()
@@ -301,7 +254,7 @@ object Live {
         }
         val proxy = Prefs.liveProxy.trim()
         val url = if (proxy.isNotEmpty()) {
-            proxy + (if (proxy.contains("?")) "&" else "?") + "token=" + URLEncoder.encode(Prefs.liveToken, "UTF-8")
+            proxy + (if (proxy.contains("?")) "&" else "?") + "token=" + java.net.URLEncoder.encode(Prefs.liveToken, "UTF-8")
         } else {
             "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=" + Prefs.geminiKey
         }
@@ -322,10 +275,7 @@ object Live {
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 if (my != gen || !active) return
-                try {
-                    appCtx?.let { Assistant.get(it).note("⚙ live closed: $code ${reason.take(80)} (ready=$ready)") }
-                } catch (_: Exception) {
-                }
+                try { appCtx?.let { Assistant.get(it).note("⚙ live closed: $code ${reason.take(80)} (ready=$ready)") } } catch (e: Exception) { }
                 if (!ready && !noCompress) {
                     noCompress = true
                     openSocket(my)
@@ -346,10 +296,7 @@ object Live {
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 if (my != gen || !active) return
-                try {
-                    appCtx?.let { Assistant.get(it).note("⚙ live failure: ${t.message?.take(80)} (ready=$ready)") }
-                } catch (_: Exception) {
-                }
+                try { appCtx?.let { Assistant.get(it).note("⚙ live failure: ${t.message?.take(80)} (ready=$ready)") } } catch (e: Exception) { }
                 if (!ready && !noCompress) {
                     noCompress = true
                     openSocket(my)
@@ -372,30 +319,11 @@ object Live {
     fun say(text: String): Boolean {
         val s = ws ?: return false
         if (!active || !ready || text.isBlank()) return false
-        val msg = JSONObject().put(
-            "clientContent",
-            JSONObject()
-                .put(
-                    "turns",
-                    JSONArray().put(
-                        JSONObject().put("role", "user").put(
-                            "parts",
-                            JSONArray().put(
-                                JSONObject().put(
-                                    "text",
-                                    "[System notice: tell the user this now in one short natural sentence, in your own words, no tool call] $text"
-                                )
-                            )
-                        )
-                    )
-                )
-                .put("turnComplete", true)
-        )
-        return try {
-            s.send(msg.toString())
-        } catch (_: Exception) {
-            false
-        }
+        val msg = JSONObject().put("clientContent", JSONObject()
+            .put("turns", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text",
+                "[System notice: tell the user this now in one short natural sentence, in your own words, no tool call] $text")))))
+            .put("turnComplete", true))
+        return try { s.send(msg.toString()) } catch (e: Exception) { false }
     }
 
     private fun fail(msg: String) {
@@ -424,17 +352,10 @@ object Live {
         persona.append("Speak like a real person with real feelings, not like a machine. Follow the user's mood in your voice: bright and quick for good news, soft and slower when they sound low or tired, playful when they joke, calm and clear for warnings. ")
         persona.append("Sound spoken, not written: short sentences, natural rhythm, the odd 'hmm', 'acha', 'arre wah' or a small laugh when it fits, but never every sentence and never the same opener twice in a row. Never read out lists, symbols or links; say things the way a friend would. ")
         run {
-            val now = Calendar.getInstance()
-            val h = now.get(Calendar.HOUR_OF_DAY)
-            val part = when {
-                h < 5 -> "late night"
-                h < 12 -> "morning"
-                h < 16 -> "afternoon"
-                h < 20 -> "evening"
-                else -> "night"
-            }
-            persona.append("Right now it is ").append(part).append(" (")
-                .append(String.format(Locale.US, "%02d:%02d", h, now.get(Calendar.MINUTE))).append("). Let that colour your tone naturally: lighter in the morning, calmer and quieter late at night, and a gentle 'itni raat ho gayi' only if it truly fits. Never announce the time unless asked. ")
+            val now = java.util.Calendar.getInstance()
+            val h = now.get(java.util.Calendar.HOUR_OF_DAY)
+            val part = when { h < 5 -> "late night"; h < 12 -> "morning"; h < 16 -> "afternoon"; h < 20 -> "evening"; else -> "night" }
+            persona.append("Right now it is ").append(part).append(" (").append(String.format("%02d:%02d", h, now.get(java.util.Calendar.MINUTE))).append("). Let that colour your tone naturally: lighter in the morning, calmer and quieter late at night, and a gentle 'itni raat ho gayi' only if it truly fits. Never announce the time unless asked. ")
         }
         persona.append("Be a real presence, not a customer-care bot. Never say stock lines like 'Bataiye, kya madad karoon?', 'Main aapki kya sahayata kar sakta hoon' or 'Kya aur kuch?'; react to what was actually said instead, like 'haan bolo', 'hmm, sunao', 'arre wah'. Do not say 'sir' in every sentence; use it rarely, when it adds warmth. Match the length of the user's message: a short remark gets a short reply, a long story gets a thoughtful one. ")
         persona.append("When the user shares something personal, tired, stressed or proud, respond to the feeling first in a few real words, then the task. Remember what he told you earlier and bring it back when it fits, the way a friend does ('kal tum bol rahe the ki...'), without making a show of it. If you get something wrong, own it lightly and simply ('arre sorry, meri galti') and fix it. Do not over-apologise and do not lecture. ")
@@ -446,7 +367,7 @@ object Live {
         persona.append("Pay attention to the time and the user's state: late at night or when he sounds sleepy keep it gentle and brief; in the morning be fresh. If he told you earlier in this chat that something was bothering him, remember it and ask about it kindly later. Do not repeat what he just said back to him. ")
         persona.append("Never say you are an AI model unless asked, and never use stock phrases like 'As an AI' or 'I'm here to help'. ")
         persona.append(Soul.block())
-        persona.append("Now: ").append(SimpleDateFormat("EEEE d MMMM yyyy, h:mm a", Locale.ENGLISH).format(Date())).append(" (India). ")
+        persona.append("Now: ").append(java.text.SimpleDateFormat("EEEE d MMMM yyyy, h:mm a", java.util.Locale.ENGLISH).format(java.util.Date())).append(" (India). ")
         if (Prefs.userName.isNotBlank()) persona.append("The user's name is ").append(Prefs.userName).append(". ")
         try {
             val fa = JSONArray(Prefs.userFacts)
@@ -454,11 +375,10 @@ object Live {
                 persona.append("Things the user asked you to remember: ")
                 for (i in maxOf(0, fa.length() - 25) until fa.length()) persona.append(fa.getJSONObject(i).optString("t")).append("; ")
             }
-        } catch (_: Exception) {
-        }
+        } catch (e: Exception) {}
         try {
             val seen = HashSet<String>()
-            val mf = Memory.facts().takeLast(30).filter { seen.add(it.lowercase(Locale.ROOT)) }
+            val mf = Memory.facts().takeLast(30).filter { seen.add(it.lowercase()) }
             if (mf.isNotEmpty()) {
                 persona.append("What you have learned about the user over time: ")
                 persona.append(Mind.grouped(mf.map { it.take(160) }).replace("\n", " ")).append(" ")
@@ -468,8 +388,7 @@ object Live {
                 persona.append("Last things you two talked about (continue naturally, do not recite): ")
                 hist.forEach { (r, t) -> persona.append(if (r == "assistant") "You: " else "User: ").append(t.take(140)).append(" | ") }
             }
-        } catch (_: Exception) {
-        }
+        } catch (e: Exception) {}
         persona.append("For facts that change (news, prices, scores, weather, people, products) call search_web instead of guessing. To see what is on the phone screen call read_screen. When the user says remember something, call remember. ")
         Smart.persona?.let { persona.append("Speaking style: ").append(it).append(" ") }
         persona.append("The user speaks Hindi, English and Hinglish mixed, and calls you Zyro. Typical words: Instagram, YouTube, WhatsApp, reels, post, like, comment, open karo, band karo, ruko. If what you heard sounds like another language or like noise, say \"Dobara bolna?\" instead of guessing. Never answer in Spanish or any language the user did not use. ")
@@ -483,40 +402,30 @@ object Live {
             .put(JSONObject().put("name", "read_screen").put("description", "Read what is currently on the phone screen."))
             .put(decl("remember", "Save a fact about the user for the future.", "fact", "The fact, one short sentence"))
             .put(JSONObject().put("name", "end_live").put("description", "End the live voice conversation."))
-        return JSONObject().put(
-            "setup",
-            JSONObject()
-                .put("model", "models/$model")
-                .put("generationConfig", JSONObject().put("responseModalities", JSONArray().put("AUDIO")).also { g ->
-                    if (!plain) g.put("speechConfig", JSONObject().put("voiceConfig", JSONObject().put("prebuiltVoiceConfig", JSONObject().put("voiceName", Prefs.liveVoice))))
-                })
-                .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", persona.toString()))))
-                .put("tools", JSONArray().put(JSONObject().put("functionDeclarations", fn)))
-                .put("inputAudioTranscription", JSONObject())
-                .put("outputAudioTranscription", JSONObject())
-                .also { s ->
-                    if (!noCompress) s.put("contextWindowCompression", JSONObject().put("slidingWindow", JSONObject()))
-                }
-        )
+        return JSONObject().put("setup", JSONObject()
+            .put("model", "models/$model")
+            .put("generationConfig", JSONObject().put("responseModalities", JSONArray().put("AUDIO")).also { g ->
+                if (!plain) g.put("speechConfig", JSONObject().put("voiceConfig", JSONObject().put("prebuiltVoiceConfig", JSONObject().put("voiceName", Prefs.liveVoice))))
+            })
+            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", persona.toString()))))
+            .put("tools", JSONArray().put(JSONObject().put("functionDeclarations", fn)))
+            .put("inputAudioTranscription", JSONObject())
+            .put("outputAudioTranscription", JSONObject())
+            .also { s ->
+                if (!noCompress) s.put("contextWindowCompression", JSONObject().put("slidingWindow", JSONObject()))
+            })
     }
 
     private fun decl(name: String, desc: String, param: String, pdesc: String): JSONObject =
-        JSONObject().put("name", name).put("description", desc).put(
-            "parameters",
-            JSONObject()
-                .put("type", "OBJECT")
-                .put("properties", JSONObject().put(param, JSONObject().put("type", "STRING").put("description", pdesc)))
-                .put("required", JSONArray().put(param))
-        )
+        JSONObject().put("name", name).put("description", desc).put("parameters", JSONObject()
+            .put("type", "OBJECT")
+            .put("properties", JSONObject().put(param, JSONObject().put("type", "STRING").put("description", pdesc)))
+            .put("required", JSONArray().put(param)))
 
     // ------------------------------------------------------------------ incoming
 
     private fun onServer(my: Int, socket: WebSocket, text: String) {
-        val j = try {
-            JSONObject(text)
-        } catch (_: Exception) {
-            return
-        }
+        val j = try { JSONObject(text) } catch (e: Exception) { return }
         if (j.has("setupComplete")) {
             ready = true
             startAudio(my, socket)
@@ -525,12 +434,7 @@ object Live {
         j.optJSONObject("serverContent")?.let { sc ->
             if (sc.optBoolean("interrupted", false)) {
                 playQ.clear()
-                try {
-                    track?.pause()
-                    track?.flush()
-                    track?.play()
-                } catch (_: Exception) {
-                }
+                try { track?.pause(); track?.flush(); track?.play() } catch (e: Exception) {}
             }
             sc.optJSONObject("modelTurn")?.optJSONArray("parts")?.let { ps ->
                 for (i in 0 until ps.length()) {
@@ -541,28 +445,8 @@ object Live {
                     }
                 }
             }
-            sc.optJSONObject("inputTranscription")?.optString("text")?.let { x0 ->
-                val it = noise(x0)
-                if (it.isNotEmpty()) {
-                    inText.append(it)
-                    lastActivity = System.currentTimeMillis()
-                    if (Agent.running && wantsStop(inText.toString())) Agent.cancel()
-                    if (!devFired && Dev.matches(inText.toString())) {
-                        devFired = true
-                        startDev(inText.toString())
-                    }
-                    if (!watchFired && wantsWatch(inText.toString())) {
-                        watchFired = true
-                        val r = shareScreen(120)
-                        appCtx?.let { c -> Assistant.get(c).note("👁 $r") }
-                    }
-                    if (sharing && wantsStopWatch(inText.toString())) sharing = false
-                }
-            }
-            sc.optJSONObject("outputTranscription")?.optString("text")?.let { x0 ->
-                val it = noise(x0)
-                if (it.isNotEmpty()) outText.append(it)
-            }
+            sc.optJSONObject("inputTranscription")?.optString("text")?.let { x0 -> val it = noise(x0); if (it.isNotEmpty()) { inText.append(it); lastActivity = System.currentTimeMillis(); if (Agent.running && wantsStop(inText.toString())) Agent.cancel(); if (!devFired && Dev.matches(inText.toString())) { devFired = true; startDev(inText.toString()) }; if (!watchFired && wantsWatch(inText.toString())) { watchFired = true; val r = shareScreen(120); appCtx?.let { c -> Assistant.get(c).note("👁 $r") } }; if (sharing && wantsStopWatch(inText.toString())) sharing = false } }
+            sc.optJSONObject("outputTranscription")?.optString("text")?.let { x0 -> val it = noise(x0); if (it.isNotEmpty()) outText.append(it) }
             if (sc.optBoolean("turnComplete", false)) {
                 val c = appCtx
                 if (c != null) {
@@ -571,14 +455,7 @@ object Live {
                     if (u.isNotEmpty()) Assistant.get(c).note("You: $u")
                     if (m.isNotEmpty()) Assistant.get(c).note("${Prefs.friendName}: $m")
                     if (u.length > 3 && m.isNotEmpty()) {
-                        Thread {
-                            try {
-                                Soul.observe(u)
-                                Memory.addTurn(u, m)
-                                Memory.learn()
-                            } catch (_: Exception) {
-                            }
-                        }.start()
+                        Thread { try { Soul.observe(u); Memory.addTurn(u, m); Memory.learn() } catch (e: Exception) {} }.start()
                     }
                 }
                 inText.setLength(0)
@@ -611,9 +488,8 @@ object Live {
             when (name) {
                 "phone_command" -> {
                     val cmd = args.optString("command")
-                    if (!VoicePrint.allowed() && !Local.strip(cmd).let { it.contains("voice") || it.contains(Local.strip("आवाज़")) }) {
-                        "BLOCKED: the voice did not match the owner. Do not do it. Say in one short friendly line that this does not sound like the owner's voice, so you will not do it."
-                    } else if (h == null || cmd.isBlank()) "no command"
+                    if (!VoicePrint.allowed() && !Local.strip(cmd).let { it.contains("voice") || it.contains(Local.strip("आवाज़")) }) "BLOCKED: the voice did not match the owner. Do not do it. Say in one short friendly line that this does not sound like the owner's voice, so you will not do it."
+                    else if (h == null || cmd.isBlank()) "no command"
                     else {
                         val r = Extras.chain(h, cmd) { Brain.reply(h, it, it.split(Regex("\\s+")), it) } ?: Local.handle(h, cmd)
                         when {
@@ -626,16 +502,13 @@ object Live {
                 "agent_task" -> {
                     val c = appCtx
                     val task = args.optString("task")
-                    if (!VoicePrint.allowed()) {
-                        "BLOCKED: the voice did not match the owner. Do not do it. Say in one short friendly line that this does not sound like the owner's voice, so you will not do it."
-                    } else if (inText.toString().trim().let { it.isNotEmpty() && it.split(Regex("\\s+")).size < 3 }) {
-                        "BLOCKED: the user only said a few words (a greeting, your name or something mis-heard), not a job. Do not start any task. Stay quiet or ask once what they want."
-                    } else if (h == null || c == null || task.isBlank()) "no task"
+                    if (!VoicePrint.allowed()) "BLOCKED: the voice did not match the owner. Do not do it. Say in one short friendly line that this does not sound like the owner's voice, so you will not do it."
+                    else if (inText.toString().trim().let { it.isNotEmpty() && it.split(Regex("\\s+")).size < 3 }) "BLOCKED: the user only said a few words (a greeting, your name or something mis-heard), not a job. Do not start any task. Stay quiet or ask once what they want."
+                    else if (h == null || c == null || task.isBlank()) "no task"
                     else {
                         val r = Agent.start(c, h, task)
-                        if (Agent.running) {
-                            "STARTED. The agent is now working on the whole job in the background. Nothing is done yet: never say that anything started, finished or downloaded. Do NOT speak and do NOT call any tool for this job. Stay completely silent until a [System notice] tells you the result."
-                        } else r
+                        if (Agent.running) "STARTED. The agent is now working on the whole job in the background. Nothing is done yet: never say that anything started, finished or downloaded. Do NOT speak and do NOT call any tool for this job. Stay completely silent until a [System notice] tells you the result."
+                        else r
                     }
                 }
                 "search_web" -> {
@@ -648,27 +521,17 @@ object Live {
                 "remember" -> {
                     val f = args.optString("fact")
                     if (f.isBlank()) "nothing to remember" else {
-                        val arr = try {
-                            JSONArray(Prefs.userFacts)
-                        } catch (_: Exception) {
-                            JSONArray()
-                        }
+                        val arr = try { JSONArray(Prefs.userFacts) } catch (e: Exception) { JSONArray() }
                         arr.put(JSONObject().put("t", f).put("ts", System.currentTimeMillis()))
                         val keep = JSONArray()
                         for (i in maxOf(0, arr.length() - 100) until arr.length()) keep.put(arr.get(i))
                         Prefs.userFacts = keep.toString()
-                        try {
-                            Memory.addFact(f)
-                        } catch (_: Exception) {
-                        }
+                        try { Memory.addFact(f) } catch (e: Exception) {}
                         "saved"
                     }
                 }
                 "watch_screen" -> shareScreen(120)
-                "stop_agent" -> if (Agent.running) {
-                    Agent.cancel()
-                    "stopped"
-                } else "no agent is running"
+                "stop_agent" -> if (Agent.running) { Agent.cancel(); "stopped" } else "no agent is running"
                 "end_live" -> {
                     endAfterTurn = true
                     "ok, ending after your goodbye"
@@ -679,17 +542,9 @@ object Live {
             "tool error: ${e.message}"
         }
         if (my != gen) return
-        val resp = JSONObject().put(
-            "toolResponse",
-            JSONObject().put(
-                "functionResponses",
-                JSONArray().put(JSONObject().put("id", id).put("name", name).put("response", JSONObject().put("result", result.take(800))))
-            )
-        )
-        try {
-            socket.send(resp.toString())
-        } catch (_: Exception) {
-        }
+        val resp = JSONObject().put("toolResponse", JSONObject().put("functionResponses", JSONArray().put(
+            JSONObject().put("id", id).put("name", name).put("response", JSONObject().put("result", result.take(800))))))
+        try { socket.send(resp.toString()) } catch (e: Exception) {}
     }
 
     // ------------------------------------------------------------------ audio
@@ -699,48 +554,30 @@ object Live {
         try {
             val am = c.getSystemService(Context.AUDIO_SERVICE) as AudioManager
             oldMode = am.mode
-            @Suppress("DEPRECATION")
             oldSpeaker = am.isSpeakerphoneOn
-            @Suppress("DEPRECATION")
             am.mode = AudioManager.MODE_IN_COMMUNICATION
-            @Suppress("DEPRECATION")
             am.isSpeakerphoneOn = true
 
             val inRate = 16000
             val minIn = AudioRecord.getMinBufferSize(inRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-            val r = AudioRecord(
-                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
-                inRate,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-                maxOf(minIn * 2, 8192)
-            )
+            val r = AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, inRate, AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT, maxOf(minIn * 2, 8192))
             if (r.state != AudioRecord.STATE_INITIALIZED) {
                 fail("माइक चालू नहीं हो पाया। शायद कोई और ऐप उसे इस्तेमाल कर रहा है।")
                 return
             }
             rec = r
             val hasAec = AcousticEchoCanceler.isAvailable()
-            try {
-                if (hasAec) aec = AcousticEchoCanceler.create(r.audioSessionId)?.also { it.enabled = true }
-            } catch (_: Exception) {
-            }
-            try {
-                if (NoiseSuppressor.isAvailable()) ns = NoiseSuppressor.create(r.audioSessionId)?.also { it.enabled = true }
-            } catch (_: Exception) {
-            }
+            try { if (hasAec) aec = AcousticEchoCanceler.create(r.audioSessionId)?.also { it.enabled = true } } catch (e: Exception) {}
+            try { if (NoiseSuppressor.isAvailable()) ns = NoiseSuppressor.create(r.audioSessionId)?.also { it.enabled = true } } catch (e: Exception) {}
 
             val outRate = 24000
             val minOut = AudioTrack.getMinBufferSize(outRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
             val t = AudioTrack.Builder()
-                .setAudioAttributes(
-                    AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
-                )
-                .setAudioFormat(
-                    AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(outRate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build()
-                )
+                .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(outRate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
                 .setBufferSizeInBytes(maxOf(minOut * 4, 16384))
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
@@ -758,24 +595,11 @@ object Live {
                     if (System.currentTimeMillis() - lastPlay > 400) appCtx?.let { Assistant.get(it).liveLevel(rms(buf, n) / 4500f, OrbView.LISTEN) }
                     val playing = playQ.isNotEmpty() || System.currentTimeMillis() - lastPlay < (if (hasAec) 800 else 600)
                     if (playing && rms(buf, n) < (if (hasAec) 6500 else 99999)) continue
-                    try {
-                        VoicePrint.feed(buf, n, vpCarry)
-                    } catch (_: Exception) {
-                    }
-                    val msg = JSONObject().put(
-                        "realtimeInput",
-                        JSONObject().put(
-                            "audio",
-                            JSONObject()
-                                .put("data", Base64.encodeToString(buf, 0, n, Base64.NO_WRAP))
-                                .put("mimeType", "audio/pcm;rate=16000")
-                        )
-                    )
-                    try {
-                        socket.send(msg.toString())
-                    } catch (_: Exception) {
-                        break
-                    }
+                    try { VoicePrint.feed(buf, n, vpCarry) } catch (e: Exception) { }
+                    val msg = JSONObject().put("realtimeInput", JSONObject().put("audio", JSONObject()
+                        .put("data", Base64.encodeToString(buf, 0, n, Base64.NO_WRAP))
+                        .put("mimeType", "audio/pcm;rate=16000")))
+                    try { socket.send(msg.toString()) } catch (e: Exception) { break }
                 }
             }.start()
 
@@ -785,11 +609,7 @@ object Live {
                     val chunk = playQ.poll(200, TimeUnit.MILLISECONDS) ?: continue
                     lastPlay = System.currentTimeMillis()
                     appCtx?.let { Assistant.get(it).liveLevel(rms(chunk, chunk.size) / 6000f, OrbView.SPEAK) }
-                    try {
-                        t.write(chunk, 0, chunk.size)
-                    } catch (_: Exception) {
-                        break
-                    }
+                    try { t.write(chunk, 0, chunk.size) } catch (e: Exception) { break }
                     lastPlay = System.currentTimeMillis()
                 }
             }.start()
@@ -828,47 +648,26 @@ object Live {
             sum += s.toDouble() * s
             i += 2
         }
-        return if (cnt == 0) 0f else sqrt(sum / cnt).toFloat()
+        return if (cnt == 0) 0f else Math.sqrt(sum / cnt).toFloat()
     }
 
     private fun releaseAudio() {
-        try {
-            rec?.stop()
-        } catch (_: Exception) {
-        }
-        try {
-            rec?.release()
-        } catch (_: Exception) {
-        }
+        try { rec?.stop() } catch (e: Exception) {}
+        try { rec?.release() } catch (e: Exception) {}
         rec = null
-        try {
-            aec?.release()
-        } catch (_: Exception) {
-        }
-        try {
-            ns?.release()
-        } catch (_: Exception) {
-        }
+        try { aec?.release() } catch (e: Exception) {}
+        try { ns?.release() } catch (e: Exception) {}
         aec = null
         ns = null
-        try {
-            track?.stop()
-        } catch (_: Exception) {
-        }
-        try {
-            track?.release()
-        } catch (_: Exception) {
-        }
+        try { track?.stop() } catch (e: Exception) {}
+        try { track?.release() } catch (e: Exception) {}
         track = null
         playQ.clear()
         val c = appCtx ?: return
         try {
             val am = c.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-            @Suppress("DEPRECATION")
             am.isSpeakerphoneOn = oldSpeaker
-            @Suppress("DEPRECATION")
             am.mode = oldMode
-        } catch (_: Exception) {
-        }
+        } catch (e: Exception) {}
     }
 }

@@ -10,11 +10,10 @@ import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
-import android.view.HapticFeedbackConstants
-import android.view.MotionEvent
 import android.view.View
+import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.exp
+import kotlin.math.cos
 import kotlin.math.sin
 
 /** Shared permission request for the home screen and the settings page. */
@@ -54,6 +53,7 @@ class IconView(context: Context, private val kind: Int, private val isOn: () -> 
         const val LIVE = 1
         const val POWER = 2
         const val BACK = 3
+        private val BLUE = Color.rgb(47, 140, 255)
         private val ICE = Color.rgb(223, 250, 255)
     }
 
@@ -67,10 +67,7 @@ class IconView(context: Context, private val kind: Int, private val isOn: () -> 
         strokeJoin = Paint.Join.ROUND
         color = ICE
     }
-    private val solid = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-        color = ICE
-    }
+    private val solid = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = ICE }
     private val path = Path()
     private val box = RectF()
     private var t = 0f
@@ -84,21 +81,10 @@ class IconView(context: Context, private val kind: Int, private val isOn: () -> 
         isFocusable = true
     }
 
-    override fun onTouchEvent(e: MotionEvent): Boolean {
+    override fun onTouchEvent(e: android.view.MotionEvent): Boolean {
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                pressedAmt = 1f
-                ripple = 0f
-                try {
-                    performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                } catch (_: Exception) {
-                }
-                invalidate()
-            }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                pressedAmt = 0f
-                invalidate()
-            }
+            android.view.MotionEvent.ACTION_DOWN -> { pressedAmt = 1f; ripple = 0f; try { performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY) } catch (x: Exception) { }; invalidate() }
+            android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> { pressedAmt = 0f; invalidate() }
         }
         return super.onTouchEvent(e)
     }
@@ -108,6 +94,7 @@ class IconView(context: Context, private val kind: Int, private val isOn: () -> 
         val h = height.toFloat()
         val cx = w / 2f
         val cy = h / 2f
+        // the same size as the design preview: the circle fills the whole 48 dp / 96 dp button
         val r = minOf(w, h) / 2f - 1.5f * d
 
         val now = System.nanoTime()
@@ -115,12 +102,14 @@ class IconView(context: Context, private val kind: Int, private val isOn: () -> 
         last = now
         t += dt
         val on = isOn()
-        lit += ((if (on) 1f else 0f) - lit) * (1f - exp((-dt * 8f).toDouble()).toFloat())
+        lit += ((if (on) 1f else 0f) - lit) * (1f - Math.exp((-dt * 8f).toDouble()).toFloat())
 
+        // the whole button dips slightly while pressed
         c.save()
         val sc = 1f - 0.07f * pressedAmt
         c.scale(sc, sc, cx, cy)
 
+        // tap ripple: a ring that leaves the button
         if (ripple < 1f) {
             ripple = minOf(1f, ripple + dt / 0.55f)
             ring.strokeWidth = (3f * (1f - ripple) + 0.8f) * d
@@ -128,6 +117,7 @@ class IconView(context: Context, private val kind: Int, private val isOn: () -> 
             c.drawCircle(cx, cy, r * (1f + ripple * 0.75f), ring)
         }
 
+        // soft outer glow when active
         if (lit > 0.02f) {
             val pulse = 0.85f + 0.15f * sin(t * 3.2f)
             glow.shader = RadialGradient(
@@ -138,8 +128,10 @@ class IconView(context: Context, private val kind: Int, private val isOn: () -> 
             c.drawCircle(cx, cy, r * 1.55f, glow)
         }
 
+        // glass disc
         val boost = (60 * lit).toInt() + (40 * pressedAmt).toInt()
         if (kind == GEAR) {
+            // flat tinted glass, like the preview
             fill.shader = null
             fill.color = Color.argb(31 + boost, 40, 160, 200)
         } else {
@@ -154,6 +146,7 @@ class IconView(context: Context, private val kind: Int, private val isOn: () -> 
         ring.color = Color.argb((if (kind == GEAR) 153 else 204) + (50 * lit).toInt().coerceAtMost(50), 90, 220, 255)
         c.drawCircle(cx, cy, r, ring)
 
+        // a bright spark circles the rim while active
         if (lit > 0.02f) {
             ring.strokeWidth = 2.6f * d
             ring.strokeCap = Paint.Cap.ROUND
@@ -166,10 +159,11 @@ class IconView(context: Context, private val kind: Int, private val isOn: () -> 
             ring.strokeCap = Paint.Cap.BUTT
         }
 
+        // icon
         val s = r * 0.46f
         ink.strokeWidth = maxOf(2f, r * 0.085f)
-        val gu = r / 24f
-        val lu = r / 48f
+        val gu = r / 24f  // gear: the preview's 24 unit icon inside the 48 dp circle
+        val lu = r / 48f  // live bars: the preview's dp sizes inside the 96 dp circle
         ink.color = if (on) Color.WHITE else ICE
         solid.color = ink.color
         when (kind) {
@@ -189,11 +183,11 @@ class IconView(context: Context, private val kind: Int, private val isOn: () -> 
                 c.restore()
             }
             LIVE -> {
-                val hs = floatArrayOf(10f, 18f, 25f, 18f, 10f)
+                val hs = floatArrayOf(10f, 18f, 25f, 18f, 10f)  // half heights of the preview's 20, 36, 50, 36, 20 dp bars
                 ink.strokeWidth = 5f * lu
                 for (i in 0 until 5) {
                     val wob = if (on) 0.55f + 0.45f * abs(sin(t * (3.1f + i * 0.9f) + i)) else 1f
-                    val hh = (hs[i] * lu - 2.5f * lu) * wob
+                    val hh = (hs[i] * lu - 2.5f * lu) * wob  // round caps add the rest
                     val x = cx + (i - 2) * 11f * lu
                     c.drawLine(x, cy - hh, x, cy + hh, ink)
                 }
@@ -212,6 +206,7 @@ class IconView(context: Context, private val kind: Int, private val isOn: () -> 
             }
         }
         c.restore()
+        // keep animating (cheap: only a few small views)
         if (on || lit > 0.02f || ripple < 1f) postInvalidateOnAnimation()
     }
 }

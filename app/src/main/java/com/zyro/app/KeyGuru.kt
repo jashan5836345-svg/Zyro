@@ -27,7 +27,7 @@ object KeyGuru {
         return try {
             ctx.startActivity(Intent(ctx, KeyGuruActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             "ठीक है, key गाइड खोल रहा हूँ। ऊपर वाला बटन दबाओ, key कॉपी करो, फिर पेस्ट बटन दबाओ। मैं खुद जाँच कर लूँगा।"
-        } catch (_: Exception) {
+        } catch (e: Exception) {
             "गाइड नहीं खुल पाई। Settings में 'Key कैसे बनाएँ' बटन दबाओ।"
         }
     }
@@ -49,15 +49,7 @@ class KeyGuruActivity : Activity() {
         val BAD = Color.rgb(255, 120, 110)
     }
 
-    private class Prov(
-        val id: Int,
-        val name: String,
-        val why: String,
-        val url: String,
-        val steps: String,
-        val prefix: String,
-        val speak: String
-    )
+    private class Prov(val id: Int, val name: String, val why: String, val url: String, val steps: String, val prefix: String, val speak: String)
 
     private val provs = listOf(
         Prov(
@@ -126,6 +118,7 @@ class KeyGuruActivity : Activity() {
         box.addView(button("कॉपी की हुई key लगाओ (अपने आप पहचान)", filled = true) { autoSave(clip()) })
 
         for (p in provs) {
+            // one glass card per service
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(16), dp(8), dp(16), dp(16))
@@ -134,8 +127,7 @@ class KeyGuruActivity : Activity() {
                     setColor(Color.argb(150, 16, 34, 48))
                     setStroke(dp(1), Color.argb(42, 60, 210, 250))
                 }
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-                    .apply { topMargin = dp(18) }
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(18) }
             }
             card.addView(text("${p.name} key", 18f, GOLD, 8))
             card.addView(text(p.why, 13f, DIM))
@@ -184,35 +176,20 @@ class KeyGuruActivity : Activity() {
     }
 
     private fun setStatus(p: Prov, s: String, color: Int) {
-        status[p.id]?.let {
-            it.text = s
-            it.setTextColor(color)
-        }
+        status[p.id]?.let { it.text = s; it.setTextColor(color) }
     }
 
     private fun speak(s: String) {
-        try {
-            Assistant.get(this).announce(s)
-        } catch (_: Exception) {
-            Toast.makeText(this, s, Toast.LENGTH_LONG).show()
-        }
+        try { Assistant.get(this).announce(s) } catch (e: Exception) { Toast.makeText(this, s, Toast.LENGTH_LONG).show() }
     }
 
     private fun openPage(url: String) {
-        try {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-        } catch (_: Exception) {
-            Toast.makeText(this, "ब्राउज़र नहीं खुला। ये पता Chrome में खोलो: $url", Toast.LENGTH_LONG).show()
-        }
+        try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (e: Exception) { Toast.makeText(this, "ब्राउज़र नहीं खुला। ये पता Chrome में खोलो: $url", Toast.LENGTH_LONG).show() }
     }
 
     private fun clip(): String {
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        return try {
-            cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
-        } catch (_: Exception) {
-            ""
-        }
+        return try { cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty() } catch (e: Exception) { "" }
     }
 
     private fun clean(raw: String) = raw.trim().replace("\n", "").replace(" ", "").replace("\"", "")
@@ -234,7 +211,7 @@ class KeyGuruActivity : Activity() {
             c.setRequestProperty("User-Agent", "Zyro")
             if (id != 0) c.setRequestProperty("Authorization", "Bearer $key")
             c.responseCode
-        } catch (_: Exception) {
+        } catch (e: Exception) {
             0
         } finally {
             c.disconnect()
@@ -256,10 +233,7 @@ class KeyGuruActivity : Activity() {
 
     private fun saveFor(forced: Prov, raw: String) {
         val key = clean(raw)
-        if (key.length < 20) {
-            speak("कॉपी की हुई key नहीं मिली। पहले key कॉपी करो, फिर ये बटन दबाओ।")
-            return
-        }
+        if (key.length < 20) { speak("कॉपी की हुई key नहीं मिली। पहले key कॉपी करो, फिर ये बटन दबाओ।"); return }
         val p = guess(key) ?: forced
         if (p.id != forced.id) toast("ये तो ${p.name} की key है, उसी में लगा रहा हूँ।")
         setStatus(p, "जाँच रहा हूँ…", DIM)
@@ -271,10 +245,7 @@ class KeyGuruActivity : Activity() {
 
     private fun autoSave(raw: String) {
         val key = clean(raw)
-        if (key.length < 20) {
-            speak("कॉपी की हुई key नहीं मिली। पहले key कॉपी करो, फिर ये बटन दबाओ।")
-            return
-        }
+        if (key.length < 20) { speak("कॉपी की हुई key नहीं मिली। पहले key कॉपी करो, फिर ये बटन दबाओ।"); return }
         toast("जाँच रहा हूँ…")
         Thread {
             var chosen: Prov? = guess(key)
@@ -282,11 +253,7 @@ class KeyGuruActivity : Activity() {
             if (chosen == null) {
                 for (p in provs) {
                     val c = check(p.id, key)
-                    if (good(c)) {
-                        chosen = p
-                        code = c
-                        break
-                    }
+                    if (good(c)) { chosen = p; code = c; break }
                     code = c
                 }
             }
@@ -295,9 +262,7 @@ class KeyGuruActivity : Activity() {
                 if (pick == null) {
                     speak("ये key किसी सही सेवा की नहीं लगी। पूरी key कॉपी करो, बिना खाली जगह के, और फिर कोशिश करो।")
                     toast("key पहचान में नहीं आई (कोड $code)")
-                } else {
-                    done(pick, key, code)
-                }
+                } else done(pick, key, code)
             }
         }.start()
     }
@@ -309,18 +274,9 @@ class KeyGuruActivity : Activity() {
                 refresh()
                 speak("${p.name} की key लग गई" + if (code == 429) "। अभी इसकी मुफ़्त लिमिट भरी है, थोड़ी देर बाद चलेगी।" else "। अब मैं तैयार हूँ।")
             }
-            code == 0 -> {
-                setStatus(p, "❌ इंटरनेट नहीं चला", BAD)
-                speak("इंटरनेट नहीं चल रहा, थोड़ी देर बाद फिर कोशिश करो।")
-            }
-            code == 400 || code == 401 || code == 403 -> {
-                setStatus(p, "❌ key गलत है", BAD)
-                speak("ये ${p.name} की सही key नहीं लगी। पूरी key फिर से कॉपी करो, बिना खाली जगह के।")
-            }
-            else -> {
-                setStatus(p, "❌ जाँच नहीं हो पाई ($code)", BAD)
-                speak("जाँच नहीं हो पाई, थोड़ी देर बाद फिर कोशिश करो।")
-            }
+            code == 0 -> { setStatus(p, "❌ इंटरनेट नहीं चला", BAD); speak("इंटरनेट नहीं चल रहा, थोड़ी देर बाद फिर कोशिश करो।") }
+            code == 400 || code == 401 || code == 403 -> { setStatus(p, "❌ key गलत है", BAD); speak("ये ${p.name} की सही key नहीं लगी। पूरी key फिर से कॉपी करो, बिना खाली जगह के।") }
+            else -> { setStatus(p, "❌ जाँच नहीं हो पाई ($code)", BAD); speak("जाँच नहीं हो पाई, थोड़ी देर बाद फिर कोशिश करो।") }
         }
     }
 

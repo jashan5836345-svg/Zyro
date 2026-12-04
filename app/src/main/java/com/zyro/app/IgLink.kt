@@ -3,7 +3,6 @@ package com.zyro.app
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import java.util.Locale
 
 /**
  * "Instagram pe virat.kohli ki profile kholo" / "@username ki profile dikhao": opens the profile straight from the link
@@ -18,11 +17,11 @@ object IgLink {
         "instagram", "insta", "profile", "account", "id", "username", "user", "handle", "page", "ki", "ka", "ke", "ko", "par", "pe", "mein", "me", "se",
         "on", "in", "to", "the", "open", "kholo", "khol", "kholdo", "do", "dikhao", "dikha", "dikhado", "dekho", "dekhna", "show", "go", "jao", "ja",
         "wali", "wala", "wale", "ek", "zara", "please", "plz", "zyro", "hey", "ok", "ab", "aur", "bhai", "ye", "wo", "meri", "mera", "mere", "apni",
-        "apna", "my", "mujhe", "mujhko", "link", "wahan", "ki.", "profile."
+        "apna", "my", "mujhe", "mujhko", "link", "ye", "wahan", "ki.", "profile."
     )
 
     fun handle(ctx: Context, hands: Hands, raw: String): String? {
-        val low = raw.lowercase(Locale.ROOT)
+        val low = raw.lowercase()
         if (!(low.contains("instagram") || low.contains("insta") || low.contains("इंस्टा"))) return null
         val words = low.split(Regex("\\s+")).map { w -> w.trim { it in ",.!?।\"'()" } }.filter { it.isNotBlank() }
         val verb = listOf("kholo", "khol", "open", "dikhao", "dikha", "dekho", "show", "खोलो", "खोल", "दिखाओ", "दिखा", "देखो").any { low.contains(it) }
@@ -37,16 +36,13 @@ object IgLink {
         if (!USER.matches(user)) return null
 
         return try {
-            hands.openActivity(
-                Intent(Intent.ACTION_VIEW, Uri.parse("instagram://user?username=$user"))
-                    .setPackage("com.instagram.android")
-            )
+            hands.openActivity(Intent(Intent.ACTION_VIEW, Uri.parse("instagram://user?username=$user")).setPackage("com.instagram.android"))
             "@$user की Instagram प्रोफाइल खोल दी।"
-        } catch (_: Exception) {
+        } catch (e: Exception) {
             try {
                 hands.openActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.instagram.com/$user/")))
                 "Instagram ऐप नहीं मिला, इसलिए @$user की प्रोफाइल ब्राउज़र में खोल दी।"
-            } catch (_: Exception) {
+            } catch (e2: Exception) {
                 null
             }
         }

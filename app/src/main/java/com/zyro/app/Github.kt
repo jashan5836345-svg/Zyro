@@ -1,12 +1,10 @@
 package com.zyro.app
 
-import android.content.Context
 import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
-import java.net.URLEncoder
 import java.util.Locale
 
 /**
@@ -20,7 +18,7 @@ object Github {
     private val GH = listOf("github", "गिटहब", "गिट हब", "git hub", "गिथब", "गितहब")
     private val DO = listOf("repo", "repository", "रेपो", "रिपो", "upload", "अपलोड", "push", "पुश", "daal", "डाल", "bana", "बना", "commit")
 
-    fun handle(ctx: Context, t: String, raw: String): String? {
+    fun handle(ctx: android.content.Context, t: String, raw: String): String? {
         val tn = Local.strip(raw)
         if (GH.none { tn.contains(Local.strip(it)) }) return null
         if (DO.none { tn.contains(Local.strip(it)) }) return null
@@ -31,16 +29,10 @@ object Github {
         if (busy) return "पिछला GitHub काम चल रहा है।"
         busy = true
         Thread {
-            val msg = try {
-                run(raw)
-            } catch (e: Exception) {
-                "GitHub का काम नहीं हुआ: ${e.message}"
-            } finally {
-                busy = false
-            }
+            val msg = try { run(raw) } catch (e: Exception) { "GitHub का काम नहीं हुआ: ${e.message}" } finally { busy = false }
             Assistant.get(ctx).announce(msg)
         }.start()
-        return ""
+        return "" // working silently; I will report when done
     }
 
     private fun run(raw: String): String {
@@ -57,13 +49,8 @@ Use only what was asked. If they named a repo, use exactly that name."""
 
         val me = JSONObject(api("GET", "/user", null).second).optString("login")
         if (me.isBlank()) return "GitHub token गलत है।"
-        val (code, body) = api(
-            "POST", "/user/repos",
-            JSONObject()
-                .put("name", repo)
-                .put("private", o.optBoolean("private", false))
-                .put("description", o.optString("description"))
-        )
+        val (code, body) = api("POST", "/user/repos", JSONObject().put("name", repo)
+            .put("private", o.optBoolean("private", false)).put("description", o.optString("description")))
         if (code != 201 && code != 422) return "Repo नहीं बना: ${JSONObject(body).optString("message")}"
 
         var ok = 0
@@ -71,12 +58,11 @@ Use only what was asked. If they named a repo, use exactly that name."""
             val f = files.getJSONObject(i)
             val path = f.optString("path").trimStart('/')
             if (path.isBlank()) continue
-            val enc = encodePath(path)
+            val enc = Uri(path)
             var sha: String? = null
             val g = api("GET", "/repos/$me/$repo/contents/$enc", null)
             if (g.first == 200) sha = JSONObject(g.second).optString("sha")
-            val put = JSONObject()
-                .put("message", "Add $path")
+            val put = JSONObject().put("message", "Add $path")
                 .put("content", Base64.encodeToString(f.optString("content").toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
             if (sha != null) put.put("sha", sha)
             val r = api("PUT", "/repos/$me/$repo/contents/$enc", put)
@@ -94,12 +80,11 @@ Use only what was asked. If they named a repo, use exactly that name."""
         val (code, body) = api("POST", "/user/repos", JSONObject().put("name", repo).put("private", false).put("description", description))
         if (code != 201 && code != 422) return null to "Repo नहीं बना: ${JSONObject(body).optString("message")}"
         for ((path, content) in files) {
-            val enc = encodePath(path)
+            val enc = Uri(path)
             var sha: String? = null
             val g = api("GET", "/repos/$me/$repo/contents/$enc", null)
             if (g.first == 200) sha = JSONObject(g.second).optString("sha")
-            val put = JSONObject()
-                .put("message", "Add $path")
+            val put = JSONObject().put("message", "Add $path")
                 .put("content", Base64.encodeToString(content.toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
             if (sha != null) put.put("sha", sha)
             val r = api("PUT", "/repos/$me/$repo/contents/$enc", put)
@@ -121,23 +106,21 @@ Use only what was asked. If they named a repo, use exactly that name."""
         if (me.isBlank()) return "GitHub token गलत है।"
         val (code, body) = api("POST", "/user/repos", JSONObject().put("name", repo).put("private", false))
         if (code != 201 && code != 422) return "Repo नहीं बना: ${JSONObject(body).optString("message")}"
-        val enc = encodePath(fileName)
+        val enc = Uri(fileName)
         var sha: String? = null
         val g = api("GET", "/repos/$me/$repo/contents/$enc", null)
         if (g.first == 200) sha = JSONObject(g.second).optString("sha")
-        val put = JSONObject()
-            .put("message", "Add $fileName")
+        val put = JSONObject().put("message", "Add $fileName")
             .put("content", Base64.encodeToString(content.toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
         if (sha != null) put.put("sha", sha)
         val r = api("PUT", "/repos/$me/$repo/contents/$enc", put)
         return if (r.first in 200..201) "हो गया। $repo में $fileName डाल दी।" else "फाइल नहीं गई: ${JSONObject(r.second).optString("message")}"
     }
 
-    private fun encodePath(path: String): String =
-        path.split("/").joinToString("/") { URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
+    private fun Uri(path: String) = path.split("/").joinToString("/") { java.net.URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
 
     private fun api(method: String, path: String, body: JSONObject?): Pair<Int, String> {
-        val c = URL("[https://api.github.com](https://api.github.com)$path").openConnection() as HttpURLConnection
+        val c = URL("https://api.github.com$path").openConnection() as HttpURLConnection
         try {
             c.requestMethod = method
             c.connectTimeout = 10000
@@ -151,7 +134,7 @@ Use only what was asked. If they named a repo, use exactly that name."""
                 c.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             }
             val code = c.responseCode
-            val s = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val s = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
             return code to s
         } finally {
             c.disconnect()
