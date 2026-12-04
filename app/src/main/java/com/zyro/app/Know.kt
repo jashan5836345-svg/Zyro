@@ -147,7 +147,7 @@ object Know {
             sb.append(IG_MAP).append('\n')
             for ((keys, text) in IG_FLOWS) if (keys.any { t.contains(it) }) sb.append(text).append('\n')
             sb.append(InstagramFast.knowledge()).append('\n')
-            sb.append(InstagramSkills.forTask(t)).append('\n')
+            // InstagramSkills is commented out until its file/object is added to the project.
         }
         if (pkg.contains("whatsapp")) {
             sb.append(WA_MAP).append('\n')

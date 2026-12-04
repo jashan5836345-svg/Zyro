@@ -32,7 +32,14 @@ object Agent {
     @Volatile private var answer: Boolean? = null
     @Volatile private var userReply: String? = null
 
-    private class El(val id: Int, val node: AccessibilityNodeInfo, val label: String, val r: Rect, val clickable: Boolean, val editable: Boolean)
+    private class El(
+        val id: Int,
+        val node: AccessibilityNodeInfo,
+        val label: String,
+        val r: Rect,
+        val clickable: Boolean,
+        val editable: Boolean
+    )
 
     internal val BLOCKED_PKGS = listOf(
         "com.google.android.apps.nbu.paisa.user", "com.phonepe.app", "net.one97.paytm", "in.org.npci.upiapp",
@@ -230,7 +237,8 @@ Screen elements:
 $desc
 Choose ONE next action. Reply ONLY with JSON:
 {"action":"done"|"tap"|"type"|"scroll_down"|"scroll_up"|"back"|"ask","id":0,"text":"","say":""}"""
-            val rawJson = Brain.quickJson(prompt, maxTokens = 180, maxTotalMs = 9000L, preferFast = true) ?: run {
+            val rawJson = Brain.quickJson(prompt, maxTokens = 180, maxTotalMs = 9000L, preferFast = true)
+            if (rawJson == null) {
                 Thread.sleep(700)
                 continue
             }
@@ -240,7 +248,8 @@ Choose ONE next action. Reply ONLY with JSON:
                 if (s >= 0 && e > s) JSONObject(rawJson.substring(s, e + 1)) else null
             } catch (_: Exception) {
                 null
-            } ?: continue
+            }
+            if (jo == null) continue
 
             val act = jo.optString("action").trim()
             val id = jo.optInt("id", -1)

@@ -362,3 +362,4 @@ object Local {
         return if (r.startsWith("Sent") || r.startsWith("Opened")) "ठीक है।" else r
     }
 }
+```[cite: 11]
