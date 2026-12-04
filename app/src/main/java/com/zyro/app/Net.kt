@@ -53,7 +53,7 @@ object Net {
         ruleCmd(ctx, t, words, raw)?.let { return it }
 
         if (any("pnr", "पीएनआर")) {
-            val m = Regex("\b\d{10}\b").find(t)
+            val m = Regex("\\b\\d{10}\\b").find(t)
             if (m != null) return lookup("Indian Railways PNR status for ${m.value}", "PNR ${m.value} की स्थिति")
         }
 
@@ -83,7 +83,7 @@ object Net {
                 !any("youtube", "यूट्यूब", "instagram", "इंस्टाग्राम", "spotify", "स्पॉटिफाई", "contact", "कॉन्टैक्ट", "setting", "सेटिंग")) ||
             any("kaun hai", "कौन है", "kya hoti hai", "क्या होती है", "kya hota hai", "क्या होता है", "kab hua", "कब हुआ", "kahan hai", "कहां है", "कहाँ है")) {
             val q = raw.replace(
-                Regex("(?i)^(zyro|jarvis|micro|hey|please| zara|ज़रा|जरा|google par|गूगल पर|internet par|इंटरनेट पर|search karo|सर्च करो|google karo|गूगल करो|dhundo|ढूंढो|khojo|खोजो|batao|बताओ)\s*"),
+                Regex("(?i)^(zyro|jarvis|micro|hey|please| zara|ज़रा|जरा|google par|गूगल पर|internet par|इंटरनेट पर|search karo|सर्च करो|google karo|गूगल करो|dhundo|ढूंढो|khojo|खोजो|batao|बताओ)\\s*"),
                 ""
             ).trim()
             if (q.length >= 2) {
@@ -101,7 +101,7 @@ object Net {
             260
         )
         if (!ans.isNullOrBlank()) {
-            return ans.replace(Regex("[*#_`]+"), "").replace(Regex("\s+"), " ").trim().take(550)
+            return ans.replace(Regex("[*#_`]+"), "").replace(Regex("\\s+"), " ").trim().take(550)
         }
         val snippets = duckDuckGo(query)
         if (snippets.isNotEmpty()) {
@@ -232,10 +232,10 @@ object Net {
         } ?: return null
 
         val pct = if (trigger == "battery_low") {
-            Regex("(\d{1,2})\s*(?:%|percent|परसेंट|प्रतिशत)?").find(t)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(5, 80) ?: 20
+            Regex("(\\d{1,2})\\s*(?:%|percent|परसेंट|प्रतिशत)?").find(t)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(5, 80) ?: 20
         } else 0
 
-        val thenPart = raw.replace(Regex("(?i).*(?:to|तो|then)\s+"), "").trim()
+        val thenPart = raw.replace(Regex("(?i).*(?:to|तो|then)\\s+"), "").trim()
         if (thenPart.isBlank()) return null
 
         val lowThen = Local.strip(thenPart.lowercase(Locale.ROOT))
@@ -252,7 +252,7 @@ object Net {
                 "setting_panel" to if (on) Settings.ACTION_WIFI_SETTINGS else Settings.ACTION_WIFI_SETTINGS
             }
             else -> {
-                val spoken = thenPart.replace(Regex("(?i)^(bolo|बोलो|bol|बोल|kaho|कहो|say)\s+"), "").trim().ifBlank { thenPart }
+                val spoken = thenPart.replace(Regex("(?i)^(bolo|बोलो|bol|बोल|kaho|कहो|say)\\s+"), "").trim().ifBlank { thenPart }
                 "speak" to spoken
             }
         }

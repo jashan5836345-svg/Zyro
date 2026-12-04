@@ -97,7 +97,7 @@ object Tv {
             val query = raw.replace(
                 Regex("(?i)(zyro|jarvis|micro|tv par|टीवी पर|cast karo|कास्ट करो|youtube par|यूट्यूब पर|chalao|चलाओ|banao|बजाओ)"),
                 " "
-            ).replace(Regex("\s+"), " ").trim()
+            ).replace(Regex("\\s+"), " ").trim()
             if (query.isNotBlank()) {
                 val u = "https://www.youtube.com/results?search_query=" + Uri.encode(query)
                 hands.openUri(u)
