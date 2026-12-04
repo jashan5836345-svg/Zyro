@@ -736,19 +736,19 @@ Rules: a file bigger than 9 KB arrives as an outline (lines like "12: fun x"): t
         val out = LinkedHashMap<String, String>()
         for ((p, c) in r.files) out[p] = c
         for ((p, old, new) in r.patches) {
-            val cur = out[p] ?: fileText(p) ?: return (null as String?) to "patch failed: $p does not exist (use <file> to create it)."
+            val cur = out[p] ?: fileText(p) ?: return Pair<Map<String, String>?, String>(null, "patch failed: $p does not exist (use <file> to create it).")
             val first = if (old.isEmpty()) -1 else cur.indexOf(old)
-            if (first < 0) return (null as String?) to "patch failed in $p: the <old> text was not found exactly. Copy it exactly from the file."
-            if (cur.indexOf(old, first + 1) >= 0) return (null as String?) to "patch failed in $p: the <old> text appears more than once. Add more surrounding lines."
+            if (first < 0) return Pair<Map<String, String>?, String>(null, "patch failed in $p: the <old> text was not found exactly. Copy it exactly from the file.")
+            if (cur.indexOf(old, first + 1) >= 0) return Pair<Map<String, String>?, String>(null, "patch failed in $p: the <old> text appears more than once. Add more surrounding lines.")
             out[p] = cur.substring(0, first) + new + cur.substring(first + old.length)
         }
-        if (out.isEmpty()) return (null as String?) to "no files."
-        if (out.size > 25) return (null as String?) to "too many files (max 25)."
+        if (out.isEmpty()) return Pair<Map<String, String>?, String>(null, "no files.")
+        if (out.size > 25) return Pair<Map<String, String>?, String>(null, "too many files (max 25).")
         for ((p, c) in out) {
-            if (!p.startsWith("app/src/main/") || p.contains("..")) return (null as String?) to "path not allowed: $p (only app/src/main/ may change)."
-            if (c.length > 250_000) return (null as String?) to "file too big: $p."
-            if (Prefs.githubToken.isNotBlank() && c.contains(Prefs.githubToken)) return (null as String?) to "refused: a secret is inside $p."
-            if (Prefs.apiKey.isNotBlank() && c.contains(Prefs.apiKey)) return (null as String?) to "refused: a secret is inside $p."
+            if (!p.startsWith("app/src/main/") || p.contains("..")) return Pair<Map<String, String>?, String>(null, "path not allowed: $p (only app/src/main/ may change).")
+            if (c.length > 250_000) return Pair<Map<String, String>?, String>(null, "file too big: $p.")
+            if (Prefs.githubToken.isNotBlank() && c.contains(Prefs.githubToken)) return Pair<Map<String, String>?, String>(null, "refused: a secret is inside $p.")
+            if (Prefs.apiKey.isNotBlank() && c.contains(Prefs.apiKey)) return Pair<Map<String, String>?, String>(null, "refused: a secret is inside $p.")
         }
         return out to ""
     }
@@ -819,7 +819,7 @@ Rules: a file bigger than 9 KB arrives as an outline (lines like "12: fun x"): t
         for ((p, c) in files) {
             val b = gh("POST", "/repos/$owner/$REPO/git/blobs", JSONObject().put("content", c).put("encoding", "utf-8"))
             val sha = jo(b.second).optString("sha")
-            if (b.first != 201 || sha.isBlank()) return (null as String?) to "$p: ${jo(b.second).optString("message")}"
+            if (b.first != 201 || sha.isBlank()) return Pair<Map<String, String>?, String>(null, "$p: ${jo(b.second).optString(")message")}"
             entries.put(JSONObject().put("path", p).put("mode", "100644").put("type", "blob").put("sha", sha))
         }
         val t = gh("POST", "/repos/$owner/$REPO/git/trees", JSONObject().put("base_tree", baseTree).put("tree", entries))
@@ -831,13 +831,13 @@ Rules: a file bigger than 9 KB arrives as an outline (lines like "12: fun x"): t
     private fun commitAndLand(tree: String, parent: String, message: String): Pair<String?, String> {
         val c = gh("POST", "/repos/$owner/$REPO/git/commits", JSONObject().put("message", message).put("tree", tree).put("parents", JSONArray().put(parent)))
         val sha = jo(c.second).optString("sha")
-        if (c.first != 201 || sha.isBlank()) return (null as String?) to "commit: ${jo(c.second).optString("message")}"
+        if (c.first != 201 || sha.isBlank()) return Pair<Map<String, String>?, String>(null, "commit: ${jo(c.second).optString(")message")}"
         val br = "zyro-up-" + System.currentTimeMillis() / 1000
         val rf = gh("POST", "/repos/$owner/$REPO/git/refs", JSONObject().put("ref", "refs/heads/$br").put("sha", sha))
-        if (rf.first != 201) return (null as String?) to "branch: ${jo(rf.second).optString("message")}"
+        if (rf.first != 201) return Pair<Map<String, String>?, String>(null, "branch: ${jo(rf.second).optString(")message")}"
         val mg = gh("POST", "/repos/$owner/$REPO/merges", JSONObject().put("base", BRANCH).put("head", br).put("commit_message", message))
         gh("DELETE", "/repos/$owner/$REPO/git/refs/heads/$br")
-        if (mg.first != 201 && mg.first != 204) return (null as String?) to "merge (${mg.first}): ${jo(mg.second).optString("message")}"
+        if (mg.first != 201 && mg.first != 204) return Pair<Map<String, String>?, String>(null, "merge (${mg.first}): ${jo(mg.second).optString(")message")}"
         val merged = jo(mg.second).optString("sha")
         return (if (merged.isBlank()) sha else merged) to ""
     }
