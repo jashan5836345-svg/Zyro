@@ -2,6 +2,8 @@ package com.zyro.app
 
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.BatteryManager
 import android.provider.Settings
@@ -18,10 +20,28 @@ import java.util.Locale
  */
 object Net {
 
+    const val OFFLINE_MSG = "इंटरनेट कनेक्शन नहीं है, कृपया वाई-फाई या मोबाइल डेटा चालू करें।"
+
     private var appCtx: Context? = null
 
     fun init(ctx: Context) {
         appCtx = ctx.applicationContext
+    }
+
+    fun online(ctx: Context? = appCtx): Boolean {
+        val c = ctx ?: return false
+        return try {
+            val cm = c.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+            val active = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(active) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun s(x: String) = Local.strip(x)
@@ -33,7 +53,7 @@ object Net {
         ruleCmd(ctx, t, words, raw)?.let { return it }
 
         if (any("pnr", "पीएनआर")) {
-            val m = Regex("\\b\\d{10}\\b").find(t)
+            val m = Regex("\b\d{10}\b").find(t)
             if (m != null) return lookup("Indian Railways PNR status for ${m.value}", "PNR ${m.value} की स्थिति")
         }
 
@@ -44,7 +64,7 @@ object Net {
         }
 
         if ((any("dollar", "डॉलर", "euro", "यूरो", "pound", "पाउंड", "dirham", "दिरहम", "yen", "येन") &&
-                any("rupee", "rupees", "रुपये", "रुपया", "रुपये", "inr", "kitne", "कितने", "rate", "रेट", "भाव", "कीमत")) ||
+                any("rupee", "rupees", "रुपये", "रुपया", "inr", "kitne", "कितने", "rate", "रेट", "भाव", "कीमत")) ||
             any("currency", "करेंसी", "exchange rate", "एक्सचेंज रेट")) {
             return lookup("current exchange rate to Indian Rupee INR for: $raw", "करेंसी रेट")
         }
@@ -63,7 +83,7 @@ object Net {
                 !any("youtube", "यूट्यूब", "instagram", "इंस्टाग्राम", "spotify", "स्पॉटिफाई", "contact", "कॉन्टैक्ट", "setting", "सेटिंग")) ||
             any("kaun hai", "कौन है", "kya hoti hai", "क्या होती है", "kya hota hai", "क्या होता है", "kab hua", "कब हुआ", "kahan hai", "कहां है", "कहाँ है")) {
             val q = raw.replace(
-                Regex("(?i)^(zyro|jarvis|micro|hey|please| zara|ज़रा|जरा|google par|गूगल पर|internet par|इंटरनेट पर|search karo|सर्च करो|google karo|गूगल करो|dhundo|ढूंढो|khojo|खोजो|batao|बताओ)\\s*"),
+                Regex("(?i)^(zyro|jarvis|micro|hey|please| zara|ज़रा|जरा|google par|गूगल पर|internet par|इंटरनेट पर|search karo|सर्च करो|google karo|गूगल करो|dhundo|ढूंढो|khojo|खोजो|batao|बताओ)\s*"),
                 ""
             ).trim()
             if (q.length >= 2) {
@@ -81,7 +101,7 @@ object Net {
             260
         )
         if (!ans.isNullOrBlank()) {
-            return ans.replace(Regex("[*#_`]+"), "").replace(Regex("\\s+"), " ").trim().take(550)
+            return ans.replace(Regex("[*#_`]+"), "").replace(Regex("\s+"), " ").trim().take(550)
         }
         val snippets = duckDuckGo(query)
         if (snippets.isNotEmpty()) {
@@ -212,10 +232,10 @@ object Net {
         } ?: return null
 
         val pct = if (trigger == "battery_low") {
-            Regex("(\\d{1,2})\\s*(?:%|percent|परसेंट|प्रतिशत)?").find(t)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(5, 80) ?: 20
+            Regex("(\d{1,2})\s*(?:%|percent|परसेंट|प्रतिशत)?").find(t)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(5, 80) ?: 20
         } else 0
 
-        val thenPart = raw.replace(Regex("(?i).*(?:to|तो|then)\\s+"), "").trim()
+        val thenPart = raw.replace(Regex("(?i).*(?:to|तो|then)\s+"), "").trim()
         if (thenPart.isBlank()) return null
 
         val lowThen = Local.strip(thenPart.lowercase(Locale.ROOT))
@@ -232,7 +252,7 @@ object Net {
                 "setting_panel" to if (on) Settings.ACTION_WIFI_SETTINGS else Settings.ACTION_WIFI_SETTINGS
             }
             else -> {
-                val spoken = thenPart.replace(Regex("(?i)^(bolo|बोलो|bol|बोल|kaho|कहो|say)\\s+"), "").trim().ifBlank { thenPart }
+                val spoken = thenPart.replace(Regex("(?i)^(bolo|बोलो|bol|बोल|kaho|कहो|say)\s+"), "").trim().ifBlank { thenPart }
                 "speak" to spoken
             }
         }

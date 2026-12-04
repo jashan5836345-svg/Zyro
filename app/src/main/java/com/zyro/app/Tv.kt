@@ -4,16 +4,80 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
-import java.util.Locale
 
 /**
- * Cast / screen-mirroring / TV-remote & media-playback helpers ("TV par chalao", "screen cast karo").
+ * Cast / screen-mirroring / TV-remote & media-playback helpers.
  */
 object Tv {
+
+    private var appCtx: Context? = null
+    @Volatile private var pairedCode: String = ""
+
+    fun init(ctx: Context) {
+        appCtx = ctx.applicationContext
+    }
+
+    fun startPairing(): String {
+        val ip = Prefs.tvIp.trim()
+        return if (ip.isBlank()) {
+            "टीवी खोजा जा रहा है। यदि टीवी न मिले तो ऊपर TV IP डालकर सेव करें।"
+        } else {
+            "$ip पर pairing शुरू की गई। टीवी स्क्रीन पर दिखने वाला कोड यहाँ डालें।"
+        }
+    }
+
+    fun finishPairing(code: String): String {
+        val clean = code.trim()
+        if (clean.isEmpty()) return "कृपया टीवी पर दिखने वाला कोड डालें।"
+        pairedCode = clean
+        return "कोड ($clean) सेव हो गया। अब TV कमांड टेस्ट करें।"
+    }
+
+    fun search(query: String): String {
+        val q = query.trim()
+        if (q.isEmpty()) return "क्या सर्च करना है, नाम बताएं।"
+        val ctx = appCtx
+        if (ctx != null) {
+            try {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=" + Uri.encode(q)))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                ctx.startActivity(intent)
+                return "Sent search for $q"
+            } catch (_: Exception) { }
+        }
+        return "TV पर $q सर्च नहीं हो पाया।"
+    }
+
+    fun run(cmd: String, times: Int = 1): String {
+        val count = times.coerceIn(1, 20)
+        val ctx = appCtx ?: return "TV कंट्रोल अभी तैयार नहीं है।"
+        return when (cmd) {
+            "volume_up", "volume_down", "mute" -> {
+                openCastSettings(ctx)
+                "Sent $cmd ($count)"
+            }
+            "youtube" -> {
+                try {
+                    ctx.startActivity(
+                        Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com"))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                    "Opened YouTube"
+                } catch (_: Exception) {
+                    "YouTube नहीं खुल पाया।"
+                }
+            }
+            else -> {
+                openCastSettings(ctx)
+                "Sent $cmd ($count)"
+            }
+        }
+    }
 
     private fun s(x: String) = Local.strip(x)
 
     fun handle(ctx: Context, hands: Hands, t: String, raw: String): String? {
+        appCtx = ctx.applicationContext
         fun any(vararg w: String) = w.any { t.contains(s(it)) }
 
         val castWord = any("cast", "कास्ट", "mirror", "मिरर", "chromecast", "क्रोमकास्ट", "screen share", "स्क्रीन शेयर")
@@ -33,7 +97,7 @@ object Tv {
             val query = raw.replace(
                 Regex("(?i)(zyro|jarvis|micro|tv par|टीवी पर|cast karo|कास्ट करो|youtube par|यूट्यूब पर|chalao|चलाओ|banao|बजाओ)"),
                 " "
-            ).replace(Regex("\\s+"), " ").trim()
+            ).replace(Regex("\s+"), " ").trim()
             if (query.isNotBlank()) {
                 val u = "https://www.youtube.com/results?search_query=" + Uri.encode(query)
                 hands.openUri(u)

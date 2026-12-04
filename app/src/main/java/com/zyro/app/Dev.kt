@@ -732,7 +732,7 @@ Rules: a file bigger than 9 KB arrives as an outline (lines like "12: fun x"): t
         return Reply(tag("say"), tag("ask"), need, tag("plan"), tag("next"), files, patches, reads)
     }
 
-    private fun applyAll(r: Reply): Pair?, String> {
+    private fun applyAll(r: Reply): Pair<Map<String, String>, String>? {
         val out = LinkedHashMap<String, String>()
         for ((p, c) in r.files) out[p] = c
         for ((p, old, new) in r.patches) {
