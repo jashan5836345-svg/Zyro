@@ -3,8 +3,13 @@ package com.zyro.app
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Rect
+import android.net.Uri
+import android.os.Bundle
+import android.os.PowerManager
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
@@ -234,7 +239,7 @@ object Agent {
         var root = svc.rootInActiveWindow
         if (root == null) {
             try {
-                root = svc.windows.filter { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION }
+                root = svc.windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
                     .sortedByDescending { if (it.isActive) 2 else if (it.isFocused) 1 else 0 }
                     .firstNotNullOfOrNull { it.root }
             } catch (_: Exception) {
@@ -355,7 +360,7 @@ object Agent {
     private val REFLEX_ALWAYS = setOf("while using the app", "only this time", "no thanks", "no, thanks", "skip ad", "skip ads", "got it", "dismiss", "not now", "maybe later", "अभी नहीं")
     private val REFLEX_SOFT = setOf("skip", "later", "close", "बाद में", "छोड़ें")
 
-    private var wl: android.os.PowerManager.WakeLock? = null
+    private var wl: PowerManager.WakeLock? = null
 
     private fun keepAwake(on: Boolean) {
         val c = appCtx ?: return
@@ -363,9 +368,9 @@ object Agent {
             wl?.let { if (it.isHeld) it.release() }
             wl = null
             if (on) {
-                val pm = c.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+                val pm = c.getSystemService(Context.POWER_SERVICE) as PowerManager
                 @Suppress("DEPRECATION")
-                val w = pm.newWakeLock(android.os.PowerManager.SCREEN_BRIGHT_WAKE_LOCK or android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP, "zyro:agent")
+                val w = pm.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP, "zyro:agent")
                 w.acquire(16 * 60_000L)
                 wl = w
             }
@@ -449,7 +454,7 @@ object Agent {
                 hands.tap(el.r.centerX(), el.r.centerY())
                 Thread.sleep(140)
             }
-            val args = android.os.Bundle().apply {
+            val args = Bundle().apply {
                 putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
             }
             if (el.node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return
@@ -480,9 +485,10 @@ object Agent {
         val e = URLEncoder.encode(q, "UTF-8")
         val sp = if (latest) "&sp=CAISAhAB" else "&sp=EgIQAQ%253D%253D"
         try {
-            val i = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://www.youtube.com/results?search_query=$e$sp"))
-            i.addFlags(android.content.Intent.ACTION_ACTIVITY_NEW_TASK)
-            i.setPackage("com.google.android.youtube")
+            val i = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=$e$sp")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                setPackage("com.google.android.youtube")
+            }
             ctx.startActivity(i)
         } catch (_: Exception) {
             fl("could not open the search link")
@@ -571,7 +577,7 @@ object Agent {
     ): JSONObject? {
         val key = Prefs.apiKey.trim()
         if (key.isEmpty()) return null
-        val guidance = AppPlaybook.buildContextForCommand("$job $pkg")
+        val guidance = AppPlaybook.buildContextForCommand("$job$pkg")
         val habits = getHabits(ctx)
         val hist = if (actionHistory.isEmpty()) "none" else actionHistory.joinToString(" -> ")
 
