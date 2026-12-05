@@ -1,5 +1,7 @@
 package com.zyro.app
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Rect
 import android.os.Handler
@@ -414,9 +416,12 @@ object Agent {
                 putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
             }
             if (el.node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return
+            val cm = appCtx?.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            cm?.setPrimaryClip(ClipData.newPlainText("zyro_input", text))
+            if (el.node.performAction(AccessibilityNodeInfo.ACTION_PASTE)) return
         } catch (_: Exception) {
         }
-        hands.setText(text)
+        hands.tap(el.r.centerX(), el.r.centerY())
     }
 
     private fun scrollDir(hands: Hands, dir: String) {
