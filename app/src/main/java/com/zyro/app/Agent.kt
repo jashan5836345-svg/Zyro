@@ -66,6 +66,10 @@ object Agent {
         appCtx = ctx.applicationContext
     }
 
+    fun warmUp(ctx: Context? = null) {
+        if (ctx != null) appCtx = ctx.applicationContext
+    }
+
     private fun low(x: String) = x.lowercase(Locale.ROOT)
 
     private val APPS = listOf(
@@ -81,6 +85,11 @@ object Agent {
     private val TRIGGERS = listOf(
         "agent", "एजेंट", "jarvis", "जार्विस", "autopilot", "ऑटोपायलट", "khud kar", "खुद कर", "apne aap kar", "अपने आप कर", "mere liye kar", "मेरे लिए कर"
     )
+
+    fun detectAppFromCommand(command: String): String? {
+        val q = low(command)
+        return APPS.firstOrNull { app -> q.contains(low(app)) }
+    }
 
     fun handle(hands: Hands, t: String, words: List<String>, raw: String): String? {
         val ctx = appCtx ?: return null
@@ -472,7 +481,7 @@ object Agent {
         val sp = if (latest) "&sp=CAISAhAB" else "&sp=EgIQAQ%253D%253D"
         try {
             val i = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://www.youtube.com/results?search_query=$e$sp"))
-            i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            i.addFlags(android.content.Intent.ACTION_ACTIVITY_NEW_TASK)
             i.setPackage("com.google.android.youtube")
             ctx.startActivity(i)
         } catch (_: Exception) {
@@ -547,10 +556,22 @@ object Agent {
         return false
     }
 
-    private fun askGeminiPlan(ctx: Context, job: String, pkg: String, screenText: String, step: Int, recoveryHint: String): JSONObject? {
+    private fun askGeminiStep(job: String, pkg: String, screenText: String, step: Int): JSONObject? {
+        val ctx = appCtx ?: return null
+        return askGeminiPlan(ctx, job, pkg, screenText, step, "")
+    }
+
+    private fun askGeminiPlan(
+        ctx: Context,
+        job: String,
+        pkg: String,
+        screenText: String,
+        step: Int,
+        recoveryHint: String = ""
+    ): JSONObject? {
         val key = Prefs.apiKey.trim()
         if (key.isEmpty()) return null
-        val guidance = Know.forTask(job, pkg)
+        val guidance = AppPlaybook.buildContextForCommand("$job $pkg")
         val habits = getHabits(ctx)
         val hist = if (actionHistory.isEmpty()) "none" else actionHistory.joinToString(" -> ")
 
@@ -778,7 +799,6 @@ $screenText
                 recoveryHint = ""
             }
 
-            // Self-healing unstuck recovery before giving up
             if (sameScreenCount == 2) {
                 scrollDir(hands, "down")
                 Thread.sleep(450)
@@ -799,7 +819,7 @@ $screenText
                 recoveryHint = "User asked to retry from scratch. Try an alternate button or search."
             }
 
-            val response = askGeminiPlan(job, pkg, screenText, step, recoveryHint)
+            val response = askGeminiPlan(ctx, job, pkg, screenText, step, recoveryHint)
             if (response == null) {
                 if (step == 1) {
                     say("स्क्रीन पर काम करने के लिए ready हूँ, लेकिन जवाब नहीं मिल पाया।")
@@ -812,7 +832,6 @@ $screenText
             planText = response.optString("plan", planText)
             val stepsArr = response.optJSONArray("steps")
             if (stepsArr == null || stepsArr.length() == 0) {
-                // Backward-compatible fallback if single action object returned
                 val status = runSingleAction(ctx, hands, els, response)
                 if (status == "DONE") return
                 if (status == null) sameScreenCount++
