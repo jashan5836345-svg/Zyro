@@ -2,18 +2,30 @@ package com.zyro.app
 
 import android.content.Context
 import android.graphics.Rect
+import android.os.Handler
+import android.os.Looper
 import android.view.accessibility.AccessibilityNodeInfo
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
 import java.util.Locale
+import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * Phone agent: "Zyro, Zomato par 2 biryani order karo".
- * Loop: read the screen -> ask Gemini what to do next -> do it -> repeat.
+ * Fast paths handle direct searches and YouTube downloads quickly; otherwise the
+ * loop reads the screen -> asks Gemini what to do next -> executes -> repeats.
  * Risky steps (paying, ordering, sending, deleting) always need a spoken "haan".
- * It never types into password fields and never works inside payment apps.
+ * It never types into password fields and never works inside payment/system packages.
  */
 object Agent {
 
     private var appCtx: Context? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     @Volatile var running = false
         private set
@@ -191,7 +203,7 @@ object Agent {
                 root = svc.windows.filter { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION }
                     .sortedByDescending { if (it.isActive) 2 else if (it.isFocused) 1 else 0 }
                     .firstNotNullOfOrNull { it.root }
-            } catch (e: Exception) {
+            } catch (_: Exception) {
             }
         }
         if (root == null) return null
@@ -207,7 +219,7 @@ object Agent {
                         if (ac.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) canDown = true
                         if (ac.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD) canUp = true
                     }
-                } catch (e: Exception) {
+                } catch (_: Exception) {
                 }
             }
             if (list.size >= 130) return
@@ -303,7 +315,6 @@ object Agent {
 
     @Volatile private var planText = ""
     @Volatile private var progress = ""
-    private var planThread: Thread? = null
 
     private var wl: android.os.PowerManager.WakeLock? = null
 
@@ -319,7 +330,7 @@ object Agent {
                 w.acquire(16 * 60_000L)
                 wl = w
             }
-        } catch (e: Exception) {
+        } catch (_: Exception) {
         }
     }
 
@@ -392,21 +403,37 @@ object Agent {
         hands.tap(el.r.centerX(), el.r.centerY())
     }
 
+    private fun typeIntoEl(hands: Hands, el: El, text: String) {
+        try {
+            if (!el.node.isFocused) {
+                el.node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                hands.tap(el.r.centerX(), el.r.centerY())
+                Thread.sleep(150)
+            }
+            val args = android.os.Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+            }
+            if (el.node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return
+        } catch (_: Exception) {
+        }
+        hands.type(text)
+    }
+
     private fun ytFastDownload(ctx: Context, hands: Hands, q: String, latest: Boolean, low144: Boolean): String? {
         fun fl(m: String) {
             try {
                 Assistant.get(ctx).note("⚙ fast download: $m")
-            } catch (ex: Exception) {
+            } catch (_: Exception) {
             }
         }
-        val e = java.net.URLEncoder.encode(q, "UTF-8")
+        val e = URLEncoder.encode(q, "UTF-8")
         val sp = if (latest) "&sp=CAISAhAB" else "&sp=EgIQAQ%253D%253D"
         try {
             val i = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://www.youtube.com/results?search_query=$e$sp"))
             i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
             i.setPackage("com.google.android.youtube")
             ctx.startActivity(i)
-        } catch (ex: Exception) {
+        } catch (_: Exception) {
             fl("could not open the search link")
             return null
         }
@@ -447,7 +474,7 @@ object Agent {
             val seen = try {
                 (observe(hands)?.second ?: emptyList()).map { it.label.trim().take(20) }
                     .filter { it.isNotEmpty() }.distinct().take(14).joinToString(" | ")
-            } catch (ex: Exception) {
+            } catch (_: Exception) {
                 ""
             }
             fl("step 1/2 failed. On screen: $seen")
@@ -486,8 +513,269 @@ object Agent {
         return "डाउनलोड शुरू हो गया ($want)। YouTube में You टैब, फिर Downloads में दिखेगा।"
     }
 
+    private fun tryReflexPopup(hands: Hands, els: List<El>): Boolean {
+        for (e in els) {
+            val l = low(e.label).trim()
+            if (l in REFLEX_ALWAYS || l in REFLEX_SOFT) {
+                tapEl(hands, e)
+                Thread.sleep(400)
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun askGeminiStep(job: String, pkg: String, screenText: String, step: Int): JSONObject? {
+        val key = Prefs.apiKey.trim()
+        if (key.isEmpty()) return null
+        val guidance = Know.forTask(job, pkg)
+        val systemPrompt = """
+You are Zyro, an Android screen agent. Return ONLY one valid JSON object.
+Allowed actions:
+- {"action":"tap","id":<int>,"reason":"<short>"}
+- {"action":"input","id":<int>,"text":"<string>","submit":<bool>,"reason":"<short>"}
+- {"action":"scroll","dir":"down"|"up"|"left"|"right","reason":"<short>"}
+- {"action":"press","key":"back"|"home"|"enter","reason":"<short>"}
+- {"action":"open_app","app":"<name>","reason":"<short>"}
+- {"action":"ask_user","question":"<hindi/hinglish question>"}
+- {"action":"wait","seconds":<1..4>,"reason":"<short>"}
+- {"action":"done","say":"<hindi/hinglish completion message>"}
+- {"action":"fail","say":"<hindi/hinglish reason>"}
+
+Rules:
+- Never enter passwords, PINs, or OTPs.
+- Do not complete final payment, order placement, sending messages/posts, or deleting without user confirmation.
+- Pick only IDs listed on screen. One clear action per step.
+$guidance
+""".trimIndent()
+
+        val userPrompt = """
+Task: $job
+Current package: $pkg
+Step: $step
+Previous progress: ${progress.ifEmpty { "none" }}
+Plan hint: ${planText.ifEmpty { "none" }}
+Screen elements:
+$screenText
+""".trimIndent()
+
+        val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${URLEncoder.encode(key, "UTF-8")}")
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 12_000
+            readTimeout = 20_000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+        }
+
+        val body = JSONObject().apply {
+            put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt))))
+            put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", userPrompt)))))
+            put("generationConfig", JSONObject().apply {
+                put("temperature", 0.2)
+                put("responseMimeType", "application/json")
+            })
+        }
+
+        return try {
+            OutputStreamWriter(conn.outputStream, "UTF-8").use { it.write(body.toString()) }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val raw = stream?.let { BufferedReader(InputStreamReader(it, "UTF-8")).use { br -> br.readText() } } ?: return null
+            if (code !in 200..299) return null
+            val text = JSONObject(raw)
+                .optJSONArray("candidates")
+                ?.optJSONObject(0)
+                ?.optJSONObject("content")
+                ?.optJSONArray("parts")
+                ?.optJSONObject(0)
+                ?.optString("text")
+                ?.trim()
+                ?: return null
+            val cleaned = text.removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+            val start = cleaned.indexOf('{')
+            val end = cleaned.lastIndexOf('}')
+            if (start >= 0 && end > start) JSONObject(cleaned.substring(start, end + 1)) else null
+        } catch (_: Exception) {
+            null
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun runAction(ctx: Context, hands: Hands, els: List<El>, cmd: JSONObject): String? {
+        val action = low(cmd.optString("action", ""))
+        val reason = cmd.optString("reason", "")
+        when (action) {
+            "done" -> {
+                val msg = cmd.optString("say", "काम पूरा हो गया।").ifBlank { "काम पूरा हो गया।" }
+                say(msg)
+                return "DONE"
+            }
+            "fail" -> {
+                val msg = cmd.optString("say", "यह काम पूरा नहीं हो पाया।").ifBlank { "यह काम पूरा नहीं हो पाया।" }
+                say(msg)
+                return "DONE"
+            }
+            "ask_user" -> {
+                val q = cmd.optString("question", "आगे क्या करूँ?").ifBlank { "आगे क्या करूँ?" }
+                val reply = askUser(q)
+                if (reply == null) {
+                    say("ठीक है, रोक दिया।")
+                    return "DONE"
+                }
+                progress = "$progress | User replied: $reply".takeLast(400)
+                return "OK"
+            }
+            "wait" -> {
+                val secs = cmd.optInt("seconds", 2).coerceIn(1, 4)
+                Thread.sleep(secs * 1000L)
+                return "OK"
+            }
+            "press" -> {
+                val key = low(cmd.optString("key", "back"))
+                hands.press(key)
+                Thread.sleep(450)
+                progress = "$progress | press $key".takeLast(400)
+                return "OK"
+            }
+            "open_app" -> {
+                val app = cmd.optString("app", "").trim()
+                if (app.isEmpty()) return null
+                if (low(app) in BLOCKED_PKGS) {
+                    say("सुरक्षा कारणों से इस ऐप पर काम नहीं कर सकता।")
+                    return "DONE"
+                }
+                hands.openApp(app)
+                Thread.sleep(900)
+                progress = "$progress | open_app $app".takeLast(400)
+                return "OK"
+            }
+            "scroll" -> {
+                val dir = low(cmd.optString("dir", "down"))
+                when (dir) {
+                    "up" -> hands.scrollUp()
+                    "left" -> hands.swipeLeft()
+                    "right" -> hands.swipeRight()
+                    else -> hands.scrollDown()
+                }
+                Thread.sleep(550)
+                progress = "$progress | scroll $dir".takeLast(400)
+                return "OK"
+            }
+            "tap" -> {
+                val id = cmd.optInt("id", -1)
+                val el = els.firstOrNull { it.id == id } ?: return null
+                if (el.label.contains("(password field)", ignoreCase = true)) {
+                    say("पासवर्ड फील्ड पर मैं अपने आप टैप नहीं करूँगा।")
+                    return "DONE"
+                }
+                if (risky(el.label) || risky(reason)) {
+                    val ok = confirm("\"${el.label.ifBlank { reason }}\" पर क्लिक करूँ?")
+                    if (!ok) {
+                        say("ठीक है, रोक दिया।")
+                        return "DONE"
+                    }
+                }
+                tapEl(hands, el)
+                Thread.sleep(550)
+                progress = "$progress | tap ${el.label.take(25)}".takeLast(400)
+                return "OK"
+            }
+            "input" -> {
+                val id = cmd.optInt("id", -1)
+                val text = cmd.optString("text", "")
+                val submit = cmd.optBoolean("submit", false)
+                val el = els.firstOrNull { it.id == id } ?: return null
+                if (el.label.contains("(password field)", ignoreCase = true)) {
+                    say("पासवर्ड फील्ड में मैं टाइप नहीं करूँगा।")
+                    return "DONE"
+                }
+                if (risky(text) || risky(reason)) {
+                    val ok = confirm("क्या मैं \"$text\" लिख दूँ?")
+                    if (!ok) {
+                        say("ठीक है, रोक दिया।")
+                        return "DONE"
+                    }
+                }
+                typeIntoEl(hands, el, text)
+                if (submit) {
+                    Thread.sleep(200)
+                    hands.press("enter")
+                }
+                Thread.sleep(550)
+                progress = "$progress | input \"$text\"".takeLast(400)
+                return "OK"
+            }
+            else -> return null
+        }
+    }
+
+    private fun runStepCycle(ctx: Context, hands: Hands, job: String, maxSteps: Int) {
+        var lastSignature = ""
+        var sameScreenCount = 0
+        for (step in 1..maxSteps) {
+            if (cancelled) {
+                say("काम रोक दिया।")
+                return
+            }
+            val obs = observe(hands)
+            if (obs == null) {
+                Thread.sleep(500)
+                continue
+            }
+            val (pkg, els, screenText) = obs
+            if (pkg in BLOCKED_PKGS) {
+                say("सुरक्षा के कारण इस स्क्रीन पर एजेंट नहीं चल सकता।")
+                return
+            }
+
+            if (tryReflexPopup(hands, els)) {
+                continue
+            }
+
+            val sig = "$pkg|$screenText"
+            if (sig == lastSignature) {
+                sameScreenCount++
+            } else {
+                lastSignature = sig
+                sameScreenCount = 0
+            }
+            if (sameScreenCount >= 5) {
+                say("स्क्रीन आगे नहीं बढ़ रही, इसलिए रुक गया।")
+                return
+            }
+
+            val cmd = askGeminiStep(job, pkg, screenText, step)
+            if (cmd == null) {
+                if (step == 1) {
+                    say("स्क्रीन पर काम पूरा करने के लिए ready हूँ, लेकिन जवाब नहीं मिल पाया।")
+                } else {
+                    say("आगे का कदम समझ नहीं आया, रुक गया।")
+                }
+                return
+            }
+
+            val status = runAction(ctx, hands, els, cmd)
+            if (status == "DONE") return
+            if (status == null) {
+                sameScreenCount++
+            }
+        }
+
+        val okMore = confirm("अभी तक काफी कदम हो चुके हैं, क्या मैं और आगे जारी रखूँ?")
+        if (!okMore) {
+            say("ठीक है, रोक दिया।")
+            return
+        }
+        runStepCycle(ctx, hands, job, maxSteps)
+    }
+
     private fun loop(ctx: Context, hands: Hands, job: String) {
+        progress = ""
+        planText = ""
         val jl = low(job)
+
         val dlPlan = ytDownloadPlan(jl)
         if (dlPlan != null) {
             val res = ytFastDownload(ctx, hands, dlPlan.first, dlPlan.second, dlPlan.third)
@@ -496,10 +784,11 @@ object Agent {
                 return
             }
         }
+
         val guess = fastGuess(jl)
         if (guess != null && guess.first == "youtube") {
-            val e = java.net.URLEncoder.encode(guess.second, "UTF-8")
-            val r = hands.openUri("https://www.youtube.com/results?search_query=$e")
+            val e = URLEncoder.encode(guess.second, "UTF-8")
+            val r = hands.openUri("[https://www.youtube.com/results?search_query=$e](https://www.youtube.com/results?search_query=$e)")
             if (r.startsWith("Opened") || r.isEmpty()) {
                 say("YouTube पर ${guess.second} ढूँढ दिया।")
                 return
@@ -511,7 +800,9 @@ object Agent {
         }
         if (guess != null && guess.first !in DEEP_APPS) {
             hands.openApp(guess.first)
+            Thread.sleep(700)
         }
-        say("स्क्रीन पर काम पूरा करने के लिए ready हूँ।")
+
+        runStepCycle(ctx, hands, job, 50)
     }
 }
