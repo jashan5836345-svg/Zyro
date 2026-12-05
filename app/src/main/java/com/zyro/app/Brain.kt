@@ -8,10 +8,12 @@ import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.ArrayDeque
+import java.util.Locale
 
 /**
- * Gemini + Groq brain with up-to-date default models, safe fallback,
- * and compatibility with Zyro callers (reply, quickJson, quickText, lastFail).
+ * Jarvis-grade Gemini + Groq brain with multi-turn memory, natural spoken style,
+ * safe fallback, and full compatibility with Zyro callers.
  */
 object Brain {
 
@@ -21,9 +23,35 @@ object Brain {
     private const val FALLBACK_GEMINI_MODEL = "gemini-2.0-flash"
     private const val DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile"
 
+    private data class Turn(val role: String, val text: String)
+
+    private val history = ArrayDeque<Turn>()
+    private const val MAX_HISTORY = 10
+
     @Volatile
     var lastFail: String = ""
         private set
+
+    fun clearHistory() {
+        synchronized(history) {
+            history.clear()
+        }
+    }
+
+    private fun recordTurn(role: String, text: String) {
+        val clean = text.trim()
+        if (clean.isBlank()) return
+        synchronized(history) {
+            if (history.size >= MAX_HISTORY) history.removeFirst()
+            history.addLast(Turn(role, clean))
+        }
+    }
+
+    private fun historySnapshot(): List<Turn> {
+        synchronized(history) {
+            return history.toList()
+        }
+    }
 
     private fun resolveGeminiModel(): String {
         return try {
@@ -83,6 +111,7 @@ object Brain {
 
         lastFail = ""
         val systemInstruction = buildSystemPrompt(cleanPrompt)
+        val priorTurns = historySnapshot()
 
         val geminiKey = resolveGeminiKey()
         if (geminiKey.isNotBlank()) {
@@ -92,10 +121,16 @@ object Brain {
                 model = primaryModel,
                 systemInstruction = systemInstruction,
                 userPrompt = cleanPrompt,
-                maxTokens = 512,
+                historyTurns = priorTurns,
+                maxTokens = 450,
                 imageBase64 = null
             )
-            if (geminiRes.text != null) return geminiRes.text.trim()
+            if (geminiRes.text != null) {
+                val out = sanitizeSpokenText(geminiRes.text)
+                recordTurn("user", cleanPrompt)
+                recordTurn("model", out)
+                return out
+            }
 
             if (geminiRes.notFound && primaryModel != FALLBACK_GEMINI_MODEL) {
                 val retryRes = callGemini(
@@ -103,10 +138,16 @@ object Brain {
                     model = FALLBACK_GEMINI_MODEL,
                     systemInstruction = systemInstruction,
                     userPrompt = cleanPrompt,
-                    maxTokens = 512,
+                    historyTurns = priorTurns,
+                    maxTokens = 450,
                     imageBase64 = null
                 )
-                if (retryRes.text != null) return retryRes.text.trim()
+                if (retryRes.text != null) {
+                    val out = sanitizeSpokenText(retryRes.text)
+                    recordTurn("user", cleanPrompt)
+                    recordTurn("model", out)
+                    return out
+                }
             }
         }
 
@@ -117,15 +158,21 @@ object Brain {
                 model = DEFAULT_GROQ_MODEL,
                 systemInstruction = systemInstruction,
                 userPrompt = cleanPrompt,
-                maxTokens = 512
+                historyTurns = priorTurns,
+                maxTokens = 450
             )
-            if (!groqText.isNullOrBlank()) return groqText.trim()
+            if (!groqText.isNullOrBlank()) {
+                val out = sanitizeSpokenText(groqText)
+                recordTurn("user", cleanPrompt)
+                recordTurn("model", out)
+                return out
+            }
         }
 
         if (lastFail.isBlank()) {
             lastFail = "No AI response"
         }
-        return "Abhi AI server se jawab nahi mil paya, thodi der baad try karein."
+        return "अभी AI सर्वर से जवाब नहीं मिल पाया है, थोड़ी देर बाद फिर कोशिश करते हैं।"
     }
 
     fun quickText(
@@ -139,7 +186,7 @@ object Brain {
         if (cleanPrompt.isBlank()) return null
 
         lastFail = ""
-        val systemInstruction = "You are a concise assistant. Reply directly and clearly."
+        val systemInstruction = "You are a sharp, concise Jarvis-style assistant. Reply directly, naturally, and cleanly."
         val timeout = maxTotalMs.toInt().coerceIn(3000, 25000)
 
         val geminiKey = resolveGeminiKey()
@@ -150,6 +197,7 @@ object Brain {
                 model = model,
                 systemInstruction = systemInstruction,
                 userPrompt = cleanPrompt,
+                historyTurns = emptyList(),
                 maxTokens = maxTokens,
                 imageBase64 = imageBase64,
                 timeoutMs = timeout
@@ -165,6 +213,7 @@ object Brain {
                     model = DEFAULT_GROQ_MODEL,
                     systemInstruction = systemInstruction,
                     userPrompt = cleanPrompt,
+                    historyTurns = emptyList(),
                     maxTokens = maxTokens,
                     timeoutMs = timeout
                 )
@@ -194,14 +243,34 @@ object Brain {
         )
     }
 
+    internal fun sanitizeSpokenText(raw: String): String {
+        return raw
+            .replace(Regex("```[\\s\\S]*?```"), " ")
+            .replace(Regex("`([^`]*)`"), "$1")
+            .replace(Regex("\\*\\*([^*]*)\\*\\*"), "$1")
+            .replace(Regex("[*#_~]+"), " ")
+            .replace(Regex("https?://\\S+"), "लिंक")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+
     private fun buildSystemPrompt(userPrompt: String): String {
         val name = try { Prefs.friendName.ifBlank { "Zyro" } } catch (_: Exception) { "Zyro" }
+        val jarvisStyle = try {
+            if (Prefs.jarvisMode) {
+                "Act like Jarvis: composed, sharp, proactive, and helpful, without being dramatic or robotic."
+            } else {
+                "Act like a smart, friendly, sharp personal companion."
+            }
+        } catch (_: Exception) {
+            "Act like a sharp, helpful personal assistant."
+        }
         val langHint = if (userPrompt.any { it.code in 0x0900..0x097F }) {
             "Reply naturally in clear Hindi/Hinglish matching the user."
         } else {
-            "Reply clearly and concisely in Hindi/Hinglish or English matching the user."
+            "Reply clearly and naturally in Hindi/Hinglish or English matching the user."
         }
-        return "You are $name, an Android voice & screen assistant for Zyro. $langHint Keep responses crisp, helpful, and easy to speak aloud."
+        return "You are $name, an autonomous Android voice & screen assistant. $jarvisStyle $langHint Keep spoken answers crisp (1-3 short sentences unless asked for detail), natural for TTS, with no markdown symbols."
     }
 
     private data class GeminiResult(
@@ -214,6 +283,7 @@ object Brain {
         model: String,
         systemInstruction: String,
         userPrompt: String,
+        historyTurns: List<Turn>,
         maxTokens: Int,
         imageBase64: String?,
         timeoutMs: Int = 15000
@@ -229,7 +299,18 @@ object Brain {
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
             }
 
-            val parts = JSONArray().apply {
+            val contents = JSONArray()
+            if (imageBase64.isNullOrBlank()) {
+                for (turn in historyTurns) {
+                    contents.put(
+                        JSONObject()
+                            .put("role", turn.role)
+                            .put("parts", JSONArray().put(JSONObject().put("text", turn.text)))
+                    )
+                }
+            }
+
+            val currentParts = JSONArray().apply {
                 put(JSONObject().put("text", userPrompt))
                 if (!imageBase64.isNullOrBlank()) {
                     put(
@@ -242,18 +323,19 @@ object Brain {
                     )
                 }
             }
+            contents.put(JSONObject().put("role", "user").put("parts", currentParts))
 
             val body = JSONObject().apply {
                 put(
                     "systemInstruction",
                     JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemInstruction)))
                 )
-                put("contents", JSONArray().put(JSONObject().put("parts", parts)))
+                put("contents", contents)
                 put(
                     "generationConfig",
                     JSONObject()
                         .put("maxOutputTokens", maxTokens)
-                        .put("temperature", 0.4)
+                        .put("temperature", 0.35)
                 )
             }
 
@@ -298,6 +380,7 @@ object Brain {
         model: String,
         systemInstruction: String,
         userPrompt: String,
+        historyTurns: List<Turn>,
         maxTokens: Int,
         timeoutMs: Int = 12000
     ): String? {
@@ -315,6 +398,10 @@ object Brain {
 
             val messages = JSONArray().apply {
                 put(JSONObject().put("role", "system").put("content", systemInstruction))
+                for (turn in historyTurns) {
+                    val role = if (turn.role == "model") "assistant" else turn.role
+                    put(JSONObject().put("role", role).put("content", turn.text))
+                }
                 put(JSONObject().put("role", "user").put("content", userPrompt))
             }
 
@@ -322,7 +409,7 @@ object Brain {
                 put("model", model)
                 put("messages", messages)
                 put("max_tokens", maxTokens)
-                put("temperature", 0.4)
+                put("temperature", 0.35)
             }
 
             OutputStreamWriter(conn.outputStream, "UTF-8").use { it.write(body.toString()) }

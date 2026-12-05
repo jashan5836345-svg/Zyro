@@ -21,7 +21,6 @@ import java.util.Locale
 class Assistant private constructor(private val app: Context) {
     init { CrashLog.install(app); Doctor.onStart(app) }
 
-
     companion object {
         @Volatile private var inst: Assistant? = null
         fun get(ctx: Context): Assistant {
@@ -119,6 +118,11 @@ class Assistant private constructor(private val app: Context) {
                 state("Ready", OrbView.IDLE)
             }
         }
+    }
+
+    private fun cleanSpeech(raw: String): String {
+        val stripped = Emotion.strip(raw)
+        return Brain.sanitizeSpokenText(stripped)
     }
 
     private fun log(line: String) {
@@ -308,6 +312,7 @@ class Assistant private constructor(private val app: Context) {
             AirControl.stop()
             Live.stop()
             Agent.cancel()
+            Brain.clearHistory()
             Pro.stop(app)
             Pro.translateLang = null
             Pro.capKind = null
@@ -550,7 +555,7 @@ class Assistant private constructor(private val app: Context) {
             if (rest.isBlank()) {
                 awakeUntil = System.currentTimeMillis() + 25_000
                 log("You: $text")
-                val yes = "हाँ, बोलो।"
+                val yes = if (Prefs.jarvisMode) "जी सर, बोलिए।" else "हाँ, बोलो।"
                 log("${Prefs.friendName}: $yes")
                 state("Speaking…", OrbView.SPEAK)
                 voice.speak(yes) { if (active) listen() }
@@ -562,7 +567,7 @@ class Assistant private constructor(private val app: Context) {
         log("You: $text")
         val lower = text.lowercase(Locale.getDefault())
         if (text.length < 30 && OFF_PHRASES.any { lower.contains(it) }) {
-            val bye = "ठीक है, बाय! जब मन करे, फिर बुला लेना।"
+            val bye = if (Prefs.jarvisMode) "ठीक है सर, जब भी ज़रूरत हो आवाज़ दीजिएगा।" else "ठीक है, बाय! जब मन करे, फिर बुला लेना।"
             log("${Prefs.friendName}: $bye")
             state("Speaking…", OrbView.SPEAK)
             voice.speak(bye) { stopConversation() }
@@ -628,7 +633,10 @@ class Assistant private constructor(private val app: Context) {
             try { Soul.observe(text) } catch (e: Exception) { }
             var usedAi = false
             val reply = try {
-                if (Smart.persona != null && !Smart.modeCommand(text)) {
+                val pendingAgent = Agent.handlePending(text, text.trim().split(Regex("\\s+")).filter { it.isNotBlank() })
+                if (pendingAgent != null) {
+                    pendingAgent
+                } else if (Smart.persona != null && !Smart.modeCommand(text)) {
                     usedAi = true
                     val wrapped = Smart.wrap(text)
                     Brain.reply(hands, wrapped, wrapped.split(Regex("\\s+")), wrapped)
@@ -659,15 +667,17 @@ class Assistant private constructor(private val app: Context) {
             main.post {
                 if (gen != generation) return@post
                 log("⏱ ${took} ms (" + (if (usedAi) "AI" else "instant") + ")")
-                if (reply.isNotBlank()) log("${Prefs.friendName}: ${Emotion.strip(reply)}")
+                val spoken = cleanSpeech(reply)
+                if (spoken.isNotBlank()) log("${Prefs.friendName}: $spoken")
                 state("Speaking…", OrbView.SPEAK)
-                speakThenListen(reply)
+                speakThenListen(spoken)
             }
         }.start()
     }
 
     private fun speakThenListen(reply: String) {
-        if (reply.isBlank()) {
+        val spoken = cleanSpeech(reply)
+        if (spoken.isBlank()) {
             awakeUntil = System.currentTimeMillis() + 25_000
             if (active) listen() else state("Ready", OrbView.IDLE)
             return
@@ -679,7 +689,7 @@ class Assistant private constructor(private val app: Context) {
             return
         }
         val my = generation
-        voice.speak(reply) {
+        voice.speak(spoken) {
             stopBarge()
             awakeUntil = System.currentTimeMillis() + 25_000
             if (active) listen() else state("Ready", OrbView.IDLE)
@@ -715,7 +725,13 @@ class Assistant private constructor(private val app: Context) {
                     imageBase64 = jpegBase64
                 )?.let { rawJson ->
                     try {
-                        org.json.JSONObject(rawJson.substring(rawJson.indexOf('{'), rawJson.lastIndexOf('}') + 1)).optString("answer", rawJson)
+                        val s = rawJson.indexOf('{')
+                        val e = rawJson.lastIndexOf('}')
+                        if (s >= 0 && e > s) {
+                            org.json.JSONObject(rawJson.substring(s, e + 1)).optString("answer", rawJson)
+                        } else {
+                            rawJson
+                        }
                     } catch (_: Exception) {
                         rawJson
                     }
@@ -723,7 +739,7 @@ class Assistant private constructor(private val app: Context) {
             } catch (e: Exception) {
                 "फोटो नहीं देख पाया।"
             }
-            val reply = if (doc) Pro.docReply(rawReply) else rawReply.replace(Regex("[*#]+"), "").trim()
+            val reply = if (doc) Pro.docReply(rawReply) else Brain.sanitizeSpokenText(rawReply)
             main.post {
                 if (gen != generation) return@post
                 log("${Prefs.friendName}: $reply")
