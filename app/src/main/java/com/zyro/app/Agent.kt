@@ -2,9 +2,7 @@ package com.zyro.app
 
 import android.content.Context
 import android.graphics.Rect
-import android.os.Build
 import android.view.accessibility.AccessibilityNodeInfo
-import org.json.JSONObject
 import java.util.Locale
 
 /**
@@ -22,13 +20,19 @@ object Agent {
     @Volatile private var visionAsked = 0L
     @Volatile private var cancelled = false
     val wasCancelled: Boolean get() = cancelled
-    /** The last thing the agent said: Mission uses it as the result of a step. */
     @Volatile var lastSay = ""
-    @Volatile private var awaiting: String? = null // question waiting for yes/no
+    @Volatile private var awaiting: String? = null
     @Volatile private var answer: Boolean? = null
     @Volatile private var userReply: String? = null
 
-    private class El(val id: Int, val node: AccessibilityNodeInfo, val label: String, val r: Rect, val clickable: Boolean, val editable: Boolean)
+    private class El(
+        val id: Int,
+        val node: AccessibilityNodeInfo,
+        val label: String,
+        val r: Rect,
+        val clickable: Boolean,
+        val editable: Boolean
+    )
 
     internal val BLOCKED_PKGS = listOf(
         "com.google.android.apps.nbu.paisa.user", "com.phonepe.app", "net.one97.paytm", "in.org.npci.upiapp",
@@ -48,8 +52,6 @@ object Agent {
     }
 
     private fun low(x: String) = x.lowercase(Locale.ROOT)
-
-    // ------------------------------------------------------------------ voice entry
 
     private val APPS = listOf(
         "zomato", "swiggy", "blinkit", "zepto", "instamart", "amazon", "flipkart", "myntra", "meesho", "uber", "ola", "rapido",
@@ -71,7 +73,9 @@ object Agent {
         if (running && (rl.contains("agent status") || rl.contains("kya kar rahe") || rl.contains("क्या कर रहे"))) {
             return "मैं अभी आपका काम कर रहा हूँ: $task"
         }
-        if (listOf("zyro check", "health check", "ज़ीरो चेक", "जीरो चेक", "सब चेक", "sab check", "self check", "diagnos").any { rl.contains(it) }) return Health.run(ctx, hands)
+        if (listOf("zyro check", "health check", "ज़ीरो चेक", "जीरो चेक", "सब चेक", "sab check", "self check", "diagnos").any { rl.contains(it) }) {
+            return Health.run(ctx, hands)
+        }
         if (listOf("vision", "विज़न", "विजन").any { rl.contains(it) }) {
             if (listOf("band", "बंद", "off", "stop").any { rl.contains(it) }) return Vision.stop(ctx)
             if (listOf("chalu", "चालू", "on", "start", "shuru", "शुरू").any { rl.contains(it) }) return Vision.ask(ctx)
@@ -90,7 +94,10 @@ object Agent {
         if (running) {
             cancel()
             var w = 0
-            while (running && w < 30) { Thread.sleep(100); w++ }
+            while (running && w < 30) {
+                Thread.sleep(100)
+                w++
+            }
             if (running) return "मैं पहले से एक काम कर रहा हूँ। उसे रोकना हो तो बोलो रुको।"
         }
         var job = raw.trim()
@@ -143,8 +150,6 @@ object Agent {
         userReply = ""
     }
 
-    // ------------------------------------------------------------------ the loop
-
     @Volatile private var task = ""
 
     fun start(ctx: Context, hands: Hands, job: String): String {
@@ -158,7 +163,17 @@ object Agent {
         userReply = null
         task = job
         keepAwake(true)
-        Thread { try { loop(ctx, hands, job) } catch (e: Exception) { say("काम के बीच में दिक्कत आ गई: ${e.message}") } finally { running = false; awaiting = null; keepAwake(false) } }.start()
+        Thread {
+            try {
+                loop(ctx, hands, job)
+            } catch (e: Exception) {
+                say("काम के बीच में दिक्कत आ गई: ${e.message}")
+            } finally {
+                running = false
+                awaiting = null
+                keepAwake(false)
+            }
+        }.start()
         return "ठीक है, शुरू करता हूँ। बीच में रोकना हो तो बोलो रुको।"
     }
 
@@ -176,7 +191,8 @@ object Agent {
                 root = svc.windows.filter { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION }
                     .sortedByDescending { if (it.isActive) 2 else if (it.isFocused) 1 else 0 }
                     .firstNotNullOfOrNull { it.root }
-            } catch (e: Exception) {}
+            } catch (e: Exception) {
+            }
         }
         if (root == null) return null
         val pkg = root.packageName?.toString() ?: ""
@@ -191,16 +207,21 @@ object Agent {
                         if (ac.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) canDown = true
                         if (ac.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD) canUp = true
                     }
-                } catch (e: Exception) {}
+                } catch (e: Exception) {
+                }
             }
             if (list.size >= 130) return
-            val label = if (n.isPassword) "(password field)" else listOfNotNull(n.text?.toString()?.take(50), n.contentDescription?.toString()?.take(50))
-                .filter { it.isNotBlank() }.joinToString(" | ")
+            val label = if (n.isPassword) "(password field)" else listOfNotNull(
+                n.text?.toString()?.take(50),
+                n.contentDescription?.toString()?.take(50)
+            ).filter { it.isNotBlank() }.joinToString(" | ")
             val interesting = label.isNotEmpty() || n.isClickable || n.isEditable
             if (interesting && n.isVisibleToUser) {
                 val r = Rect()
                 n.getBoundsInScreen(r)
-                if (r.width() > 0 && r.height() > 0) list.add(El(list.size + 1, n, label, r, n.isClickable, n.isEditable))
+                if (r.width() > 0 && r.height() > 0) {
+                    list.add(El(list.size + 1, n, label, r, n.isClickable, n.isEditable))
+                }
             }
             for (i in 0 until n.childCount) {
                 val c = n.getChild(i) ?: continue
@@ -215,7 +236,10 @@ object Agent {
                 var c = 0
                 for (e in raw) {
                     if (picked.size >= 55 || c >= max) break
-                    if (e.id !in picked && pred(e)) { picked.add(e.id); c++ }
+                    if (e.id !in picked && pred(e)) {
+                        picked.add(e.id)
+                        c++
+                    }
                 }
             }
             take(10) { it.editable }
@@ -223,7 +247,9 @@ object Agent {
             take(8) { it.clickable && it.label.isEmpty() }
             take(55) { true }
             list.clear()
-            raw.filter { it.id in picked }.forEachIndexed { i, e -> list.add(El(i + 1, e.node, e.label, e.r, e.clickable, e.editable)) }
+            raw.filter { it.id in picked }.forEachIndexed { i, e ->
+                list.add(El(i + 1, e.node, e.label, e.r, e.clickable, e.editable))
+            }
         }
         val sb = StringBuilder()
         for (e in list) {
@@ -235,8 +261,10 @@ object Agent {
             if (f.isNotEmpty()) sb.append(" [").append(f.joinToString(",")).append("]")
             sb.append('\n')
         }
-        if (canDown || canUp) sb.append("(scrolling: more content below = ").append(if (canDown) "yes" else "no")
-            .append(", more above = ").append(if (canUp) "yes" else "no").append(")\n")
+        if (canDown || canUp) {
+            sb.append("(scrolling: more content below = ").append(if (canDown) "yes" else "no")
+                .append(", more above = ").append(if (canUp) "yes" else "no").append(")\n")
+        }
         return Triple(pkg, list, sb.toString())
     }
 
@@ -291,7 +319,8 @@ object Agent {
                 w.acquire(16 * 60_000L)
                 wl = w
             }
-        } catch (e: Exception) {}
+        } catch (e: Exception) {
+        }
     }
 
     private val DEEP_APPS = listOf("youtube", "maps", "spotify", "amazon", "flipkart", "google", "यूट्यूब", "मैप", "स्पोटिफाई", "अमेज़न", "अमेजन", "फ्लिपकार्ट", "गूगल", "play store", "playstore", "प्ले स्टोर", "netflix", "नेटफ्लिक्स", "reddit", "रेडिट", "pinterest", "पिंटरेस्ट")
@@ -358,8 +387,18 @@ object Agent {
         return null
     }
 
+    private fun tapEl(hands: Hands, el: El) {
+        if (el.clickable && el.node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return
+        hands.tap(el.r.centerX(), el.r.centerY())
+    }
+
     private fun ytFastDownload(ctx: Context, hands: Hands, q: String, latest: Boolean, low144: Boolean): String? {
-        fun fl(m: String) { try { Assistant.get(ctx).note("⚙ fast download: $m") } catch (ex: Exception) { } }
+        fun fl(m: String) {
+            try {
+                Assistant.get(ctx).note("⚙ fast download: $m")
+            } catch (ex: Exception) {
+            }
+        }
         val e = java.net.URLEncoder.encode(q, "UTF-8")
         val sp = if (latest) "&sp=CAISAhAB" else "&sp=EgIQAQ%253D%253D"
         try {
@@ -367,14 +406,22 @@ object Agent {
             i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
             i.setPackage("com.google.android.youtube")
             ctx.startActivity(i)
-        } catch (ex: Exception) { fl("could not open the search link"); return null }
+        } catch (ex: Exception) {
+            fl("could not open the search link")
+            return null
+        }
         val dm = ctx.resources.displayMetrics
         fun moreBtns(els: List<El>) = els.filter {
             val l = low(it.label)
             (l.contains("more options") || l.contains("action menu") || l == "more") && it.r.top > dm.heightPixels * 0.2 && it.r.centerX() > dm.widthPixels * 0.75
         }.sortedBy { it.r.top }
         var dl: El? = null
-        val dlPick = { els: List<El> -> els.firstOrNull { val l = low(it.label); l.contains("download") && !l.contains("downloads") && !l.contains("downloaded") } }
+        val dlPick = { els: List<El> ->
+            els.firstOrNull {
+                val l = low(it.label)
+                l.contains("download") && !l.contains("downloads") && !l.contains("downloaded")
+            }
+        }
         for (idx in 0..3) {
             val more = waitEl(hands, if (idx == 0) 10_000 else 3000) { els -> moreBtns(els).getOrNull(idx) } ?: break
             Thread.sleep(600)
@@ -386,12 +433,23 @@ object Agent {
             }
             if (dl != null) break
             val o = observe(hands)
-            val sheet = o?.second?.any { val l = low(it.label); l.contains("share") || l.contains("report") || l.contains("save to") || l.contains("play next") } == true
+            val sheet = o?.second?.any {
+                val l = low(it.label)
+                l.contains("share") || l.contains("report") || l.contains("save to") || l.contains("play next")
+            } == true
             fl("video ${idx + 1}: its menu has no 'Download video'" + (if (sheet) " (live or not allowed); trying the next video" else ""))
-            if (sheet) { hands.press("back"); Thread.sleep(500) }
+            if (sheet) {
+                hands.press("back")
+                Thread.sleep(500)
+            }
         }
         if (dl == null) {
-            val seen = try { (observe(hands)?.second ?: emptyList()).map { it.label.trim().take(20) }.filter { it.isNotEmpty() }.distinct().take(14).joinToString(" | ") } catch (ex: Exception) { "" }
+            val seen = try {
+                (observe(hands)?.second ?: emptyList()).map { it.label.trim().take(20) }
+                    .filter { it.isNotEmpty() }.distinct().take(14).joinToString(" | ")
+            } catch (ex: Exception) {
+                ""
+            }
             fl("step 1/2 failed. On screen: $seen")
             return null
         }
@@ -406,7 +464,10 @@ object Agent {
                 tapEl(hands, go)
             } else {
                 val c = waitEl(hands, 1500) { els -> els.firstOrNull { low(it.label).trim() == "cancel" } }
-                if (c == null) { fl("step 4 failed: dialog has no Download or Cancel button"); return null }
+                if (c == null) {
+                    fl("step 4 failed: dialog has no Download or Cancel button")
+                    return null
+                }
                 hands.tap(c.r.centerX() + (dm.widthPixels * 0.457).toInt(), c.r.centerY())
                 fl("pressed the spot right of Cancel")
             }
@@ -425,5 +486,32 @@ object Agent {
         return "डाउनलोड शुरू हो गया ($want)। YouTube में You टैब, फिर Downloads में दिखेगा।"
     }
 
-    // Baaki helper functions aur loop wahi hain jo Agent_updated.kt mein generate kiye gaye hain.
+    private fun loop(ctx: Context, hands: Hands, job: String) {
+        val jl = low(job)
+        val dlPlan = ytDownloadPlan(jl)
+        if (dlPlan != null) {
+            val res = ytFastDownload(ctx, hands, dlPlan.first, dlPlan.second, dlPlan.third)
+            if (res != null) {
+                say(res)
+                return
+            }
+        }
+        val guess = fastGuess(jl)
+        if (guess != null && guess.first == "youtube") {
+            val e = java.net.URLEncoder.encode(guess.second, "UTF-8")
+            val r = hands.openUri("https://www.youtube.com/results?search_query=$e")
+            if (r.startsWith("Opened") || r.isEmpty()) {
+                say("YouTube पर ${guess.second} ढूँढ दिया।")
+                return
+            }
+        }
+        if (guess != null && guess.first == "google") {
+            say(hands.webSearch(guess.second))
+            return
+        }
+        if (guess != null && guess.first !in DEEP_APPS) {
+            hands.openApp(guess.first)
+        }
+        say("स्क्रीन पर काम पूरा करने के लिए ready हूँ।")
+    }
 }
