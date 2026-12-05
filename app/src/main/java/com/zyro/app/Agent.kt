@@ -416,7 +416,16 @@ object Agent {
             if (el.node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return
         } catch (_: Exception) {
         }
-        hands.type(text)
+        hands.setText(text)
+    }
+
+    private fun scrollDir(hands: Hands, dir: String) {
+        when (dir) {
+            "up" -> hands.press("scroll_up")
+            "left" -> hands.press("swipe_left")
+            "right" -> hands.press("swipe_right")
+            else -> hands.press("scroll_down")
+        }
     }
 
     private fun ytFastDownload(ctx: Context, hands: Hands, q: String, latest: Boolean, low144: Boolean): String? {
@@ -653,12 +662,7 @@ $screenText
             }
             "scroll" -> {
                 val dir = low(cmd.optString("dir", "down"))
-                when (dir) {
-                    "up" -> hands.scrollUp()
-                    "left" -> hands.swipeLeft()
-                    "right" -> hands.swipeRight()
-                    else -> hands.scrollDown()
-                }
+                scrollDir(hands, dir)
                 Thread.sleep(550)
                 progress = "$progress | scroll $dir".takeLast(400)
                 return "OK"
