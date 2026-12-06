@@ -24,7 +24,7 @@ import org.json.JSONObject
  * Zyro Jarvis-Class Autonomous Phone Agent.
  * - Multi-action batching: executes tap + input + enter in a single LLM turn.
  * - Self-healing recovery: auto-scrolls, dismisses overlays, and re-plans when stuck.
- * - Context & habit memory: remembers user preferences across sessions.
+ * - Context & habit memory: remembers user preferences and Layer 2 outcomes across sessions.
  * - Strict safety gates: confirms payments, orders, sends, and deletes with exact details.
  */
 object Agent {
@@ -42,6 +42,8 @@ object Agent {
     @Volatile private var task = ""
     @Volatile private var planText = ""
     @Volatile private var progress = ""
+    @Volatile private var currentPkg = ""
+    @Volatile private var outcomeRecorded = false
 
     private val actionHistory = ArrayDeque<String>()
 
@@ -69,10 +71,16 @@ object Agent {
 
     fun init(ctx: Context) {
         appCtx = ctx.applicationContext
+        AppContextMemory.init(ctx.applicationContext)
     }
 
     fun warmUp(ctx: Context? = null) {
-        if (ctx != null) appCtx = ctx.applicationContext
+        if (ctx != null) {
+            appCtx = ctx.applicationContext
+            AppContextMemory.warmUp(ctx.applicationContext)
+        } else {
+            AppContextMemory.warmUp()
+        }
     }
 
     private fun low(x: String) = x.lowercase(Locale.ROOT)
@@ -185,6 +193,8 @@ object Agent {
         if (running) return "मैं पहले से एक काम कर रहा हूँ।"
         running = true
         cancelled = false
+        outcomeRecorded = false
+        currentPkg = ""
         awaiting = null
         answer = null
         userReply = null
@@ -194,14 +204,39 @@ object Agent {
             try {
                 loop(ctx, hands, job)
             } catch (e: Exception) {
+                recordOutcomeOnce(ctx, job, success = false, note = e.message ?: "exception")
                 say("काम के बीच में दिक्कत आ गई: ${e.message}")
             } finally {
+                if (cancelled && !outcomeRecorded) {
+                    recordOutcomeOnce(ctx, job, success = false, note = "cancelled by user")
+                }
                 running = false
                 awaiting = null
                 keepAwake(false)
             }
         }.start()
         return "ठीक है, शुरू करता हूँ। बीच में रोकना हो तो बोलो रुको।"
+    }
+
+    private fun recordOutcomeOnce(
+        ctx: Context,
+        job: String,
+        success: Boolean,
+        note: String,
+        pkgOverride: String = ""
+    ) {
+        if (outcomeRecorded) return
+        outcomeRecorded = true
+        val resolvedPkg = pkgOverride.ifBlank { currentPkg }
+        val guide = AppPlaybook.detectAppFromCommand(job)
+        AppContextMemory.recordTaskOutcome(
+            command = job,
+            packageName = resolvedPkg.ifBlank { guide?.packageName ?: "" },
+            appName = guide?.name ?: "",
+            success = success,
+            note = note,
+            ctx = ctx
+        )
     }
 
     private fun say(text: String) {
@@ -247,6 +282,7 @@ object Agent {
         }
         if (root == null) return null
         val pkg = root.packageName?.toString() ?: ""
+        if (pkg.isNotBlank()) currentPkg = pkg
         val list = ArrayList<El>()
         val contextTexts = ArrayList<String>()
         var canDown = false
@@ -578,6 +614,7 @@ object Agent {
         val key = Prefs.apiKey.trim()
         if (key.isEmpty()) return null
         val guidance = AppPlaybook.buildContextForCommand("$job$pkg")
+        val layer2Memory = AppContextMemory.buildMemoryContext(job, pkg, ctx)
         val habits = getHabits(ctx)
         val hist = if (actionHistory.isEmpty()) "none" else actionHistory.joinToString(" -> ")
 
@@ -607,7 +644,7 @@ Rules:
 - Never enter passwords, PINs, or OTPs.
 - Use Visible info/prices to verify items and mention exact amounts before final confirmation.
 - Pick only IDs listed on screen.
-$guidance
+$guidance${if (layer2Memory.isNotBlank()) layer2Memory else ""}
 """.trimIndent()
 
         val userPrompt = """
@@ -673,11 +710,13 @@ $screenText
                 val mem = cmd.optString("remember", "").trim()
                 if (mem.isNotEmpty()) rememberHabit(ctx, mem)
                 val msg = cmd.optString("say", "काम पूरा हो गया।").ifBlank { "काम पूरा हो गया।" }
+                recordOutcomeOnce(ctx, task, success = true, note = mem.ifBlank { msg })
                 say(msg)
                 return "DONE"
             }
             "fail" -> {
                 val msg = cmd.optString("say", "यह काम पूरा नहीं हो पाया।").ifBlank { "यह काम पूरा नहीं हो पाया।" }
+                recordOutcomeOnce(ctx, task, success = false, note = msg)
                 say(msg)
                 return "DONE"
             }
@@ -685,6 +724,7 @@ $screenText
                 val q = cmd.optString("question", "आगे क्या करूँ?").ifBlank { "आगे क्या करूँ?" }
                 val reply = askUser(q)
                 if (reply == null) {
+                    recordOutcomeOnce(ctx, task, success = false, note = "user did not answer")
                     say("ठीक है, रोक दिया।")
                     return "DONE"
                 }
@@ -708,6 +748,7 @@ $screenText
                 val app = cmd.optString("app", "").trim()
                 if (app.isEmpty()) return null
                 if (low(app) in BLOCKED_PKGS) {
+                    recordOutcomeOnce(ctx, task, success = false, note = "blocked app: $app")
                     say("सुरक्षा कारणों से इस ऐप पर काम नहीं कर सकता।")
                     return "DONE"
                 }
@@ -727,12 +768,14 @@ $screenText
                 val id = cmd.optInt("id", -1)
                 val el = els.firstOrNull { it.id == id } ?: return null
                 if (el.label.contains("(password field)", ignoreCase = true)) {
+                    recordOutcomeOnce(ctx, task, success = false, note = "password field guard")
                     say("पासवर्ड फील्ड पर मैं अपने आप टैप नहीं करूँगा।")
                     return "DONE"
                 }
                 if (risky(el.label) || risky(reason)) {
                     val ok = confirm("\"${el.label.ifBlank { reason }}\" पर क्लिक करूँ?")
                     if (!ok) {
+                        recordOutcomeOnce(ctx, task, success = false, note = "declined risky tap")
                         say("ठीक है, रोक दिया।")
                         return "DONE"
                     }
@@ -748,12 +791,14 @@ $screenText
                 val submit = cmd.optBoolean("submit", false)
                 val el = els.firstOrNull { it.id == id } ?: return null
                 if (el.label.contains("(password field)", ignoreCase = true)) {
+                    recordOutcomeOnce(ctx, task, success = false, note = "password input guard")
                     say("पासवर्ड फील्ड में मैं टाइप नहीं करूँगा।")
                     return "DONE"
                 }
                 if (risky(text) || risky(reason)) {
                     val ok = confirm("क्या मैं \"$text\" लिख दूँ?")
                     if (!ok) {
+                        recordOutcomeOnce(ctx, task, success = false, note = "declined risky input")
                         say("ठीक है, रोक दिया।")
                         return "DONE"
                     }
@@ -778,6 +823,7 @@ $screenText
 
         for (step in 1..maxSteps) {
             if (cancelled) {
+                recordOutcomeOnce(ctx, job, success = false, note = "cancelled")
                 say("काम रोक दिया।")
                 return
             }
@@ -788,6 +834,7 @@ $screenText
             }
             val (pkg, els, screenText) = obs
             if (pkg in BLOCKED_PKGS) {
+                recordOutcomeOnce(ctx, job, success = false, note = "blocked package: $pkg", pkgOverride = pkg)
                 say("सुरक्षा के कारण इस स्क्रीन पर एजेंट नहीं चल सकता।")
                 return
             }
@@ -818,6 +865,7 @@ $screenText
             } else if (sameScreenCount >= 6) {
                 val okRetry = confirm("यह स्क्रीन बार-बार एक ही जगह रुक रही है, क्या मैं फिर से कोशिश करूँ?")
                 if (!okRetry) {
+                    recordOutcomeOnce(ctx, job, success = false, note = "stuck on screen", pkgOverride = pkg)
                     say("ठीक है, रोक दिया।")
                     return
                 }
@@ -827,6 +875,7 @@ $screenText
 
             val response = askGeminiPlan(ctx, job, pkg, screenText, step, recoveryHint)
             if (response == null) {
+                recordOutcomeOnce(ctx, job, success = false, note = "no model response", pkgOverride = pkg)
                 if (step == 1) {
                     say("स्क्रीन पर काम करने के लिए ready हूँ, लेकिन जवाब नहीं मिल पाया।")
                 } else {
@@ -846,6 +895,7 @@ $screenText
 
             for (i in 0 until stepsArr.length().coerceAtMost(3)) {
                 if (cancelled) {
+                    recordOutcomeOnce(ctx, job, success = false, note = "cancelled mid-batch", pkgOverride = pkg)
                     say("काम रोक दिया।")
                     return
                 }
@@ -862,6 +912,7 @@ $screenText
 
         val okMore = confirm("अभी तक काफी कदम हो चुके हैं, क्या मैं और आगे जारी रखूँ?")
         if (!okMore) {
+            recordOutcomeOnce(ctx, job, success = false, note = "stopped at step limit")
             say("ठीक है, रोक दिया।")
             return
         }
@@ -878,6 +929,7 @@ $screenText
         if (dlPlan != null) {
             val res = ytFastDownload(ctx, hands, dlPlan.first, dlPlan.second, dlPlan.third)
             if (res != null) {
+                recordOutcomeOnce(ctx, job, success = true, note = "ytFastDownload", pkgOverride = "com.google.android.youtube")
                 say(res)
                 return
             }
@@ -888,12 +940,15 @@ $screenText
             val e = URLEncoder.encode(guess.second, "UTF-8")
             val r = hands.openUri("[https://www.youtube.com/results?search_query=$e](https://www.youtube.com/results?search_query=$e)")
             if (r.startsWith("Opened") || r.isEmpty()) {
+                recordOutcomeOnce(ctx, job, success = true, note = "yt fast search", pkgOverride = "com.google.android.youtube")
                 say("YouTube पर ${guess.second} ढूँढ दिया।")
                 return
             }
         }
         if (guess != null && guess.first == "google") {
-            say(hands.webSearch(guess.second))
+            val out = hands.webSearch(guess.second)
+            recordOutcomeOnce(ctx, job, success = true, note = "google fast search", pkgOverride = "com.google.android.googlequicksearchbox")
+            say(out)
             return
         }
         if (guess != null && guess.first !in DEEP_APPS) {

@@ -8,7 +8,7 @@ import java.util.Locale
 
 /**
  * PlaybookRunner.kt
- * User ke command ko samajhkar sabse tez execution plan banata hai
+ * User ke command aur Layer 2 context memory ko samajhkar sabse tez execution plan banata hai
  * (ya toh seedha Deep-Link Intent ya phir AppPlaybook ke UI steps).
  */
 object PlaybookRunner {
@@ -40,15 +40,16 @@ object PlaybookRunner {
         rawCommand: String,
         targetQuery: String? = null,
         phoneOrUser: String? = null,
-        destination: String? = null
+        destination: String? = null,
+        context: Context? = null
     ): ExecutionPlan {
-        val guide = AppPlaybook.detectAppFromCommand(rawCommand)
+        val lower = rawCommand.lowercase(Locale.ROOT)
+        val detectedGuide = AppPlaybook.detectAppFromCommand(rawCommand)
+        val guide = detectedGuide ?: resolvePreferredGuide(lower, context)
             ?: return ExecutionPlan.FallbackLaunch(
                 packageName = "",
-                reason = "No matching app found in AppPlaybook for command: $rawCommand"
+                reason = "No matching app found in AppPlaybook or AppContextMemory for command: $rawCommand"
             )
-
-        val lower = rawCommand.lowercase(Locale.ROOT)
 
         when (guide.packageName) {
             "com.whatsapp" -> {
@@ -149,11 +150,41 @@ object PlaybookRunner {
         )
     }
 
-    fun launchApp(context: Context, packageName: String): Boolean {
+    fun launchApp(context: Context, packageName: String, command: String = ""): Boolean {
         val launchIntent = context.packageManager.getLaunchIntentForPackage(packageName) ?: return false
         launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(launchIntent)
+        if (command.isNotBlank()) {
+            AppContextMemory.recordTaskOutcome(
+                command = command,
+                packageName = packageName,
+                success = true,
+                note = "launched via PlaybookRunner",
+                ctx = context
+            )
+        }
         return true
+    }
+
+    private fun resolvePreferredGuide(lower: String, context: Context?): AppPlaybook.AppGuide? {
+        val categoryHints = listOf(
+            "Food" to listOf("food", "khana", "eat", "biryani", "pizza", "burger", "order"),
+            "Grocery" to listOf("grocery", "sabzi", "milk", "vegetables"),
+            "Ride" to listOf("cab", "auto", "bike", "ride", "drop", "pickup"),
+            "Music" to listOf("song", "music", "gaana", "playlist"),
+            "Video" to listOf("video", "watch", "shorts", "movie"),
+            "Maps" to listOf("navigate", "directions", "map", "rasta")
+        )
+        for ((category, keywords) in categoryHints) {
+            if (keywords.any { lower.contains(it) }) {
+                val pref = AppContextMemory.getPreferredAppForCategory(category, context)
+                if (pref != null && pref.packageName.isNotBlank()) {
+                    val byPkg = AppPlaybook.guideForPackage(pref.packageName)
+                    if (byPkg != null) return byPkg
+                }
+            }
+        }
+        return null
     }
 
     private fun inferTaskKey(lower: String, guide: AppPlaybook.AppGuide): String {

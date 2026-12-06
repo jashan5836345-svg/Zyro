@@ -31,6 +31,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         AppPlaybook.warmUp()
         Agent.warmUp(this)
+        AppContextMemory.warmUp(this)
         assistant = Assistant.get(this)
         val bg = Color.rgb(2, 11, 18)
         window.statusBarColor = bg
