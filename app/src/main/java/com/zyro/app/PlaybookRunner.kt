@@ -73,7 +73,7 @@ object PlaybookRunner {
             }
 
             "com.google.android.apps.maps" -> {
-                val dest = destination ?: targetQuery ?: extractAfterKeyword(lower, listOf("to ", "for ", "navigate "))
+                val dest = destination ?: targetQuery ?: extractAfterKeyword(lower, listOf("to ", "for ", "navigate ", "par ", "pe "))
                 if (!dest.isNullOrBlank()) {
                     val uri = Uri.parse("google.navigation:q=${Uri.encode(dest.trim())}")
                     return ExecutionPlan.DirectIntent(
@@ -104,7 +104,7 @@ object PlaybookRunner {
             }
 
             "com.spotify.music" -> {
-                val q = targetQuery ?: extractAfterKeyword(lower, listOf("play ", "song ", "search "))
+                val q = targetQuery ?: extractAfterKeyword(lower, listOf("play ", "song ", "search ", "chalao ", "chala "))
                 if (!q.isNullOrBlank()) {
                     val uri = Uri.parse("spotify:search:${Uri.encode(q.trim())}")
                     return ExecutionPlan.DirectIntent(
@@ -120,7 +120,7 @@ object PlaybookRunner {
             }
 
             "com.google.android.youtube" -> {
-                val q = targetQuery ?: extractAfterKeyword(lower, listOf("play ", "watch ", "search "))
+                val q = targetQuery ?: extractAfterKeyword(lower, listOf("play ", "watch ", "search ", "chalao ", "chala "))
                 if (!q.isNullOrBlank()) {
                     val uri = Uri.parse("https://www.youtube.com/results?search_query=${Uri.encode(q.trim())}")
                     return ExecutionPlan.DirectIntent(

@@ -22,7 +22,8 @@ import org.json.JSONObject
 
 /**
  * Zyro Jarvis-Class Autonomous Phone Agent.
- * - Multi-action batching: executes tap + input + enter in a single LLM turn.
+ * - Multi-action batching + dynamic UI wait: executes tap + input + enter without idle sleep.
+ * - Direct PlaybookRunner fast-path: fires intents immediately when matched.
  * - Self-healing recovery: auto-scrolls, dismisses overlays, learns friction rules, and re-plans when stuck.
  * - Context & habit memory: remembers user preferences, Layer 2 outcomes, Layer 3 workflows,
  *   Layer 4 healing hints, and Layer 5 goals/safety decisions.
@@ -76,6 +77,7 @@ object Agent {
         WorkflowMemory.init(ctx.applicationContext)
         SelfHealingMemory.init(ctx.applicationContext)
         GoalAndSafetyMemory.init(ctx.applicationContext)
+        AutonomousSkills.warmUp(ctx.applicationContext)
     }
 
     fun warmUp(ctx: Context? = null) {
@@ -85,11 +87,13 @@ object Agent {
             WorkflowMemory.warmUp(ctx.applicationContext)
             SelfHealingMemory.warmUp(ctx.applicationContext)
             GoalAndSafetyMemory.warmUp(ctx.applicationContext)
+            AutonomousSkills.warmUp(ctx.applicationContext)
         } else {
             AppContextMemory.warmUp()
             WorkflowMemory.warmUp()
             SelfHealingMemory.warmUp()
             GoalAndSafetyMemory.warmUp()
+            AutonomousSkills.warmUp()
         }
     }
 
@@ -127,8 +131,12 @@ object Agent {
             if (listOf("band", "बंद", "off", "stop").any { rl.contains(it) }) return Vision.stop(ctx)
             if (listOf("chalu", "चालू", "on", "start", "shuru", "शुरू").any { rl.contains(it) }) return Vision.ask(ctx)
         }
+        if (AutonomousSkills.isNewsBriefingCommand(rl)) {
+            return AutonomousSkills.runNewsBriefing(ctx, raw)
+        }
         val tn = Local.strip(rl)
         val explicit = TRIGGERS.any { tn.contains(Local.strip(it)) }
+        val skillTrigger = AutonomousSkills.isAutonomousSkillCommand(rl)
         val smart = !explicit && APPS.any { tn.contains(Local.strip(it)) } && ACTS.any { tn.contains(Local.strip(it)) } &&
             (rl.contains(" par ") || rl.contains(" पर ") || rl.contains(" me ") || rl.contains(" में ") || rl.contains(" on ") || rl.contains(" se ") || rl.contains(" से "))
         val heavy = !explicit && !smart && APPS.any { tn.contains(Local.strip(it)) } && ACTS2.any { tn.contains(Local.strip(it)) } &&
@@ -137,12 +145,12 @@ object Agent {
         val multi = !explicit && !smart && raw.trim().split(Regex("\\s+")).size >= 9 &&
             connectors.any { tn.contains(Local.strip(it)) } &&
             listOf("open", "kholo", "खोल", "baat", "बात", "upload", "bhej", "भेज", "search", "ढूंढ", "download", "लिख", "likh").any { tn.contains(Local.strip(it)) }
-        if (!explicit && !smart && !multi && !heavy) return null
+        if (!explicit && !skillTrigger && !smart && !multi && !heavy) return null
         if (running) {
             cancel()
             var w = 0
-            while (running && w < 30) {
-                Thread.sleep(100)
+            while (running && w < 20) {
+                Thread.sleep(75)
                 w++
             }
             if (running) return "मैं पहले से एक काम कर रहा हूँ। उसे रोकना हो तो बोलो रुको।"
@@ -320,7 +328,7 @@ object Agent {
         var canDown = false
         var canUp = false
         fun walk(n: AccessibilityNodeInfo, depth: Int) {
-            if (depth > 30) return
+            if (depth > 28) return
             if (n.isScrollable && n.isVisibleToUser) {
                 try {
                     for (ac in n.actionList) {
@@ -330,7 +338,7 @@ object Agent {
                 } catch (_: Exception) {
                 }
             }
-            if (list.size >= 140) return
+            if (list.size >= 130) return
             val label = if (n.isPassword) "(password field)" else listOfNotNull(
                 n.text?.toString()?.take(60),
                 n.contentDescription?.toString()?.take(60)
@@ -342,7 +350,7 @@ object Agent {
                 if (r.width() > 0 && r.height() > 0) {
                     if (n.isClickable || n.isEditable) {
                         list.add(El(list.size + 1, n, label, r, n.isClickable, n.isEditable))
-                    } else if (label.isNotEmpty() && contextTexts.size < 25) {
+                    } else if (label.isNotEmpty() && contextTexts.size < 22) {
                         contextTexts.add(label)
                     }
                 }
@@ -353,13 +361,13 @@ object Agent {
             }
         }
         walk(root, 0)
-        if (list.size > 60) {
+        if (list.size > 56) {
             val raw = ArrayList(list)
             val picked = HashSet<Int>()
             fun take(max: Int, pred: (El) -> Boolean) {
                 var c = 0
                 for (e in raw) {
-                    if (picked.size >= 60 || c >= max) break
+                    if (picked.size >= 56 || c >= max) break
                     if (e.id !in picked && pred(e)) {
                         picked.add(e.id)
                         c++
@@ -367,9 +375,9 @@ object Agent {
                 }
             }
             take(12) { it.editable }
-            take(38) { it.clickable && it.label.isNotEmpty() }
-            take(10) { it.clickable && it.label.isEmpty() }
-            take(60) { true }
+            take(36) { it.clickable && it.label.isNotEmpty() }
+            take(8) { it.clickable && it.label.isEmpty() }
+            take(56) { true }
             list.clear()
             raw.filter { it.id in picked }.forEachIndexed { i, e ->
                 list.add(El(i + 1, e.node, e.label, e.r, e.clickable, e.editable))
@@ -377,7 +385,7 @@ object Agent {
         }
         val sb = StringBuilder()
         if (contextTexts.isNotEmpty()) {
-            sb.append("Visible info/prices: ").append(contextTexts.distinct().take(18).joinToString(" | ")).append('\n')
+            sb.append("Visible info/prices: ").append(contextTexts.distinct().take(16).joinToString(" | ")).append('\n')
         }
         for (e in list) {
             sb.append(e.id).append(": ")
@@ -395,6 +403,25 @@ object Agent {
         return Triple(pkg, list, sb.toString())
     }
 
+    private fun screenSnapshot(hands: Hands): String {
+        val o = observe(hands) ?: return ""
+        return "${o.first}\vert{}${o.third}"
+    }
+
+    /**
+     * Fixed sleep ke bajay UI badalte hi turant return karta hai (max budget `maxWaitMs`).
+     */
+    private fun waitForScreenChange(hands: Hands, beforeSnap: String, maxWaitMs: Long = 1200, minWaitMs: Long = 80): Boolean {
+        val start = System.currentTimeMillis()
+        if (minWaitMs > 0) Thread.sleep(minWaitMs)
+        while (!cancelled && System.currentTimeMillis() - start < maxWaitMs) {
+            val now = screenSnapshot(hands)
+            if (now.isNotEmpty() && now != beforeSnap) return true
+            Thread.sleep(70)
+        }
+        return false
+    }
+
     private fun risky(label: String): Boolean {
         val l = low(label)
         if (l.isEmpty()) return false
@@ -406,7 +433,7 @@ object Agent {
         awaiting = "confirm"
         say(question)
         val end = System.currentTimeMillis() + 45_000
-        while (answer == null && !cancelled && System.currentTimeMillis() < end) Thread.sleep(250)
+        while (answer == null && !cancelled && System.currentTimeMillis() < end) Thread.sleep(200)
         val a = answer == true
         awaiting = null
         answer = null
@@ -418,7 +445,7 @@ object Agent {
         awaiting = "ask"
         say(question)
         val end = System.currentTimeMillis() + 60_000
-        while (userReply == null && !cancelled && System.currentTimeMillis() < end) Thread.sleep(250)
+        while (userReply == null && !cancelled && System.currentTimeMillis() < end) Thread.sleep(200)
         val r = userReply
         awaiting = null
         userReply = null
@@ -505,7 +532,7 @@ object Agent {
             val o = observe(hands)
             val el = o?.second?.let(pick)
             if (el != null) return el
-            Thread.sleep(200)
+            Thread.sleep(110)
         }
         return null
     }
@@ -520,7 +547,7 @@ object Agent {
             if (!el.node.isFocused) {
                 el.node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
                 hands.tap(el.r.centerX(), el.r.centerY())
-                Thread.sleep(140)
+                Thread.sleep(80)
             }
             val args = Bundle().apply {
                 putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
@@ -544,12 +571,6 @@ object Agent {
     }
 
     private fun ytFastDownload(ctx: Context, hands: Hands, q: String, latest: Boolean, low144: Boolean): String? {
-        fun fl(m: String) {
-            try {
-                Assistant.get(ctx).note("⚙ fast download: $m")
-            } catch (_: Exception) {
-            }
-        }
         val e = URLEncoder.encode(q, "UTF-8")
         val sp = if (latest) "&sp=CAISAhAB" else "&sp=EgIQAQ%253D%253D"
         try {
@@ -559,7 +580,6 @@ object Agent {
             }
             ctx.startActivity(i)
         } catch (_: Exception) {
-            fl("could not open the search link")
             return null
         }
         val dm = ctx.resources.displayMetrics
@@ -575,13 +595,12 @@ object Agent {
             }
         }
         for (idx in 0..3) {
-            val more = waitEl(hands, if (idx == 0) 10_000 else 3000) { els -> moreBtns(els).getOrNull(idx) } ?: break
-            Thread.sleep(550)
+            val more = waitEl(hands, if (idx == 0) 7_500 else 2200) { els -> moreBtns(els).getOrNull(idx) } ?: break
             tapEl(hands, more)
-            dl = waitEl(hands, 2500, dlPick)
+            dl = waitEl(hands, 1800, dlPick)
             if (dl == null) {
                 hands.tap(more.r.centerX(), more.r.centerY())
-                dl = waitEl(hands, 2000, dlPick)
+                dl = waitEl(hands, 1400, dlPick)
             }
             if (dl != null) break
             val o = observe(hands)
@@ -591,30 +610,29 @@ object Agent {
             } == true
             if (sheet) {
                 hands.press("back")
-                Thread.sleep(450)
+                Thread.sleep(180)
             }
         }
         if (dl == null) return null
         tapEl(hands, dl)
         val want = if (low144) "144p" else "360p"
-        val opt = waitEl(hands, 3000) { els -> els.firstOrNull { low(it.label).contains(want) } }
+        val opt = waitEl(hands, 2200) { els -> els.firstOrNull { low(it.label).contains(want) } }
         if (opt != null) {
             tapEl(hands, opt)
-            Thread.sleep(220)
-            val go = waitEl(hands, 1800) { els -> els.filter { low(it.label).trim() == "download" }.maxByOrNull { it.r.top } }
+            val go = waitEl(hands, 1400) { els -> els.filter { low(it.label).trim() == "download" }.maxByOrNull { it.r.top } }
             if (go != null) {
                 tapEl(hands, go)
             } else {
-                val c = waitEl(hands, 1500) { els -> els.firstOrNull { low(it.label).trim() == "cancel" } } ?: return null
+                val c = waitEl(hands, 1200) { els -> els.firstOrNull { low(it.label).trim() == "cancel" } } ?: return null
                 hands.tap(c.r.centerX() + (dm.widthPixels * 0.457).toInt(), c.r.centerY())
             }
         } else {
-            val directGo = waitEl(hands, 1200) { els ->
+            val directGo = waitEl(hands, 1000) { els ->
                 els.firstOrNull { val l = low(it.label).trim(); l == "download" || l.startsWith("downloading") }
             } ?: return null
             if (low(directGo.label).trim() == "download") tapEl(hands, directGo)
         }
-        Thread.sleep(650)
+        Thread.sleep(250)
         return "डाउनलोड शुरू हो गया ($want)। YouTube में You टैब, फिर Downloads में दिखेगा।"
     }
 
@@ -623,8 +641,9 @@ object Agent {
         for (e in els) {
             val l = low(e.label).trim()
             if (l in REFLEX_ALWAYS || l in REFLEX_SOFT) {
+                val before = "$pkg|$screenText"
                 tapEl(hands, e)
-                Thread.sleep(350)
+                waitForScreenChange(hands, before, maxWaitMs = 500, minWaitMs = 60)
                 if (ctx != null) {
                     SelfHealingMemory.markHealed(pkg, screenText, "dismiss_popup(\"$l\")", ctx)
                 }
@@ -632,11 +651,6 @@ object Agent {
             }
         }
         return false
-    }
-
-    private fun askGeminiStep(job: String, pkg: String, screenText: String, step: Int): JSONObject? {
-        val ctx = appCtx ?: return null
-        return askGeminiPlan(ctx, job, pkg, screenText, step, "")
     }
 
     private fun askGeminiPlan(
@@ -654,12 +668,13 @@ object Agent {
         val layer3Workflow = WorkflowMemory.buildWorkflowContext(job, pkg, ctx)
         val layer4Healing = SelfHealingMemory.buildHealingContext(job, pkg, screenText, ctx)
         val layer5GoalSafety = GoalAndSafetyMemory.buildGoalAndSafetyContext(job, pkg, ctx)
+        val skillContext = AutonomousSkills.buildSkillContext(job, pkg, ctx)
         val habits = getHabits(ctx)
         val hist = if (actionHistory.isEmpty()) "none" else actionHistory.joinToString(" -> ")
 
         val systemPrompt = """
 You are Jarvis, an ultra-fast, autonomous Android screen agent inside Zyro.
-Return ONLY one valid JSON object containing a short `plan` and a `steps` array of 1 to 3 consecutive actions that can execute without waiting for a screen reload (for example: tap a search bar, then input text with submit=true in ONE turn).
+Return ONLY one valid JSON object containing a short `plan` and a `steps` array of 1 to 4 consecutive actions that can execute without waiting for a screen reload (for example: tap a search bar, then input text with submit=true in ONE turn).
 
 JSON format:
 {
@@ -671,14 +686,14 @@ JSON format:
     {"action":"press","key":"back"|"home"|"enter","reason":"<short>"},
     {"action":"open_app","app":"<name>","reason":"<short>"},
     {"action":"ask_user","question":"<hindi/hinglish question>"},
-    {"action":"wait","seconds":<1..3>,"reason":"<short>"},
+    {"action":"wait","seconds":<1..2>,"reason":"<short>"},
     {"action":"done","say":"<hindi/hinglish completion message>","remember":"<optional habit to save>"},
     {"action":"fail","say":"<hindi/hinglish reason>"}
   ]
 }
 
 Rules:
-- Batch safe steps together (e.g. tap input field + type query + submit=true) so tasks finish 5x faster.
+- Batch safe steps together (e.g. tap input field + type query + submit=true) so tasks finish fast.
 - Stop the batch right before any screen navigation, risky action (payment/order/send/delete), or `ask_user`.
 - Never enter passwords, PINs, or OTPs.
 - Use Visible info/prices to verify items and mention exact amounts before final confirmation.
@@ -688,6 +703,7 @@ ${if (layer2Memory.isNotBlank()) layer2Memory else ""}
 ${if (layer3Workflow.isNotBlank()) layer3Workflow else ""}
 ${if (layer4Healing.isNotBlank()) layer4Healing else ""}
 ${if (layer5GoalSafety.isNotBlank()) layer5GoalSafety else ""}
+${if (skillContext.isNotBlank()) skillContext else ""}
 """.trimIndent()
 
         val userPrompt = """
@@ -704,8 +720,8 @@ $screenText
         val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${URLEncoder.encode(key, "UTF-8")}")
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
-            connectTimeout = 10_000
-            readTimeout = 18_000
+            connectTimeout = 7_500
+            readTimeout = 14_000
             doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=UTF-8")
         }
@@ -714,8 +730,9 @@ $screenText
             put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt))))
             put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", userPrompt)))))
             put("generationConfig", JSONObject().apply {
-                put("temperature", 0.15)
+                put("temperature", 0.1)
                 put("responseMimeType", "application/json")
+                put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
             })
         }
 
@@ -776,14 +793,15 @@ $screenText
                 return "BREAK_BATCH"
             }
             "wait" -> {
-                val secs = cmd.optInt("seconds", 1).coerceIn(1, 3)
+                val secs = cmd.optInt("seconds", 1).coerceIn(1, 2)
                 Thread.sleep(secs * 1000L)
                 return "OK"
             }
             "press" -> {
                 val key = low(cmd.optString("key", "back"))
+                val before = screenSnapshot(hands)
                 hands.press(key)
-                Thread.sleep(380)
+                waitForScreenChange(hands, before, maxWaitMs = 700, minWaitMs = 60)
                 recordHistory("press($key)")
                 return "OK"
             }
@@ -795,15 +813,17 @@ $screenText
                     say("सुरक्षा कारणों से इस ऐप पर काम नहीं कर सकता।")
                     return "DONE"
                 }
+                val before = screenSnapshot(hands)
                 hands.openApp(app)
-                Thread.sleep(850)
+                waitForScreenChange(hands, before, maxWaitMs = 1300, minWaitMs = 120)
                 recordHistory("open($app)")
                 return "BREAK_BATCH"
             }
             "scroll" -> {
                 val dir = low(cmd.optString("dir", "down"))
+                val before = screenSnapshot(hands)
                 scrollDir(hands, dir)
-                Thread.sleep(450)
+                waitForScreenChange(hands, before, maxWaitMs = 750, minWaitMs = 60)
                 recordHistory("scroll($dir)")
                 return "BREAK_BATCH"
             }
@@ -831,8 +851,9 @@ $screenText
                         return "DONE"
                     }
                 }
+                val before = screenSnapshot(hands)
                 tapEl(hands, el)
-                Thread.sleep(400)
+                waitForScreenChange(hands, before, maxWaitMs = 800, minWaitMs = 50)
                 recordHistory("tap(${el.label.ifBlank { "#$id" }.take(22)})")
                 return "OK"
             }
@@ -862,12 +883,13 @@ $screenText
                         return "DONE"
                     }
                 }
+                val before = screenSnapshot(hands)
                 typeIntoEl(hands, el, text)
                 if (submit) {
-                    Thread.sleep(160)
+                    Thread.sleep(70)
                     hands.press("enter")
                 }
-                Thread.sleep(420)
+                waitForScreenChange(hands, before, maxWaitMs = 900, minWaitMs = 50)
                 recordHistory("input(\"$text\")")
                 return if (submit) "BREAK_BATCH" else "OK"
             }
@@ -890,7 +912,7 @@ $screenText
             }
             val obs = observe(hands)
             if (obs == null) {
-                Thread.sleep(450)
+                Thread.sleep(160)
                 continue
             }
             val (pkg, els, screenText) = obs
@@ -919,16 +941,18 @@ $screenText
             }
 
             if (sameScreenCount == 2) {
+                val before = sig
                 scrollDir(hands, "down")
-                Thread.sleep(450)
+                waitForScreenChange(hands, before, maxWaitMs = 700, minWaitMs = 60)
                 SelfHealingMemory.recordFriction(pkg, screenText, "stuck_screen", "scroll_down", healed = false, ctx = ctx)
                 pendingHealingAction = "scroll_down"
                 pendingHealingScreen = screenText
                 recoveryHint = "Screen did not change after previous action; auto-scrolled down. Try another element or approach."
                 continue
             } else if (sameScreenCount == 4) {
+                val before = sig
                 hands.press("back")
-                Thread.sleep(450)
+                waitForScreenChange(hands, before, maxWaitMs = 700, minWaitMs = 60)
                 SelfHealingMemory.recordFriction(pkg, screenText, "stuck_screen", "press_back", healed = false, ctx = ctx)
                 pendingHealingAction = "press_back"
                 pendingHealingScreen = screenText
@@ -966,7 +990,7 @@ $screenText
                 continue
             }
 
-            for (i in 0 until stepsArr.length().coerceAtMost(3)) {
+            for (i in 0 until stepsArr.length().coerceAtMost(4)) {
                 if (cancelled) {
                     recordOutcomeOnce(ctx, job, success = false, note = "cancelled mid-batch", pkgOverride = pkg)
                     say("काम रोक दिया।")
@@ -1016,6 +1040,27 @@ $screenText
             }
         }
 
+        // PlaybookRunner DirectIntent fast-path (WhatsApp, Maps, Dialer, Spotify, YouTube)
+        val runnerPlan = PlaybookRunner.planFromCommand(job, context = ctx)
+        if (runnerPlan is PlaybookRunner.ExecutionPlan.DirectIntent && runnerPlan.packageName !in BLOCKED_PKGS) {
+            try {
+                ctx.startActivity(runnerPlan.intent)
+                currentPkg = runnerPlan.packageName
+                recordOutcomeOnce(
+                    ctx,
+                    job,
+                    success = true,
+                    note = "PlaybookRunner DirectIntent: ${runnerPlan.summary}",
+                    pkgOverride = runnerPlan.packageName,
+                    explicitSteps = listOf("direct_intent(${runnerPlan.packageName})")
+                )
+                say("${runnerPlan.appName} में खोल दिया।")
+                return
+            } catch (_: Exception) {
+                // Fallback to fastGuess or UI step loop
+            }
+        }
+
         val guess = fastGuess(jl)
         if (guess != null && guess.first == "youtube") {
             val e = URLEncoder.encode(guess.second, "UTF-8")
@@ -1047,9 +1092,10 @@ $screenText
             return
         }
         if (guess != null && guess.first !in DEEP_APPS) {
+            val before = screenSnapshot(hands)
             hands.openApp(guess.first)
             recordHistory("open(${guess.first})")
-            Thread.sleep(650)
+            waitForScreenChange(hands, before, maxWaitMs = 950, minWaitMs = 80)
         }
 
         runStepCycle(ctx, hands, job, 50)
