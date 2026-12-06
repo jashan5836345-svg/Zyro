@@ -216,10 +216,22 @@ object PlaybookRunner {
             if (keywords.any { lower.contains(it) }) {
                 val pref = AppContextMemory.getPreferredAppForCategory(category, context)
                 if (pref != null && pref.packageName.isNotBlank()) {
-                    val byPkg = AppPlaybook.guideForPackage(pref.packageName)
+                    val byPkg = findGuideForPreferredApp(pref.packageName, pref.appName)
                     if (byPkg != null) return byPkg
                 }
             }
+        }
+        return null
+    }
+
+    private fun findGuideForPreferredApp(packageName: String, appName: String): AppPlaybook.AppGuide? {
+        if (appName.isNotBlank()) {
+            val byName = AppPlaybook.detectAppFromCommand(appName)
+            if (byName != null) return byName
+        }
+        val pkgTail = packageName.substringAfterLast('.').lowercase(Locale.ROOT)
+        if (pkgTail.isNotBlank() && pkgTail.length >= 3) {
+            return AppPlaybook.detectAppFromCommand(pkgTail)
         }
         return null
     }
