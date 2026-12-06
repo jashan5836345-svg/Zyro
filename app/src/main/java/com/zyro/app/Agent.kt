@@ -23,8 +23,8 @@ import org.json.JSONObject
 /**
  * Zyro Jarvis-Class Autonomous Phone Agent.
  * - Multi-action batching: executes tap + input + enter in a single LLM turn.
- * - Self-healing recovery: auto-scrolls, dismisses overlays, and re-plans when stuck.
- * - Context & habit memory: remembers user preferences, Layer 2 outcomes, and Layer 3 workflows across sessions.
+ * - Self-healing recovery: auto-scrolls, dismisses overlays, learns friction rules, and re-plans when stuck.
+ * - Context & habit memory: remembers user preferences, Layer 2 outcomes, Layer 3 workflows, and Layer 4 healing hints.
  * - Strict safety gates: confirms payments, orders, sends, and deletes with exact details.
  */
 object Agent {
@@ -73,6 +73,7 @@ object Agent {
         appCtx = ctx.applicationContext
         AppContextMemory.init(ctx.applicationContext)
         WorkflowMemory.init(ctx.applicationContext)
+        SelfHealingMemory.init(ctx.applicationContext)
     }
 
     fun warmUp(ctx: Context? = null) {
@@ -80,9 +81,11 @@ object Agent {
             appCtx = ctx.applicationContext
             AppContextMemory.warmUp(ctx.applicationContext)
             WorkflowMemory.warmUp(ctx.applicationContext)
+            SelfHealingMemory.warmUp(ctx.applicationContext)
         } else {
             AppContextMemory.warmUp()
             WorkflowMemory.warmUp()
+            SelfHealingMemory.warmUp()
         }
     }
 
@@ -601,12 +604,16 @@ object Agent {
         return "डाउनलोड शुरू हो गया ($want)। YouTube में You टैब, फिर Downloads में दिखेगा।"
     }
 
-    private fun tryReflexPopup(hands: Hands, els: List<El>): Boolean {
+    private fun tryReflexPopup(hands: Hands, pkg: String, screenText: String, els: List<El>): Boolean {
+        val ctx = appCtx
         for (e in els) {
             val l = low(e.label).trim()
             if (l in REFLEX_ALWAYS || l in REFLEX_SOFT) {
                 tapEl(hands, e)
                 Thread.sleep(350)
+                if (ctx != null) {
+                    SelfHealingMemory.markHealed(pkg, screenText, "dismiss_popup(\"$l\")", ctx)
+                }
                 return true
             }
         }
@@ -628,9 +635,10 @@ object Agent {
     ): JSONObject? {
         val key = Prefs.apiKey.trim()
         if (key.isEmpty()) return null
-        val guidance = AppPlaybook.buildContextForCommand("$job$pkg")
+        val guidance = AppPlaybook.buildContextForCommand("$job $pkg")
         val layer2Memory = AppContextMemory.buildMemoryContext(job, pkg, ctx)
         val layer3Workflow = WorkflowMemory.buildWorkflowContext(job, pkg, ctx)
+        val layer4Healing = SelfHealingMemory.buildHealingContext(job, pkg, screenText, ctx)
         val habits = getHabits(ctx)
         val hist = if (actionHistory.isEmpty()) "none" else actionHistory.joinToString(" -> ")
 
@@ -660,8 +668,10 @@ Rules:
 - Never enter passwords, PINs, or OTPs.
 - Use Visible info/prices to verify items and mention exact amounts before final confirmation.
 - Pick only IDs listed on screen.
-$guidance${if (layer2Memory.isNotBlank()) layer2Memory else ""}
+$guidance
+${if (layer2Memory.isNotBlank()) layer2Memory else ""}
 ${if (layer3Workflow.isNotBlank()) layer3Workflow else ""}
+${if (layer4Healing.isNotBlank()) layer4Healing else ""}
 """.trimIndent()
 
         val userPrompt = """
@@ -837,6 +847,8 @@ $screenText
         var lastSignature = ""
         var sameScreenCount = 0
         var recoveryHint = ""
+        var pendingHealingAction = ""
+        var pendingHealingScreen = ""
 
         for (step in 1..maxSteps) {
             if (cancelled) {
@@ -856,7 +868,7 @@ $screenText
                 return
             }
 
-            if (tryReflexPopup(hands, els)) {
+            if (tryReflexPopup(hands, pkg, screenText, els)) {
                 continue
             }
 
@@ -864,6 +876,11 @@ $screenText
             if (sig == lastSignature) {
                 sameScreenCount++
             } else {
+                if (pendingHealingAction.isNotEmpty()) {
+                    SelfHealingMemory.markHealed(pkg, pendingHealingScreen, pendingHealingAction, ctx)
+                    pendingHealingAction = ""
+                    pendingHealingScreen = ""
+                }
                 lastSignature = sig
                 sameScreenCount = 0
                 recoveryHint = ""
@@ -872,14 +889,21 @@ $screenText
             if (sameScreenCount == 2) {
                 scrollDir(hands, "down")
                 Thread.sleep(450)
+                SelfHealingMemory.recordFriction(pkg, screenText, "stuck_screen", "scroll_down", healed = false, ctx = ctx)
+                pendingHealingAction = "scroll_down"
+                pendingHealingScreen = screenText
                 recoveryHint = "Screen did not change after previous action; auto-scrolled down. Try another element or approach."
                 continue
             } else if (sameScreenCount == 4) {
                 hands.press("back")
                 Thread.sleep(450)
+                SelfHealingMemory.recordFriction(pkg, screenText, "stuck_screen", "press_back", healed = false, ctx = ctx)
+                pendingHealingAction = "press_back"
+                pendingHealingScreen = screenText
                 recoveryHint = "Still stuck on same screen; pressed Back. Re-evaluate path from current screen."
                 continue
             } else if (sameScreenCount >= 6) {
+                SelfHealingMemory.recordFriction(pkg, screenText, "repeated_stall", "retry_from_scratch", healed = false, ctx = ctx)
                 val okRetry = confirm("यह स्क्रीन बार-बार एक ही जगह रुक रही है, क्या मैं फिर से कोशिश करूँ?")
                 if (!okRetry) {
                     recordOutcomeOnce(ctx, job, success = false, note = "stuck on screen", pkgOverride = pkg)
@@ -921,6 +945,7 @@ $screenText
                 if (status == "DONE") return
                 if (status == "BREAK_BATCH") break
                 if (status == null) {
+                    SelfHealingMemory.recordFriction(pkg, screenText, "missing_target_or_action", cmd.optString("action", "unknown"), healed = false, ctx = ctx)
                     sameScreenCount++
                     break
                 }

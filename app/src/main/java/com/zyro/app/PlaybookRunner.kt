@@ -8,8 +8,8 @@ import java.util.Locale
 
 /**
  * PlaybookRunner.kt
- * User ke command, Layer 2 context memory, aur Layer 3 learned workflows ko samajhkar
- * sabse tez execution plan banata hai (DirectIntent, UiSteps, ya FallbackLaunch).
+ * User ke command, Layer 2 context memory, Layer 3 learned workflows, aur Layer 4 self-healing
+ * hints ko samajhkar sabse tez execution plan banata hai (DirectIntent, UiSteps, ya FallbackLaunch).
  */
 object PlaybookRunner {
 
@@ -147,20 +147,43 @@ object PlaybookRunner {
             playbookSteps
         }
 
+        val healingRule = SelfHealingMemory.suggestRecovery(guide.packageName, guide.uiLandmarks.joinToString(" | "), context)
+        val combinedWarning = buildString {
+            if (guide.warnings.isNotBlank()) append(guide.warnings.trim())
+            if (healingRule != null) {
+                if (isNotEmpty()) append(" | ")
+                append("Healing hint: ${healingRule.recoveryAction} (${healingRule.issueType})")
+            }
+        }
+
         return ExecutionPlan.UiSteps(
             appName = guide.name,
             packageName = guide.packageName,
             taskKey = taskKey,
             steps = combinedSteps,
             uiLandmarks = guide.uiLandmarks,
-            safetyWarning = guide.warnings
+            safetyWarning = combinedWarning
         )
     }
 
     fun launchApp(context: Context, packageName: String, command: String = ""): Boolean {
-        val launchIntent = context.packageManager.getLaunchIntentForPackage(packageName) ?: return false
+        val launchIntent = context.packageManager.getLaunchIntentForPackage(packageName)
+        if (launchIntent == null) {
+            if (command.isNotBlank()) {
+                SelfHealingMemory.recordFriction(
+                    packageName = packageName,
+                    screenText = command,
+                    issueType = "launch_intent_missing",
+                    recoveryAction = "open_app_via_launcher_or_search",
+                    healed = false,
+                    ctx = context
+                )
+            }
+            return false
+        }
         launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(launchIntent)
+        SelfHealingMemory.markHealed(packageName, command, "launch_app", context)
         if (command.isNotBlank()) {
             AppContextMemory.recordTaskOutcome(
                 command = command,
