@@ -405,8 +405,11 @@ object Agent {
 
     private fun screenSnapshot(hands: Hands): String {
         val o = observe(hands) ?: return ""
-        return "${o.first}\vert{}${o.third}"
+        return o.first + "|" + o.third
     }
+        
+        
+    
 
     /**
      * Fixed sleep ke bajay UI badalte hi turant return karta hai (max budget `maxWaitMs`).
