@@ -24,7 +24,8 @@ import org.json.JSONObject
  * Zyro Jarvis-Class Autonomous Phone Agent.
  * - Multi-action batching: executes tap + input + enter in a single LLM turn.
  * - Self-healing recovery: auto-scrolls, dismisses overlays, learns friction rules, and re-plans when stuck.
- * - Context & habit memory: remembers user preferences, Layer 2 outcomes, Layer 3 workflows, and Layer 4 healing hints.
+ * - Context & habit memory: remembers user preferences, Layer 2 outcomes, Layer 3 workflows,
+ *   Layer 4 healing hints, and Layer 5 goals/safety decisions.
  * - Strict safety gates: confirms payments, orders, sends, and deletes with exact details.
  */
 object Agent {
@@ -74,6 +75,7 @@ object Agent {
         AppContextMemory.init(ctx.applicationContext)
         WorkflowMemory.init(ctx.applicationContext)
         SelfHealingMemory.init(ctx.applicationContext)
+        GoalAndSafetyMemory.init(ctx.applicationContext)
     }
 
     fun warmUp(ctx: Context? = null) {
@@ -82,10 +84,12 @@ object Agent {
             AppContextMemory.warmUp(ctx.applicationContext)
             WorkflowMemory.warmUp(ctx.applicationContext)
             SelfHealingMemory.warmUp(ctx.applicationContext)
+            GoalAndSafetyMemory.warmUp(ctx.applicationContext)
         } else {
             AppContextMemory.warmUp()
             WorkflowMemory.warmUp()
             SelfHealingMemory.warmUp()
+            GoalAndSafetyMemory.warmUp()
         }
     }
 
@@ -205,6 +209,13 @@ object Agent {
         answer = null
         userReply = null
         task = job
+        val guide = AppPlaybook.detectAppFromCommand(job)
+        GoalAndSafetyMemory.setActiveGoal(
+            goalText = job,
+            targetPackage = guide?.packageName ?: "",
+            status = "in_progress",
+            ctx = ctx
+        )
         keepAwake(true)
         Thread {
             try {
@@ -255,6 +266,8 @@ object Agent {
             success = success,
             ctx = ctx
         )
+
+        GoalAndSafetyMemory.completeActiveGoal(success = success, ctx = ctx)
     }
 
     private fun say(text: String) {
@@ -269,6 +282,7 @@ object Agent {
             val prev = sp.getString("habits", "") ?: ""
             val lines = (prev.split("\n").filter { it.isNotBlank() } + entry).takeLast(12)
             sp.edit().putString("habits", lines.joinToString("\n")).apply()
+            GoalAndSafetyMemory.learnFromHabitText(entry, ctx)
         } catch (_: Exception) {
         }
     }
@@ -639,6 +653,7 @@ object Agent {
         val layer2Memory = AppContextMemory.buildMemoryContext(job, pkg, ctx)
         val layer3Workflow = WorkflowMemory.buildWorkflowContext(job, pkg, ctx)
         val layer4Healing = SelfHealingMemory.buildHealingContext(job, pkg, screenText, ctx)
+        val layer5GoalSafety = GoalAndSafetyMemory.buildGoalAndSafetyContext(job, pkg, ctx)
         val habits = getHabits(ctx)
         val hist = if (actionHistory.isEmpty()) "none" else actionHistory.joinToString(" -> ")
 
@@ -672,6 +687,7 @@ $guidance
 ${if (layer2Memory.isNotBlank()) layer2Memory else ""}
 ${if (layer3Workflow.isNotBlank()) layer3Workflow else ""}
 ${if (layer4Healing.isNotBlank()) layer4Healing else ""}
+${if (layer5GoalSafety.isNotBlank()) layer5GoalSafety else ""}
 """.trimIndent()
 
         val userPrompt = """
@@ -799,8 +815,16 @@ $screenText
                     say("पासवर्ड फील्ड पर मैं अपने आप टैप नहीं करूँगा।")
                     return "DONE"
                 }
+                val actionDesc = el.label.ifBlank { reason }
                 if (risky(el.label) || risky(reason)) {
-                    val ok = confirm("\"${el.label.ifBlank { reason }}\" पर क्लिक करूँ?")
+                    val repeatedNo = GoalAndSafetyMemory.isFrequentlyRejected(currentPkg, actionDesc, ctx)
+                    val promptText = if (repeatedNo) {
+                        "पहले आपने \"$actionDesc\" को कई बार मना किया था। क्या पक्का इस पर क्लिक करूँ?"
+                    } else {
+                        "\"$actionDesc\" पर क्लिक करूँ?"
+                    }
+                    val ok = confirm(promptText)
+                    GoalAndSafetyMemory.recordSafetyDecision(currentPkg, actionDesc, ok, ctx)
                     if (!ok) {
                         recordOutcomeOnce(ctx, task, success = false, note = "declined risky tap")
                         say("ठीक है, रोक दिया।")
@@ -822,8 +846,16 @@ $screenText
                     say("पासवर्ड फील्ड में मैं टाइप नहीं करूँगा।")
                     return "DONE"
                 }
+                val inputDesc = text.ifBlank { reason }
                 if (risky(text) || risky(reason)) {
-                    val ok = confirm("क्या मैं \"$text\" लिख दूँ?")
+                    val repeatedNo = GoalAndSafetyMemory.isFrequentlyRejected(currentPkg, inputDesc, ctx)
+                    val promptText = if (repeatedNo) {
+                        "पहले आपने \"$inputDesc\" को कई बार मना किया था। क्या पक्का यह लिख दूँ?"
+                    } else {
+                        "क्या मैं \"$text\" लिख दूँ?"
+                    }
+                    val ok = confirm(promptText)
+                    GoalAndSafetyMemory.recordSafetyDecision(currentPkg, inputDesc, ok, ctx)
                     if (!ok) {
                         recordOutcomeOnce(ctx, task, success = false, note = "declined risky input")
                         say("ठीक है, रोक दिया।")

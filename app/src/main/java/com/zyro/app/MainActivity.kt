@@ -34,6 +34,7 @@ class MainActivity : Activity() {
         AppContextMemory.warmUp(this)
         WorkflowMemory.warmUp(this)
         SelfHealingMemory.warmUp(this)
+        GoalAndSafetyMemory.warmUp(this)
         assistant = Assistant.get(this)
         val bg = Color.rgb(2, 11, 18)
         window.statusBarColor = bg

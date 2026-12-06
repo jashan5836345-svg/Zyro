@@ -8,8 +8,9 @@ import java.util.Locale
 
 /**
  * PlaybookRunner.kt
- * User ke command, Layer 2 context memory, Layer 3 learned workflows, aur Layer 4 self-healing
- * hints ko samajhkar sabse tez execution plan banata hai (DirectIntent, UiSteps, ya FallbackLaunch).
+ * User ke command, Layer 2 context memory, Layer 3 learned workflows, Layer 4 self-healing
+ * hints, aur Layer 5 goal/safety context ko samajhkar sabse tez execution plan banata hai
+ * (DirectIntent, UiSteps, ya FallbackLaunch).
  */
 object PlaybookRunner {
 
@@ -148,11 +149,21 @@ object PlaybookRunner {
         }
 
         val healingRule = SelfHealingMemory.suggestRecovery(guide.packageName, guide.uiLandmarks.joinToString(" | "), context)
+        val layer5Hint = if (context != null) {
+            GoalAndSafetyMemory.buildGoalAndSafetyContext(rawCommand, guide.packageName, context)
+        } else {
+            ""
+        }
+
         val combinedWarning = buildString {
             if (guide.warnings.isNotBlank()) append(guide.warnings.trim())
             if (healingRule != null) {
                 if (isNotEmpty()) append(" | ")
                 append("Healing hint: ${healingRule.recoveryAction} (${healingRule.issueType})")
+            }
+            if (layer5Hint.isNotBlank()) {
+                if (isNotEmpty()) append(" | ")
+                append(layer5Hint.replace("\n", " ; "))
             }
         }
 
@@ -185,6 +196,12 @@ object PlaybookRunner {
         context.startActivity(launchIntent)
         SelfHealingMemory.markHealed(packageName, command, "launch_app", context)
         if (command.isNotBlank()) {
+            GoalAndSafetyMemory.setActiveGoal(
+                goalText = command,
+                targetPackage = packageName,
+                status = "in_progress",
+                ctx = context
+            )
             AppContextMemory.recordTaskOutcome(
                 command = command,
                 packageName = packageName,
