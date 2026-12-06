@@ -24,7 +24,7 @@ import org.json.JSONObject
  * Zyro Jarvis-Class Autonomous Phone Agent.
  * - Multi-action batching: executes tap + input + enter in a single LLM turn.
  * - Self-healing recovery: auto-scrolls, dismisses overlays, and re-plans when stuck.
- * - Context & habit memory: remembers user preferences and Layer 2 outcomes across sessions.
+ * - Context & habit memory: remembers user preferences, Layer 2 outcomes, and Layer 3 workflows across sessions.
  * - Strict safety gates: confirms payments, orders, sends, and deletes with exact details.
  */
 object Agent {
@@ -72,14 +72,17 @@ object Agent {
     fun init(ctx: Context) {
         appCtx = ctx.applicationContext
         AppContextMemory.init(ctx.applicationContext)
+        WorkflowMemory.init(ctx.applicationContext)
     }
 
     fun warmUp(ctx: Context? = null) {
         if (ctx != null) {
             appCtx = ctx.applicationContext
             AppContextMemory.warmUp(ctx.applicationContext)
+            WorkflowMemory.warmUp(ctx.applicationContext)
         } else {
             AppContextMemory.warmUp()
+            WorkflowMemory.warmUp()
         }
     }
 
@@ -223,18 +226,30 @@ object Agent {
         job: String,
         success: Boolean,
         note: String,
-        pkgOverride: String = ""
+        pkgOverride: String = "",
+        explicitSteps: List<String>? = null
     ) {
         if (outcomeRecorded) return
         outcomeRecorded = true
         val resolvedPkg = pkgOverride.ifBlank { currentPkg }
         val guide = AppPlaybook.detectAppFromCommand(job)
+        val finalPkg = resolvedPkg.ifBlank { guide?.packageName ?: "" }
+
         AppContextMemory.recordTaskOutcome(
             command = job,
-            packageName = resolvedPkg.ifBlank { guide?.packageName ?: "" },
+            packageName = finalPkg,
             appName = guide?.name ?: "",
             success = success,
             note = note,
+            ctx = ctx
+        )
+
+        val stepsToSave = explicitSteps ?: actionHistory.toList()
+        WorkflowMemory.recordWorkflow(
+            command = job,
+            packageName = finalPkg,
+            steps = stepsToSave,
+            success = success,
             ctx = ctx
         )
     }
@@ -615,6 +630,7 @@ object Agent {
         if (key.isEmpty()) return null
         val guidance = AppPlaybook.buildContextForCommand("$job$pkg")
         val layer2Memory = AppContextMemory.buildMemoryContext(job, pkg, ctx)
+        val layer3Workflow = WorkflowMemory.buildWorkflowContext(job, pkg, ctx)
         val habits = getHabits(ctx)
         val hist = if (actionHistory.isEmpty()) "none" else actionHistory.joinToString(" -> ")
 
@@ -645,6 +661,7 @@ Rules:
 - Use Visible info/prices to verify items and mention exact amounts before final confirmation.
 - Pick only IDs listed on screen.
 $guidance${if (layer2Memory.isNotBlank()) layer2Memory else ""}
+${if (layer3Workflow.isNotBlank()) layer3Workflow else ""}
 """.trimIndent()
 
         val userPrompt = """
@@ -929,7 +946,14 @@ $screenText
         if (dlPlan != null) {
             val res = ytFastDownload(ctx, hands, dlPlan.first, dlPlan.second, dlPlan.third)
             if (res != null) {
-                recordOutcomeOnce(ctx, job, success = true, note = "ytFastDownload", pkgOverride = "com.google.android.youtube")
+                recordOutcomeOnce(
+                    ctx,
+                    job,
+                    success = true,
+                    note = "ytFastDownload",
+                    pkgOverride = "com.google.android.youtube",
+                    explicitSteps = listOf("open_search(\"$job\")", "tap_more", "tap_download", "select_quality")
+                )
                 say(res)
                 return
             }
@@ -940,19 +964,34 @@ $screenText
             val e = URLEncoder.encode(guess.second, "UTF-8")
             val r = hands.openUri("[https://www.youtube.com/results?search_query=$e](https://www.youtube.com/results?search_query=$e)")
             if (r.startsWith("Opened") || r.isEmpty()) {
-                recordOutcomeOnce(ctx, job, success = true, note = "yt fast search", pkgOverride = "com.google.android.youtube")
+                recordOutcomeOnce(
+                    ctx,
+                    job,
+                    success = true,
+                    note = "yt fast search",
+                    pkgOverride = "com.google.android.youtube",
+                    explicitSteps = listOf("open_youtube_search(\"${guess.second}\")")
+                )
                 say("YouTube पर ${guess.second} ढूँढ दिया।")
                 return
             }
         }
         if (guess != null && guess.first == "google") {
             val out = hands.webSearch(guess.second)
-            recordOutcomeOnce(ctx, job, success = true, note = "google fast search", pkgOverride = "com.google.android.googlequicksearchbox")
+            recordOutcomeOnce(
+                ctx,
+                job,
+                success = true,
+                note = "google fast search",
+                pkgOverride = "com.google.android.googlequicksearchbox",
+                explicitSteps = listOf("google_web_search(\"${guess.second}\")")
+            )
             say(out)
             return
         }
         if (guess != null && guess.first !in DEEP_APPS) {
             hands.openApp(guess.first)
+            recordHistory("open(${guess.first})")
             Thread.sleep(650)
         }
 

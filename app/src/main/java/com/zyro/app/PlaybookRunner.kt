@@ -8,8 +8,8 @@ import java.util.Locale
 
 /**
  * PlaybookRunner.kt
- * User ke command aur Layer 2 context memory ko samajhkar sabse tez execution plan banata hai
- * (ya toh seedha Deep-Link Intent ya phir AppPlaybook ke UI steps).
+ * User ke command, Layer 2 context memory, aur Layer 3 learned workflows ko samajhkar
+ * sabse tez execution plan banata hai (DirectIntent, UiSteps, ya FallbackLaunch).
  */
 object PlaybookRunner {
 
@@ -48,7 +48,7 @@ object PlaybookRunner {
         val guide = detectedGuide ?: resolvePreferredGuide(lower, context)
             ?: return ExecutionPlan.FallbackLaunch(
                 packageName = "",
-                reason = "No matching app found in AppPlaybook or AppContextMemory for command: $rawCommand"
+                reason = "No matching app found in AppPlaybook, AppContextMemory, or WorkflowMemory for command: $rawCommand"
             )
 
         when (guide.packageName) {
@@ -136,15 +136,22 @@ object PlaybookRunner {
         }
 
         val taskKey = inferTaskKey(lower, guide)
-        val steps = guide.workflows[taskKey]
+        val playbookSteps = guide.workflows[taskKey]
             ?: guide.workflows.values.firstOrNull()
             ?: listOf("Open ${guide.name} (${guide.packageName}) and perform requested action")
+
+        val learned = WorkflowMemory.findMatchingWorkflow(rawCommand, guide.packageName, context)
+        val combinedSteps = if (learned != null && learned.steps.isNotEmpty()) {
+            (learned.steps.map { "[Learned] $it" } + playbookSteps).distinct()
+        } else {
+            playbookSteps
+        }
 
         return ExecutionPlan.UiSteps(
             appName = guide.name,
             packageName = guide.packageName,
             taskKey = taskKey,
-            steps = steps,
+            steps = combinedSteps,
             uiLandmarks = guide.uiLandmarks,
             safetyWarning = guide.warnings
         )
@@ -160,6 +167,13 @@ object PlaybookRunner {
                 packageName = packageName,
                 success = true,
                 note = "launched via PlaybookRunner",
+                ctx = context
+            )
+            WorkflowMemory.recordWorkflow(
+                command = command,
+                packageName = packageName,
+                steps = listOf("launch_app($packageName)"),
+                success = true,
                 ctx = context
             )
         }
