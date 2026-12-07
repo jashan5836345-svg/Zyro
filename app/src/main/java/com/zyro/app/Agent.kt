@@ -1,4 +1,4 @@
-package com.zyro.app
+fpackage com.zyro.app
 
 import android.content.Context
 import android.graphics.Rect
@@ -598,6 +598,3 @@ object Agent {
         return els.any { it.label.contains("password field", ignoreCase = true) }
     }
 }
-```[cite: 7]
-
-Aur kaun si file bhej rahe ho (`Hands.kt`, `PlaybookRunner.kt`, ya koi aur)?
