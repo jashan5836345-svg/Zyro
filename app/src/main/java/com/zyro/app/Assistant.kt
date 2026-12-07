@@ -818,4 +818,3 @@ class Assistant private constructor(private val app: Context) {
         wakeLock = null
     }
 }
-```[cite: 1]
