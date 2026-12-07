@@ -24,12 +24,6 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
-/**
- * Everything the friend can physically do on the phone.
- * These are generic building blocks (see the screen, tap, type, scroll, open things) –
- * the AI combines them itself, so there is no fixed list of voice commands.
- * Call from a background thread (gestures wait for a callback on the main thread).
- */
 class Hands(private val app: Context) {
 
     @Volatile
@@ -42,15 +36,12 @@ class Hands(private val app: Context) {
         "The Accessibility service is off, so I can't see or control the screen. " +
             "Ask the user to turn Zyro on in Accessibility settings."
 
-    /** Starts a screen of this app even while Zyro is in the background (uses the accessibility service). */
     fun openActivity(intent: Intent) = launch(intent)
 
     private fun launch(intent: Intent) {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         ctx.startActivity(intent)
     }
-
-    // ---------- Seeing the screen ----------
 
     fun readScreen(): String {
         val svc = service ?: return needService
@@ -94,8 +85,6 @@ class Hands(private val app: Context) {
         sb.append("Coordinates are x,y in pixels of the screen centre of each item.")
         return sb.toString()
     }
-
-    // ---------- Touching the screen ----------
 
     fun click(label: String): String {
         val svc = service ?: return needService
@@ -165,9 +154,6 @@ class Hands(private val app: Context) {
         return "The gesture was cancelled."
     }
 
-    // ---------- Typing and scrolling ----------
-
-    /** Replaces the text in the focused box (or the first text box on screen). */
     fun typeText(text: String): String {
         val svc = service ?: return needService
         val root = svc.rootInActiveWindow ?: return "The screen can't be read right now."
@@ -251,14 +237,11 @@ class Hands(private val app: Context) {
         return null
     }
 
-    // ---------- Opening things ----------
-
     private fun squash(s: String): String =
         java.text.Normalizer.normalize(s.lowercase(Locale.ROOT), java.text.Normalizer.Form.NFD)
             .replace("\u093C", "")
             .replace(Regex("[\\s\\-_.]+"), "")
 
-    /** Spoken names (also Hindi spellings the speech recogniser produces) -> real app names. */
     private val appAliases: Map<String, List<String>> = mapOf(
         "यूट्यूब" to listOf("youtube"), "यूटयूब" to listOf("youtube"), "यूटूब" to listOf("youtube"), "यट्यूब" to listOf("youtube"),
         "व्हाट्सएप" to listOf("whatsapp"), "व्हाट्सऐप" to listOf("whatsapp"), "वाट्सएप" to listOf("whatsapp"),
@@ -343,8 +326,6 @@ class Hands(private val app: Context) {
         return "Opened ${match.loadLabel(pm)}."
     }
 
-    // ---------- Device controls ----------
-
     fun volume(action: String): String {
         val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val stream = AudioManager.STREAM_MUSIC
@@ -378,7 +359,6 @@ class Hands(private val app: Context) {
         }
     }
 
-    /** level: 0-100, or relative change via delta (e.g. +20 / -20). */
     fun brightness(level: Int?, delta: Int = 0): String {
         return try {
             if (!Settings.System.canWrite(ctx)) {

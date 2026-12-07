@@ -20,15 +20,6 @@ import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject
 
-/**
- * Zyro Jarvis-Class Autonomous Phone Agent.
- * - Multi-action batching + dynamic UI wait: executes tap + input + enter without idle sleep.
- * - Direct PlaybookRunner fast-path: fires intents immediately when matched.
- * - Self-healing recovery: auto-scrolls, dismisses overlays, learns friction rules, and re-plans when stuck.
- * - Context & habit memory: remembers user preferences, Layer 2 outcomes, Layer 3 workflows,
- *   Layer 4 healing hints, and Layer 5 goals/safety decisions.
- * - Strict safety gates: confirms payments, orders, sends, and deletes with exact details.
- */
 object Agent {
 
     private var appCtx: Context? = null
@@ -407,13 +398,7 @@ object Agent {
         val o = observe(hands) ?: return ""
         return o.first + "|" + o.third
     }
-        
-        
-    
 
-    /**
-     * Fixed sleep ke bajay UI badalte hi turant return karta hai (max budget `maxWaitMs`).
-     */
     private fun waitForScreenChange(hands: Hands, beforeSnap: String, maxWaitMs: Long = 1200, minWaitMs: Long = 80): Boolean {
         val start = System.currentTimeMillis()
         if (minWaitMs > 0) Thread.sleep(minWaitMs)
@@ -666,7 +651,7 @@ object Agent {
     ): JSONObject? {
         val key = Prefs.apiKey.trim()
         if (key.isEmpty()) return null
-        val guidance = AppPlaybook.buildContextForCommand("$job $pkg")
+        val guidance = AppPlaybook.buildContextForCommand("$job$pkg")
         val layer2Memory = AppContextMemory.buildMemoryContext(job, pkg, ctx)
         val layer3Workflow = WorkflowMemory.buildWorkflowContext(job, pkg, ctx)
         val layer4Healing = SelfHealingMemory.buildHealingContext(job, pkg, screenText, ctx)
@@ -701,8 +686,7 @@ Rules:
 - Never enter passwords, PINs, or OTPs.
 - Use Visible info/prices to verify items and mention exact amounts before final confirmation.
 - Pick only IDs listed on screen.
-$guidance
-${if (layer2Memory.isNotBlank()) layer2Memory else ""}
+$guidance${if (layer2Memory.isNotBlank()) layer2Memory else ""}
 ${if (layer3Workflow.isNotBlank()) layer3Workflow else ""}
 ${if (layer4Healing.isNotBlank()) layer4Healing else ""}
 ${if (layer5GoalSafety.isNotBlank()) layer5GoalSafety else ""}
@@ -723,8 +707,8 @@ $screenText
         val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${URLEncoder.encode(key, "UTF-8")}")
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
-            connectTimeout = 7_500
-            readTimeout = 14_000
+            connectTimeout = 8_000
+            readTimeout = 16_000
             doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=UTF-8")
         }
@@ -906,6 +890,7 @@ $screenText
         var recoveryHint = ""
         var pendingHealingAction = ""
         var pendingHealingScreen = ""
+        var openedTargetFallback = false
 
         for (step in 1..maxSteps) {
             if (cancelled) {
@@ -973,8 +958,30 @@ $screenText
                 recoveryHint = "User asked to retry from scratch. Try an alternate button or search."
             }
 
-            val response = askGeminiPlan(ctx, job, pkg, screenText, step, recoveryHint)
+            var response = askGeminiPlan(ctx, job, pkg, screenText, step, recoveryHint)
             if (response == null) {
+                Thread.sleep(250)
+                response = askGeminiPlan(ctx, job, pkg, screenText, step, recoveryHint)
+            }
+            if (response == null) {
+                val targetApp = detectAppFromCommand(job)
+                if (!openedTargetFallback && targetApp != null) {
+                    openedTargetFallback = true
+                    val before = screenSnapshot(hands)
+                    hands.openApp(targetApp)
+                    recordHistory("fallback_open($targetApp)")
+                    waitForScreenChange(hands, before, maxWaitMs = 1300, minWaitMs = 120)
+                    recoveryHint = "Opened $targetApp via fallback after empty model response."
+                    continue
+                }
+                if (els.isNotEmpty() && step <= 2) {
+                    val before = screenSnapshot(hands)
+                    scrollDir(hands, "down")
+                    recordHistory("fallback_scroll_down")
+                    waitForScreenChange(hands, before, maxWaitMs = 750, minWaitMs = 60)
+                    recoveryHint = "Scrolled down once to refresh UI nodes after model timeout."
+                    continue
+                }
                 recordOutcomeOnce(ctx, job, success = false, note = "no model response", pkgOverride = pkg)
                 if (step == 1) {
                     say("स्क्रीन पर काम करने के लिए ready हूँ, लेकिन जवाब नहीं मिल पाया।")
@@ -1043,7 +1050,6 @@ $screenText
             }
         }
 
-        // PlaybookRunner DirectIntent fast-path (WhatsApp, Maps, Dialer, Spotify, YouTube)
         val runnerPlan = PlaybookRunner.planFromCommand(job, context = ctx)
         if (runnerPlan is PlaybookRunner.ExecutionPlan.DirectIntent && runnerPlan.packageName !in BLOCKED_PKGS) {
             try {
@@ -1060,7 +1066,6 @@ $screenText
                 say("${runnerPlan.appName} में खोल दिया।")
                 return
             } catch (_: Exception) {
-                // Fallback to fastGuess or UI step loop
             }
         }
 

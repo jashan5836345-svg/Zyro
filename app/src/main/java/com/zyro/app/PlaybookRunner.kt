@@ -6,12 +6,6 @@ import android.net.Uri
 import java.net.URLEncoder
 import java.util.Locale
 
-/**
- * PlaybookRunner.kt
- * User ke command, Layer 2 context memory, Layer 3 learned workflows, Layer 4 self-healing
- * hints, aur Layer 5 goal/safety context ko samajhkar sabse tez execution plan banata hai
- * (DirectIntent, UiSteps, ya FallbackLaunch).
- */
 object PlaybookRunner {
 
     sealed class ExecutionPlan {
@@ -299,3 +293,4 @@ object PlaybookRunner {
         return null
     }
 }
+```[cite: 1]

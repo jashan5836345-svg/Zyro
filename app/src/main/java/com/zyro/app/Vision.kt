@@ -26,12 +26,6 @@ import android.util.DisplayMetrics
 import android.view.WindowManager
 import java.io.ByteArrayOutputStream
 
-/**
- * Agent vision: a small picture of the current screen for the agent, so it can also see icons,
- * video controls and anything without a text label. Works on every Android version from 5 up,
- * after a one-time "Start now" permission. The picture goes to Gemini only while the agent needs it
- * and never when a password field is on screen.
- */
 object Vision {
     @Volatile var on = false
     internal var projection: MediaProjection? = null
@@ -54,7 +48,6 @@ object Vision {
         return "स्क्रीन देखना बंद।"
     }
 
-    /** The real screen size in pixels. */
     fun realSize(ctx: Context): Pair<Int, Int> {
         val dm = DisplayMetrics()
         @Suppress("DEPRECATION")
@@ -62,32 +55,37 @@ object Vision {
         return Pair(dm.widthPixels, dm.heightPixels)
     }
 
-    /** The current screen as a small JPEG (base64), or null when vision is off. */
     fun grab(): String? {
         if (!on) return null
         lastUse = System.currentTimeMillis()
         synchronized(lock) {
             val img = held ?: return null
+            var fullBmp: Bitmap? = null
+            var cropBmp: Bitmap? = null
             return try {
                 val p = img.planes[0]
                 val w = img.width
                 val h = img.height
-                val pad = (p.rowStride - p.pixelStride * w) / p.pixelStride
-                val bmp = Bitmap.createBitmap(w + pad, h, Bitmap.Config.ARGB_8888)
+                val rowStride = p.rowStride
+                val pixelStride = p.pixelStride
+                val pad = ((rowStride - pixelStride * w) / pixelStride).coerceAtLeast(0)
+                fullBmp = Bitmap.createBitmap(w + pad, h, Bitmap.Config.ARGB_8888)
                 p.buffer.rewind()
-                bmp.copyPixelsFromBuffer(p.buffer)
-                val crop = Bitmap.createBitmap(bmp, 0, 0, w, h)
+                fullBmp.copyPixelsFromBuffer(p.buffer)
+                cropBmp = Bitmap.createBitmap(fullBmp, 0, 0, w, h)
                 val bos = ByteArrayOutputStream()
-                crop.compress(Bitmap.CompressFormat.JPEG, 62, bos)
+                cropBmp.compress(Bitmap.CompressFormat.JPEG, 65, bos)
                 Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP)
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 null
+            } finally {
+                try { cropBmp?.recycle() } catch (_: Exception) {}
+                try { fullBmp?.recycle() } catch (_: Exception) {}
             }
         }
     }
 }
 
-/** Transparent screen that shows Android's "Start recording or casting?" question once. */
 class VisionActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -95,7 +93,7 @@ class VisionActivity : Activity() {
             val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             @Suppress("DEPRECATION")
             startActivityForResult(mpm.createScreenCaptureIntent(), 77)
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             finish()
         }
     }
@@ -108,7 +106,7 @@ class VisionActivity : Activity() {
             val i = Intent(this, VisionService::class.java).putExtra("code", resultCode).putExtra("data", data)
             try {
                 if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
-            } catch (e: Exception) { /* ignore */ }
+            } catch (_: Exception) { }
         }
         finish()
     }
@@ -158,10 +156,13 @@ class VisionService : Service() {
             }, handler)
             val r = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 3)
             r.setOnImageAvailableListener({ rd ->
-                val img = try { rd.acquireLatestImage() } catch (e: Exception) { null }
-                if (img != null) synchronized(Vision.lock) {
-                    Vision.held?.close()
-                    Vision.held = img
+                val img = try { rd.acquireLatestImage() } catch (_: Exception) { null }
+                if (img != null) {
+                    synchronized(Vision.lock) {
+                        Vision.held?.close()
+                        Vision.held = img
+                    }
+                    Vision.on = true
                 }
             }, handler)
             val vd = mp.createVirtualDisplay("zyro-vision", w, h, dm.densityDpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, r.surface, null, handler)
@@ -170,16 +171,14 @@ class VisionService : Service() {
             Vision.display = vd
             Vision.thread = t
             Vision.lastUse = System.currentTimeMillis()
-            Vision.on = true
-            // switch itself off after 30 quiet minutes (saves battery)
             val idle = object : Runnable {
                 override fun run() {
                     if (System.currentTimeMillis() - Vision.lastUse > 30 * 60_000L) stopSelf() else handler.postDelayed(this, 60_000L)
                 }
             }
             handler.postDelayed(idle, 60_000L)
-            try { Assistant.get(applicationContext).note("${Prefs.friendName}: (एजेंट अब स्क्रीन देख सकता है)") } catch (e: Exception) {}
-        } catch (e: Exception) {
+            try { Assistant.get(applicationContext).note("${Prefs.friendName}: (एजेंट अब स्क्रीन देख सकता है)") } catch (_: Exception) {}
+        } catch (_: Exception) {
             Vision.on = false
             stopSelf()
         }
@@ -189,13 +188,13 @@ class VisionService : Service() {
     override fun onDestroy() {
         Vision.on = false
         synchronized(Vision.lock) {
-            try { Vision.held?.close() } catch (e: Exception) {}
+            try { Vision.held?.close() } catch (_: Exception) {}
             Vision.held = null
         }
-        try { Vision.display?.release() } catch (e: Exception) {}
-        try { Vision.reader?.close() } catch (e: Exception) {}
-        try { Vision.projection?.stop() } catch (e: Exception) {}
-        try { Vision.thread?.quitSafely() } catch (e: Exception) {}
+        try { Vision.display?.release() } catch (_: Exception) {}
+        try { Vision.reader?.close() } catch (_: Exception) {}
+        try { Vision.projection?.stop() } catch (_: Exception) {}
+        try { Vision.thread?.quitSafely() } catch (_: Exception) {}
         Vision.display = null
         Vision.reader = null
         Vision.projection = null

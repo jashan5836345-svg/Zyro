@@ -9,12 +9,7 @@ import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.ArrayDeque
-import java.util.Locale
 
-/**
- * Jarvis-grade Gemini + Groq brain with multi-turn memory, natural spoken style,
- * safe fallback, and full compatibility with Zyro callers.
- */
 object Brain {
 
     private const val TAG = "ZyroBrain"
@@ -90,6 +85,8 @@ object Brain {
 
     private fun resolveGeminiKey(): String {
         return try {
+            val direct = Prefs.apiKey.trim()
+            if (direct.isNotBlank()) return direct
             val raw = Prefs.geminiKeysRaw
             val parts = raw.split(",", ";", "\n", " ", "\t")
             parts.map { it.trim() }
