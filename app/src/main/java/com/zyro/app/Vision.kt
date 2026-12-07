@@ -212,4 +212,3 @@ class VisionService : Service() {
         super.onDestroy()
     }
 }
-```[cite: 2]
