@@ -818,6 +818,3 @@ class Assistant private constructor(private val app: Context) {
         wakeLock = null
     }
 }
-```[cite: 8]
-
-`Assistant_4.kt` saaf hai, aakhir mein koi extra characters nahi hain[cite: 8]. Agli kaun si file bhej rahe ho?
