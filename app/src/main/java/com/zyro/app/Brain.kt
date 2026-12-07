@@ -439,4 +439,3 @@ object Brain {
         }
     }
 }
-```[cite: 3]
