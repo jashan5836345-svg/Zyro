@@ -42,7 +42,6 @@ class Hands(private val app: Context) {
         "The Accessibility service is off, so I can't see or control the screen. " +
             "Ask the user to turn Zyro on in Accessibility settings."
 
-    /** Starts a screen of this app even while Zyro is in the background (uses the accessibility service). */
     fun openActivity(intent: Intent) = launch(intent)
 
     private fun launch(intent: Intent) {
@@ -101,7 +100,6 @@ class Hands(private val app: Context) {
         val svc = service ?: return needService
         val root = svc.rootInActiveWindow ?: return "The screen can't be read right now."
         if (label.isBlank()) return "No label given."
-        // exact label matches first ("Send" before "Send later"), then partial ones
         val found = root.findAccessibilityNodeInfosByText(label).sortedBy { nd ->
             val t = (nd.text ?: nd.contentDescription)?.toString()?.trim() ?: ""
             if (t.equals(label.trim(), ignoreCase = true)) 0 else 1
@@ -113,9 +111,8 @@ class Hands(private val app: Context) {
                 return "Clicked \"$label\"."
             }
         }
-        // nothing clickable around the text: tap the middle of the visible text itself
         for (node in found) {
-            val r = android.graphics.Rect()
+            val r = Rect()
             node.getBoundsInScreen(r)
             if (node.isVisibleToUser && r.width() > 0 && r.height() > 0) {
                 val res = tap(r.centerX(), r.centerY())
@@ -164,12 +161,11 @@ class Hands(private val app: Context) {
 
     // ---------- Typing and scrolling ----------
 
-    /** Replaces the text in the focused box (or the first text box on screen). */
     fun typeText(text: String): String {
         val svc = service ?: return needService
         val root = svc.rootInActiveWindow ?: return "The screen can't be read right now."
         var field = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-        if (field == null) {
+        if (field == null || !field.isEditable) {
             field = findFirst(root) { it.isEditable && it.isVisibleToUser }
             field?.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
         }
@@ -224,7 +220,6 @@ class Hands(private val app: Context) {
             .replace("\u093C", "")
             .replace(Regex("[\\s\\-_.]+"), "")
 
-    /** Spoken names (also Hindi spellings the speech recogniser produces) -> real app names. */
     private val appAliases: Map<String, List<String>> = mapOf(
         "यूट्यूब" to listOf("youtube"), "यूटयूब" to listOf("youtube"), "यूटूब" to listOf("youtube"), "यट्यूब" to listOf("youtube"),
         "व्हाट्सएप" to listOf("whatsapp"), "व्हाट्सऐप" to listOf("whatsapp"), "वाट्सएप" to listOf("whatsapp"),
@@ -236,23 +231,22 @@ class Hands(private val app: Context) {
         "गूगल" to listOf("google"), "जीमेल" to listOf("gmail"), "मेल" to listOf("gmail", "mail"),
         "मैप्स" to listOf("maps"), "मैप" to listOf("maps"), "गूगलमैप" to listOf("maps"), "गूगलमैप्स" to listOf("maps"),
         "सेटिंग्स" to listOf("settings"), "सेटिंग" to listOf("settings"), "सेटिंगस" to listOf("settings"),
-        "फोन" to listOf("phone", "dialer"), "डायलर" to listOf("phone", "dialer"), "डायलर" to listOf("phone", "dialer"),
+        "फोन" to listOf("phone", "dialer"), "डायलर" to listOf("phone", "dialer"),
         "मैसेज" to listOf("messages", "messaging", "sms"), "मैसेजेस" to listOf("messages", "messaging", "sms"), "एसएमएस" to listOf("messages", "messaging", "sms"),
         "कैलकुलेटर" to listOf("calculator"), "कैल्कुलेटर" to listOf("calculator"),
         "घड़ी" to listOf("clock"), "क्लॉक" to listOf("clock"), "अलार्म" to listOf("clock"),
         "कैलेंडर" to listOf("calendar"), "कॉन्टैक्ट" to listOf("contacts"), "कॉन्टैक्ट्स" to listOf("contacts"), "कांटेक्ट" to listOf("contacts"),
         "इंस्टाग्राम" to listOf("instagram"), "इंस्टा" to listOf("instagram"), "फेसबुक" to listOf("facebook"), "फ़ेसबुक" to listOf("facebook"),
-        "स्नैपचैट" to listOf("snapchat"), "टेलीग्राम" to listOf("telegram"), "स्पॉटिफाई" to listOf("spotify"), "स्पोटिफाई" to listOf("spotify"),
+        "स्नैपचैट" to listOf("snapchat"), "टेलीग्राम" to listOf("telegram"), "स्पॉटिफाई" to listOf("spotify"),
         "नेटफ्लिक्स" to listOf("netflix"), "अमेज़न" to listOf("amazon"), "अमेजन" to listOf("amazon"),
         "फ्लिपकार्ट" to listOf("flipkart"), "पेटीएम" to listOf("paytm"), "फोनपे" to listOf("phonepe"), "फोनपै" to listOf("phonepe"),
         "गूगलपे" to listOf("google pay", "gpay", "pay"), "जीपे" to listOf("google pay", "gpay", "pay"),
-        "प्लेस्टोर" to listOf("play store"), "प्लेस्टोर" to listOf("play store"), "ट्विटर" to listOf("x", "twitter"),
+        "प्लेस्टोर" to listOf("play store"), "ट्विटर" to listOf("x", "twitter"),
         "ज़ूम" to listOf("zoom"), "जूम" to listOf("zoom"), "मीट" to listOf("meet"), "गूगलमीट" to listOf("meet"),
         "फाइल" to listOf("files"), "फाइल्स" to listOf("files"), "फाइलमैनेजर" to listOf("files", "file manager", "my files"),
         "नोट्स" to listOf("notes", "keep"), "म्यूजिक" to listOf("music", "youtube music", "spotify"),
         "वीडियो" to listOf("video", "youtube"), "टॉर्च" to listOf("flashlight", "torch"),
-        "हॉटस्टार" to listOf("jiohotstar", "hotstar"), "हॉटस्टार" to listOf("jiohotstar", "hotstar"), "जियोहॉटस्टार" to listOf("jiohotstar", "hotstar"),
-        "जियोहोटस्टार" to listOf("jiohotstar", "hotstar"), "होटस्टार" to listOf("jiohotstar", "hotstar"), "जियोसिनेमा" to listOf("jiocinema", "jiohotstar"),
+        "हॉटस्टार" to listOf("jiohotstar", "hotstar"), "जियोहॉटस्टार" to listOf("jiohotstar", "hotstar"), "जियोसिनेमा" to listOf("jiocinema", "jiohotstar"),
         "प्राइम" to listOf("prime video", "amazon prime"), "प्राइमवीडियो" to listOf("prime video", "amazon prime"),
         "ज़ोमैटो" to listOf("zomato"), "जोमैटो" to listOf("zomato"), "ज़ोमेटो" to listOf("zomato"), "स्विगी" to listOf("swiggy"),
         "ओला" to listOf("ola"), "उबर" to listOf("uber"), "रैपिडो" to listOf("rapido"),
@@ -292,6 +286,7 @@ class Hands(private val app: Context) {
                 return "Opened Files."
             }
         }
+        val atlasPkg = AppAtlas.resolvePackage(name)
         val wanted = ((appAliases[q] ?: appAliases.entries.firstOrNull { squash(it.key) == q }?.value ?: emptyList()) + name.trim())
             .map { squash(it) }.filter { it.isNotEmpty() }.distinct()
         val pm = ctx.packageManager
@@ -299,10 +294,10 @@ class Hands(private val app: Context) {
         val apps = pm.queryIntentActivities(launcher, 0)
         fun label(i: ResolveInfo) = squash(i.loadLabel(pm).toString())
         val match: ResolveInfo? =
-            wanted.firstNotNullOfOrNull { w -> apps.firstOrNull { label(it) == w } }
+            (if (atlasPkg != null) apps.firstOrNull { it.activityInfo.packageName == atlasPkg } else null)
+                ?: wanted.firstNotNullOfOrNull { w -> apps.firstOrNull { label(it) == w } }
                 ?: wanted.firstNotNullOfOrNull { w -> apps.filter { w.length >= 3 && label(it).contains(w) }.minByOrNull { label(it).length } }
                 ?: wanted.firstNotNullOfOrNull { w -> apps.firstOrNull { w.length >= 4 && squash(it.activityInfo.packageName).contains(w) } }
-                // speech often drops or swaps a letter ("instagrm", "whatsap"): accept a close spelling
                 ?: wanted.filter { it.length >= 5 }.firstNotNullOfOrNull { w -> apps.filter { editDistance(label(it), w) <= (if (w.length >= 8) 2 else 1) }.minByOrNull { editDistance(label(it), w) } }
         if (match == null) return "No installed app matches \"$name\"."
         val intent = pm.getLaunchIntentForPackage(match.activityInfo.packageName)
@@ -346,7 +341,6 @@ class Hands(private val app: Context) {
         }
     }
 
-    /** level: 0-100, or relative change via delta (e.g. +20 / -20). */
     fun brightness(level: Int?, delta: Int = 0): String {
         return try {
             if (!Settings.System.canWrite(ctx)) {
@@ -391,7 +385,6 @@ class Hands(private val app: Context) {
     fun hasContactsPermission(): Boolean =
         ctx.checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
 
-    /** Returns (name, number) of the first contact whose name contains [name], or null. */
     private val KIN = listOf(
         listOf("mummy", "mom", "mama", "maa", "ammi", "mother", "मम्मी", "माँ", "मां", "माता", "अम्मी", "मॉम", "मम्मा"),
         listOf("papa", "dad", "daddy", "pita", "father", "पापा", "पिता", "डैड", "अब्बू", "abbu", "पप्पा"),
@@ -402,7 +395,6 @@ class Hands(private val app: Context) {
         listOf("husband", "pati", "पति")
     )
 
-    /** Hindi letters to rough English letters, so a spoken Hindi name can be matched with a contact saved in English (and back). */
     private fun translit(t: String): String {
         val cons = mapOf('क' to "k", 'ख' to "kh", 'ग' to "g", 'घ' to "gh", 'च' to "ch", 'छ' to "chh", 'ज' to "j", 'झ' to "jh",
             'ट' to "t", 'ठ' to "th", 'ड' to "d", 'ढ' to "dh", 'ण' to "n", 'त' to "t", 'थ' to "th", 'द' to "d", 'ध' to "dh", 'न' to "n",
@@ -422,7 +414,6 @@ class Hands(private val app: Context) {
                 val end = nx == null || !(nx in 'ऀ'..'ॿ')
                 if (nx == '्') { i += 2; continue }
                 if (nx != null && mat.containsKey(nx)) { sb.append(mat[nx]); i += 2; continue }
-                // inherent "a", dropped at the end of a word
                 if (!end) sb.append("a")
             } else if (vow.containsKey(ch)) sb.append(vow[ch])
             else if (ch == '़' || ch == '्') { }
@@ -432,7 +423,6 @@ class Hands(private val app: Context) {
         return sb.toString()
     }
 
-    /** A sound key: "Lucky", "लकी" and "Lakki" all become "lk". */
     private fun phon(t: String): String {
         var x = translit(t.lowercase()).replace(Regex("[^a-z]"), "")
         x = x.replace("ch", "C").replace("sh", "S").replace("kh", "k").replace("gh", "g").replace("ph", "f").replace("th", "t").replace("dh", "d").replace("bh", "b").replace("jh", "j")
@@ -441,7 +431,6 @@ class Hands(private val app: Context) {
         return x.replace(Regex("(.)\\1+"), "$1")
     }
 
-    /** Best matching contact for a spoken name: knows family words in both scripts, prefers exact / starred / often-called / mobile numbers. */
     fun findContact(name: String): Pair<String, String>? {
         if (name.isBlank() || !hasContactsPermission()) return null
         val n = name.trim().lowercase()
@@ -485,11 +474,8 @@ class Hands(private val app: Context) {
                     if (s > bestScore) { bestScore = s; bestName = it.getString(0); bestNum = num }
                 }
             }
-        } catch (e: Exception) {
-            // fall back to the simple search below
-        }
+        } catch (_: Exception) { }
         if (bestName != null && bestNum != null) return Pair(bestName!!, bestNum!!)
-        // sound-alike pass: "लकी" (Hindi letters) finds a contact saved as "Lucky" and the other way round
         try {
             val want = phon(name)
             if (want.length >= 2) {
@@ -517,7 +503,7 @@ class Hands(private val app: Context) {
                 }
                 if (pn != null && pnum != null) return Pair(pn!!, pnum!!)
             }
-        } catch (e: Exception) { }
+        } catch (_: Exception) { }
         val cur = ctx.contentResolver.query(
             ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
             arrayOf(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER),
@@ -531,7 +517,6 @@ class Hands(private val app: Context) {
         return null
     }
 
-    /** Calls directly when the phone-call permission is granted, otherwise opens the dialer. */
     fun callNumber(number: String): String {
         val n = number.filter { it.isDigit() || it == '+' }
         if (n.length < 3) return "Invalid number."
@@ -539,7 +524,7 @@ class Hands(private val app: Context) {
         return try {
             launch(Intent(if (granted) Intent.ACTION_CALL else Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(n))))
             if (granted) "Calling now." else "Dialer opened with the number. The user must press call."
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             "Couldn't start the call."
         }
     }
@@ -560,7 +545,7 @@ class Hands(private val app: Context) {
                 "sms", "smsto", "mailto", "whatsapp" -> "Opened the draft. Nothing is sent until the user presses send."
                 else -> "Opened."
             }
-        } catch (e: ActivityNotFoundException) {
+        } catch (_: ActivityNotFoundException) {
             "No app on this phone can open that."
         }
     }
@@ -581,7 +566,7 @@ class Hands(private val app: Context) {
         return try {
             launch(i)
             String.format(Locale.ENGLISH, "Alarm set for %02d:%02d.", hour, minute)
-        } catch (e: ActivityNotFoundException) {
+        } catch (_: ActivityNotFoundException) {
             "No clock app found."
         }
     }
@@ -596,7 +581,7 @@ class Hands(private val app: Context) {
         return try {
             launch(i)
             "Timer started for $seconds seconds."
-        } catch (e: ActivityNotFoundException) {
+        } catch (_: ActivityNotFoundException) {
             "No clock app found."
         }
     }

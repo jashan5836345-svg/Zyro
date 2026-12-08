@@ -57,7 +57,7 @@ object SelfHealingMemory {
         ctx: Context? = null
     ) {
         val c = ctxOrNull(ctx) ?: return
-        val pkg = packageName.trim().ifBlank { "general" }
+        val pkg = packageName.trim().lowercase(Locale.ROOT).ifBlank { "general" }
         val cleanIssue = issueType.trim().lowercase(Locale.ROOT).ifBlank { "stuck" }
         val cleanRecovery = recoveryAction.trim().ifBlank { "scroll_down" }
         val screenHint = extractScreenHint(screenText)
@@ -97,7 +97,7 @@ object SelfHealingMemory {
         ctx: Context? = null
     ) {
         val c = ctxOrNull(ctx) ?: return
-        val pkg = packageName.trim().ifBlank { "general" }
+        val pkg = packageName.trim().lowercase(Locale.ROOT).ifBlank { "general" }
         val screenHint = extractScreenHint(screenText)
         val targetAction = recoveryAction.trim().lowercase(Locale.ROOT)
 
@@ -105,7 +105,7 @@ object SelfHealingMemory {
             val map = readRules(c)
             var changed = false
             for ((k, rule) in map) {
-                if (rule.packageName == pkg &&
+                if (rule.packageName.equals(pkg, ignoreCase = true) &&
                     (targetAction.isEmpty() || rule.recoveryAction.lowercase(Locale.ROOT).contains(targetAction)) &&
                     (screenHint.isEmpty() || rule.screenHint.contains(screenHint.take(20), ignoreCase = true))
                 ) {
@@ -126,10 +126,10 @@ object SelfHealingMemory {
         ctx: Context? = null
     ): FrictionRule? {
         val c = ctxOrNull(ctx) ?: return null
-        val pkg = packageName.trim()
+        val pkg = packageName.trim().lowercase(Locale.ROOT)
         if (pkg.isEmpty()) return null
         val screenHint = extractScreenHint(screenText).lowercase(Locale.ROOT)
-        val rules = readRules(c).values.filter { it.packageName == pkg }
+        val rules = readRules(c).values.filter { it.packageName.equals(pkg, ignoreCase = true) }
         if (rules.isEmpty()) return null
 
         return rules
@@ -165,7 +165,7 @@ object SelfHealingMemory {
         val clean = screenText
             .lineSequence()
             .map { it.trim() }
-            .filter { it.isNotEmpty() && !it.startsWith("(scroll:") }
+            .filter { it.isNotEmpty() && !it.startsWith("(scroll:") && !it.startsWith("(scrolling:") }
             .take(4)
             .joinToString(" | ")
             .replace(Regex("\\s+"), " ")

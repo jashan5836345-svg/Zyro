@@ -75,7 +75,7 @@ object AppPlaybook {
         ),
         AppGuide(
             name = "YouCut",
-            packageName = "com.camcorder.allicinema",
+            packageName = "com.ryzenrise.youcut",
             aliases = listOf("youcut", "यूकट"),
             category = "Video Editor",
             workflows = parseFlow("Plus (+) -> Select clips -> Trim/Merge/Filter/Text -> Save -> Quality -> Save"),
@@ -836,7 +836,6 @@ object AppPlaybook {
     )
 
     fun warmUp() {
-        // Ensures catalog is initialized early on startup
         if (CATALOG.isEmpty()) return
     }
 
