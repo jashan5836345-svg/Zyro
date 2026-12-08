@@ -309,3 +309,8 @@ object PlaybookRunner {
         return null
     }
 }
+```[cite: 7]
+
+Agar abhi bhi build error aaye, toh `GoalAndSafetyMemory.kt` (aur agar zaroorat ho toh `WorkflowMemory.kt` / `AppContextMemory.kt`) bhej dein ya agla error screenshot share karein.
+
+<FollowUp label="Want to share GoalAndSafetyMemory.kt to match exact signatures?" query="Yes, I will share GoalAndSafetyMemory.kt and any remaining memory files so all signatures match with zero errors."/>
