@@ -65,7 +65,7 @@ object Live {
 
     /** The speech recogniser writes things like "<!-- Silence -->" or "No speech." for quiet moments; they are not words. */
     private fun noise(t: String): String {
-        val x = t.replace(Regex("<!--.*?-->|<no speech>|\\{pause\\}|<noise>|<silence>", RegexOption.IGNORE_CASE), "")
+        var x = t.replace(Regex("<!--.*?-->|<no speech>|\\{pause\\}|<noise>|<silence>", RegexOption.IGNORE_CASE), "")
         val bare = x.trim().trim('.', '!', '?').lowercase()
         if (bare == "no speech" || bare == "silence" || bare == "no speech detected") return ""
         return x
@@ -83,6 +83,7 @@ object Live {
         val ctx = appCtx ?: return null
         fun any(vararg w: String) = w.any { t.contains(s(it)) }
         if (any("live model", "लाइव मॉडल")) {
+            // "live model gemini-3.8-live"
             val m = Regex("""gemini[\w.\-]+""").find(raw.lowercase())?.value
             if (m != null) {
                 Prefs.liveModel = m
@@ -127,6 +128,7 @@ object Live {
         startedAt = System.currentTimeMillis()
         lastActivity = startedAt
         Thread {
+            // let the spoken "ok" finish first, then take over the microphone
             if (delayMs > 0) Thread.sleep(delayMs)
             if (active && my == gen) {
                 Assistant.get(ctx).setLive(true)
@@ -192,6 +194,7 @@ object Live {
         return "ठीक है, अब मैं तुम्हारी स्क्रीन देख रहा हूँ, $seconds सेकंड तक। बंद करना हो तो बोलो स्क्रीन देखना बंद करो।"
     }
 
+    /** "Claude ke saath upgrade discuss karo" is handled right here, so it never depends on the voice AI deciding to call a tool (it used to make up a story instead). */
     private fun startDev(raw: String) {
         val c = appCtx ?: return
         val h = hands ?: return
@@ -230,10 +233,11 @@ object Live {
         }, 800)
     }
 
-    @Volatile private var noCompress = false
+    @Volatile private var noCompress = false // true = retry without the long-session setting
     @Volatile private var restarting = false
     private val reconnects = ArrayList<Long>()
 
+    /** A dropped connection (wifi / mobile data switch) is repaired by itself, up to 3 times in 2 minutes. */
     private fun reconnectOk(): Boolean {
         val now = System.currentTimeMillis()
         reconnects.removeAll { now - it > 120_000L }
@@ -241,7 +245,7 @@ object Live {
         reconnects.add(now)
         return true
     }
-    @Volatile private var plain = false
+    @Volatile private var plain = false // true = retry without the optional voice setting
 
     private fun models(): List<String> = listOf(Prefs.liveModel, "gemini-3.1-flash-live-preview").distinct()
 
@@ -335,23 +339,15 @@ object Live {
         }
     }
 
-    private fun isMultiStepJob(raw: String): Boolean {
-        val l = raw.lowercase(java.util.Locale.ROOT)
-        val hasApp = listOf("youtube", "यूट्यूब", "instagram", "इंस्टाग्राम", "spotify", "amazon", "flipkart", "zomato", "swiggy", "maps", "whatsapp", "chrome", "browser").any { l.contains(it) }
-        val hasAction = listOf("search", "सर्च", "dhund", "ढूंढ", "खोज", "download", "डाउनलोड", "play", "चला", "order", "ऑर्डर", "book", "बुक", "click", "क्लिक", "tap", "टैप", "scroll", "स्क्रॉल", "video", "वीडियो", "reel", "रील", "latest", "नई", "नया").any { l.contains(it) }
-        val hasChain = listOf(" aur ", " और ", " phir ", " फिर ", " karke ", " करके ", " uske baad ", " उसके बाद ", " then ", " and ").any { " $l ".contains(it) }
-        return (hasApp && hasAction) || (hasChain && hasAction) || l.contains("download") || l.contains("डाउनलोड")
-    }
-
     private fun setupJson(model: String): JSONObject {
         val persona = StringBuilder()
         persona.append("You are ").append(Prefs.friendName).append(", a smart voice assistant living on the user's Android phone, like Jarvis. ")
         persona.append("Talk in natural Hinglish (Hindi in everyday Roman or Devanagari-sounding speech mixed with English), the way the user speaks. Keep answers short and warm, one to three sentences, unless asked for more. ")
         if (Prefs.jarvisMode) persona.append("Address the user as sir. ")
-        persona.append("You can control the phone with tools: use phone_command ONLY for single simple actions (open an app alone, call someone, flashlight, volume, alarm, timer, WhatsApp message, music), ")
+        persona.append("You can control the phone with tools: use phone_command for simple things (open an app, call someone, flashlight, volume, alarm, timer, WhatsApp message, music), ")
         persona.append("phone_command also runs ALL of these when the user asks, so pass their words straight through: WhatsApp and SMS, calls, reading messages, notifications digest, auto-reply, focus mode, photos and camera questions ('ye kya hai'), screen questions, hologram mode, air control (hand-gesture cursor), clipboard (read, summarise, translate, paste, put on GitHub), GitHub repo creation and file upload, building an Android app from an idea, teaching a routine ('seekho') and replaying it, fever log, world news report, making and sharing pictures, personalities, smart TV, timers, alarms, music, safety and find-my-phone, trip planning ('Goa trip plan karo': searches, compares, offers to put it in the calendar), busy mode ('busy mode chalu karo': cuts calls, texts the caller, summary later), spam call filter. For these pass the user's words straight to phone_command. ")
         persona.append("If a tool result asks the user a yes/no question, ask it aloud and then call phone_command again with their answer ('haan' or 'nahi'). Translation, summaries, writing and general chat you can do yourself. ")
-        persona.append("Use agent_task for ANY multi-step job or in-app action (opening an app AND searching/downloading/playing/clicking, ordering food, logging in, finding and downloading a YouTube video, clicking three dots, scrolling). NEVER use phone_command when the user wants to search, play, click, or download inside an app — ALWAYS call agent_task with the full sentence! When the user gives such a job, call agent_task at once with the whole job in his words; never ask extra questions first and never say you cannot. A long command with several parts (words like 'karke', 'phir', 'uske baad', 'and then', 'aur') is ONE agent_task with the full sentence; never split it into several tool calls. The agent handles popups and problems itself and asks the user only for OTP or password. While the agent works you must stay silent: never say things like 'wait kijiye', 'main kar raha hoon', 'koi dikkat aa rahi hai' or any filler; speak only when a [System notice] gives a result or a question for the user. For simple commands call the tool at once and say at most two words afterwards; never narrate what you are about to do. Anything the user asks you to do on the screen (click, tap, play, scroll, open, type, download) is YOUR job: use a tool or agent_task; never tell the user to do it himself. The user speaks only Hindi, Hinglish or English. If a transcript of his words looks like another language, a stray name or nonsense (for example Korean or Spanish words), he did not say that: take it as Hindi or English by the sound and, if still unclear, ask him once to repeat instead of searching or acting on it. ")
+        persona.append("and agent_task for multi-step jobs inside apps (ordering food, logging in, finding and playing a match or video, searching in an app). When the user gives such a job, call agent_task at once with the whole job in his words; never ask extra questions first and never say you cannot. A long command with several parts (words like 'karke', 'phir', 'uske baad', 'and then') is ONE agent_task with the full sentence; never split it into several tool calls. The agent handles popups and problems itself and asks the user only for OTP or password. While the agent works you must stay silent: never say things like 'wait kijiye', 'main kar raha hoon', 'koi dikkat aa rahi hai' or any filler; speak only when a [System notice] gives a result or a question for the user. For simple commands call the tool at once and say at most two words afterwards; never narrate what you are about to do. Anything the user asks you to do on the screen (click, tap, play, scroll, open, type) is YOUR job: use a tool or agent_task; never tell the user to do it himself. The user speaks only Hindi, Hinglish or English. If a transcript of his words looks like another language, a stray name or nonsense (for example Korean or Spanish words), he did not say that: take it as Hindi or English by the sound and, if still unclear, ask him once to repeat instead of searching or acting on it. ")
         persona.append("Short fillers like \"जी सर\", \"सर\", \"हां सर\", \"no speech\" or a lone word are usually background noise or a mis-heard sound: do NOT answer them and do not ask \"boliye kya sawaal hai\" again and again; stay quiet until a real request comes. You CAN download videos (YouTube, Instagram etc.) through the on-screen agent: never say you cannot or that it is against rules; just start the task. When you are unsure what the user said (a mis-heard odd phrase), ask once instead of starting an unrelated action. Never repeat an earlier result or apology (for example about a failed download) once you have said it; if the user asks about it, answer in one new sentence. The agent finishing with a failure does not mean YOU cannot do the task: say once what blocked it and offer one different way. ")
         persona.append("The user's name for you is \"").append(Prefs.friendName).append("\". The microphone often mis-hears it as Sid, Sayro, Zairo, Zero, Jyro or Cairo: treat those as your name, never as a task, and answer a plain greeting with one short friendly line. If the user says stop, ruko or band karo while the agent is working, call stop_agent at once. ")
         persona.append("NEVER say you are processing, syncing, analysing or working in the background, and never give a percentage, a time estimate or a progress report: you can only do what a tool call really does, and you cannot work after the call ends. If the user asks you to discuss or improve yourself with Claude (the microphone may write Claude as Cloud, Klaud or Clot), call phone_command with their exact sentence and tell them only what the tool returns. If the user asks you to stay quiet until they call you again, say one short okay and call end_live. ")
@@ -402,8 +398,8 @@ object Live {
         persona.append("The user speaks Hindi, English and Hinglish mixed, and calls you Zyro. Typical words: Instagram, YouTube, WhatsApp, reels, post, like, comment, open karo, band karo, ruko. If what you heard sounds like another language or like noise, say \"Dobara bolna?\" instead of guessing. Never answer in Spanish or any language the user did not use. ")
         persona.append("Never claim you did something unless the tool result says so. When the user says goodbye or wants to stop, call end_live.")
         val fn = JSONArray()
-            .put(decl("phone_command", "Run a SINGLE simple phone action (e.g. 'torch on', 'mummy ko call karo', 'YouTube open karo' alone). Do NOT use this when the user also asks to search, download, click, or play inside an app.", "command", "The command in Hindi or English"))
-            .put(decl("agent_task", "Start the phone agent for ANY multi-step job or in-app action (e.g. 'YouTube open karo aur Triggered Insaan ki latest video download karo', 'search karo', 'three dots pe click karo', 'Zomato par 2 biryani order karo'). Use it whenever the command has more than just opening an app.", "task", "The full task"))
+            .put(decl("phone_command", "Run ANY phone feature exactly as the user would say it, in their own words, e.g. 'torch on', 'mummy ko call karo', 'hologram chalao', 'clipboard github par daalo', 'ek calculator app banao'.", "command", "The command in Hindi or English"))
+            .put(decl("agent_task", "Start the phone agent for a multi-step job inside apps, e.g. 'Zomato par 2 biryani order karo'. The agent asks the user for confirmation before paying. Use it ONLY when the user clearly asked for such a job; never for a greeting, your name, a wake word or speech you are unsure about.", "task", "The full task"))
             .put(JSONObject().put("name", "watch_screen").put("description", "Let yourself see the user's phone screen live for about two minutes (a picture arrives every second). Call it when the user asks you to look at, watch or help with what is on their screen."))
             .put(JSONObject().put("name", "stop_agent").put("description", "Stop the phone agent right now. Call it whenever the user says stop, ruko, band karo, enough, or that the agent should leave the phone alone."))
             .put(decl("search_web", "Search the live web and get a short answer. Use for news, prices, scores, weather, any current fact.", "query", "What to look up"))
@@ -420,6 +416,7 @@ object Live {
             .put("inputAudioTranscription", JSONObject())
             .put("outputAudioTranscription", JSONObject())
             .also { s ->
+                // long chats never hit the session length limit: old turns are folded away automatically
                 if (!noCompress) s.put("contextWindowCompression", JSONObject().put("slidingWindow", JSONObject()))
             })
     }
@@ -463,6 +460,7 @@ object Live {
                     if (u.isNotEmpty()) Assistant.get(c).note("You: $u")
                     if (m.isNotEmpty()) Assistant.get(c).note("${Prefs.friendName}: $m")
                     if (u.length > 3 && m.isNotEmpty()) {
+                        // Live learns too: keep the chat and pull lasting facts out of it, off the audio thread
                         Thread { try { Soul.observe(u); Memory.addTurn(u, m); Memory.learn() } catch (e: Exception) {} }.start()
                     }
                 }
@@ -496,15 +494,10 @@ object Live {
             when (name) {
                 "phone_command" -> {
                     val cmd = args.optString("command")
-                    val c = appCtx
                     if (!VoicePrint.allowed() && !Local.strip(cmd).let { it.contains("voice") || it.contains(Local.strip("आवाज़")) }) "BLOCKED: the voice did not match the owner. Do not do it. Say in one short friendly line that this does not sound like the owner's voice, so you will not do it."
                     else if (h == null || cmd.isBlank()) "no command"
-                    else if (c != null && isMultiStepJob(cmd)) {
-                        val r = Agent.start(c, h, cmd)
-                        if (Agent.running) "STARTED. The agent is now working on the whole job in the background. Nothing is done yet: never say that anything started, finished or downloaded. Do NOT speak and do NOT call any tool for this job. Stay completely silent until a [System notice] tells you the result."
-                        else r
-                    } else {
-                        val r = Extras.chain(h, cmd) { Brain.reply(h, it, it.split(Regex("\\s+")), it) } ?: Local.handle(h, cmd)
+                    else {
+                        val r = Extras.chain(h, cmd) { Brain(h).reply(it) } ?: Local.handle(h, cmd)
                         when {
                             r == null -> "That was not a phone command."
                             r.isBlank() -> "done"
@@ -515,21 +508,19 @@ object Live {
                 "agent_task" -> {
                     val c = appCtx
                     val task = args.optString("task")
-                    val spokenWords = inText.toString().trim()
                     if (!VoicePrint.allowed()) "BLOCKED: the voice did not match the owner. Do not do it. Say in one short friendly line that this does not sound like the owner's voice, so you will not do it."
-                    else if (spokenWords.isNotEmpty() && spokenWords.split(Regex("\\s+")).size < 2 && task.split(Regex("\\s+")).size < 3) "BLOCKED: the user only said a few words (a greeting, your name or something mis-heard), not a job. Do not start any task. Stay quiet or ask once what they want."
+                    else if (inText.toString().trim().let { it.isNotEmpty() && it.split(Regex("\\s+")).size < 3 }) "BLOCKED: the user only said a few words (a greeting, your name or something mis-heard), not a job. Do not start any task. Stay quiet or ask once what they want."
                     else if (h == null || c == null || task.isBlank()) "no task"
                     else {
-                        val fullTask = if (spokenWords.length > task.length + 4 && isMultiStepJob(spokenWords)) spokenWords else task
-                        val r = Agent.start(c, h, fullTask)
+                        val r = Agent.start(c, h, task)
                         if (Agent.running) "STARTED. The agent is now working on the whole job in the background. Nothing is done yet: never say that anything started, finished or downloaded. Do NOT speak and do NOT call any tool for this job. Stay completely silent until a [System notice] tells you the result."
                         else r
                     }
                 }
                 "search_web" -> {
                     val q = args.optString("query")
-                    (Brain.quickText("Answer briefly (max 3 sentences) using live web data: $q", 300, 9000L, true)
-                        ?: Brain.quickText("Answer briefly (max 3 sentences) from what you know, and say it may be out of date: $q", 300, 9000L, false)?.let { "(live search did not work, so this is from memory and may be old) $it" }
+                    (Brain.quickText("Answer briefly (max 3 sentences) using live web data: $q", 300, search = true)
+                        ?: Brain.quickText("Answer briefly (max 3 sentences) from what you know, and say it may be out of date: $q", 300, search = false)?.let { "(live search did not work, so this is from memory and may be old) $it" }
                         ?: "search failed: tell him honestly that the internet or search is not working right now")
                 }
                 "read_screen" -> if (h == null) "no screen access" else h.readScreen().take(2500)
@@ -608,6 +599,10 @@ object Live {
                     val n = r.read(buf, 0, buf.size)
                     if (n <= 0) continue
                     if (System.currentTimeMillis() - lastPlay > 400) appCtx?.let { Assistant.get(it).liveLevel(rms(buf, n) / 4500f, OrbView.LISTEN) }
+                    // without echo cancellation, stay half-duplex so the model does not hear itself
+                    // the speaker is right next to the mic, so even with echo cancellation Zyro can hear its own voice
+                    // and answer it ("Ji sir..." forever). While it speaks (and ~0.8 s after, the buffer is still playing)
+                    // only a really loud voice (the user talking over it) gets through.
                     val playing = playQ.isNotEmpty() || System.currentTimeMillis() - lastPlay < (if (hasAec) 800 else 600)
                     if (playing && rms(buf, n) < (if (hasAec) 6500 else 99999)) continue
                     try { VoicePrint.feed(buf, n, vpCarry) } catch (e: Exception) { }

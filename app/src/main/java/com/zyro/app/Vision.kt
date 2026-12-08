@@ -68,27 +68,20 @@ object Vision {
         lastUse = System.currentTimeMillis()
         synchronized(lock) {
             val img = held ?: return null
-            var fullBmp: Bitmap? = null
-            var cropBmp: Bitmap? = null
             return try {
                 val p = img.planes[0]
                 val w = img.width
                 val h = img.height
-                val rowStride = p.rowStride
-                val pixelStride = p.pixelStride
-                val pad = ((rowStride - pixelStride * w) / pixelStride).coerceAtLeast(0)
-                fullBmp = Bitmap.createBitmap(w + pad, h, Bitmap.Config.ARGB_8888)
+                val pad = (p.rowStride - p.pixelStride * w) / p.pixelStride
+                val bmp = Bitmap.createBitmap(w + pad, h, Bitmap.Config.ARGB_8888)
                 p.buffer.rewind()
-                fullBmp.copyPixelsFromBuffer(p.buffer)
-                cropBmp = Bitmap.createBitmap(fullBmp, 0, 0, w, h)
+                bmp.copyPixelsFromBuffer(p.buffer)
+                val crop = Bitmap.createBitmap(bmp, 0, 0, w, h)
                 val bos = ByteArrayOutputStream()
-                cropBmp.compress(Bitmap.CompressFormat.JPEG, 62, bos)
+                crop.compress(Bitmap.CompressFormat.JPEG, 62, bos)
                 Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP)
             } catch (e: Exception) {
                 null
-            } finally {
-                try { cropBmp?.recycle() } catch (e: Exception) {}
-                try { fullBmp?.recycle() } catch (e: Exception) {}
             }
         }
     }
@@ -166,12 +159,9 @@ class VisionService : Service() {
             val r = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 3)
             r.setOnImageAvailableListener({ rd ->
                 val img = try { rd.acquireLatestImage() } catch (e: Exception) { null }
-                if (img != null) {
-                    synchronized(Vision.lock) {
-                        Vision.held?.close()
-                        Vision.held = img
-                    }
-                    Vision.on = true
+                if (img != null) synchronized(Vision.lock) {
+                    Vision.held?.close()
+                    Vision.held = img
                 }
             }, handler)
             val vd = mp.createVirtualDisplay("zyro-vision", w, h, dm.densityDpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, r.surface, null, handler)
@@ -180,6 +170,7 @@ class VisionService : Service() {
             Vision.display = vd
             Vision.thread = t
             Vision.lastUse = System.currentTimeMillis()
+            Vision.on = true
             // switch itself off after 30 quiet minutes (saves battery)
             val idle = object : Runnable {
                 override fun run() {

@@ -40,7 +40,7 @@ object Health {
             val r = Brain.quickJson("Reply with exactly {\"a\":1}", 20, 12000, true)
             val ms = System.currentTimeMillis() - t0
             if (r != null) good.add("AI से बात हो रही है (${ms} ms, ${if (Prefs.viaProxy) "सर्वर से" else "सीधे"})")
-            else bad.add(if (Brain.lastFail.isBlank()) Prefs.explainFail(0, "") else Brain.lastFail)
+            else bad.add(Prefs.explainFail(Brain.lastFail, ""))
         }
         // Live (the voice conversation) only works with a real Gemini key
         if (Prefs.geminiKeysRaw.isBlank() && !Prefs.viaProxy) bad.add("Live बातचीत के लिए Gemini key चाहिए: Settings में डालो (Groq से Live नहीं चलता)")
