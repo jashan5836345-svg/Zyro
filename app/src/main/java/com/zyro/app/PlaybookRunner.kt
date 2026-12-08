@@ -230,9 +230,27 @@ object PlaybookRunner {
         context.startActivity(launchIntent)
         SelfHealingMemory.markHealed(packageName, command, "launch_app", context)
         if (command.isNotBlank()) {
-            GoalAndSafetyMemory.setActiveGoal(command, packageName, "in_progress", context)
-            AppContextMemory.recordTaskOutcome(command, packageName, true, "launched via PlaybookRunner", context)
-            WorkflowMemory.recordWorkflow(command, packageName, listOf("launch_app($packageName)"), true, context)
+            GoalAndSafetyMemory.setActiveGoal(
+                goalText = command,
+                targetPackage = packageName,
+                status = "in_progress",
+                ctx = context
+            )
+            AppContextMemory.recordTaskOutcome(
+                command = command,
+                packageName = packageName,
+                appName = "",
+                success = true,
+                note = "launched via PlaybookRunner",
+                ctx = context
+            )
+            WorkflowMemory.recordWorkflow(
+                command = command,
+                packageName = packageName,
+                steps = listOf("launch_app($packageName)"),
+                success = true,
+                ctx = context
+            )
         }
         return true
     }
