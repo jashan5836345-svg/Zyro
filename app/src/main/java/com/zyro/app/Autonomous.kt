@@ -271,3 +271,4 @@ object AutonomousSkills {
             null
         }
     }
+}
