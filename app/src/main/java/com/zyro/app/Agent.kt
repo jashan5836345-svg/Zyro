@@ -7,12 +7,6 @@ import android.view.accessibility.AccessibilityNodeInfo
 import org.json.JSONObject
 import java.util.Locale
 
-/**
- * Phone agent: "Zyro, Zomato par 2 biryani order karo".
- * Loop: read the screen -> ask Gemini what to do next -> do it -> repeat.
- * Risky steps (paying, ordering, sending, deleting) always need a spoken "haan".
- * It never types into password fields and never works inside payment apps.
- */
 object Agent {
 
     private var appCtx: Context? = null
@@ -22,9 +16,8 @@ object Agent {
     @Volatile private var visionAsked = 0L
     @Volatile private var cancelled = false
     val wasCancelled: Boolean get() = cancelled
-    /** The last thing the agent said: Mission uses it as the result of a step. */
     @Volatile var lastSay = ""
-    @Volatile private var awaiting: String? = null // question waiting for yes/no
+    @Volatile private var awaiting: String? = null
     @Volatile private var answer: Boolean? = null
     @Volatile private var userReply: String? = null
 
@@ -39,8 +32,8 @@ object Agent {
 
     private val RISKY = listOf(
         "pay", "place order", "order now", "buy", "purchase", "checkout", "send", "delete", "remove",
-        "transfer", "book", "subscribe", "continue to pay", "upi", "tweet", "uninstall", "factory",
-        "भुगतान", "पेमेंट", "ऑर्डर", "खरीद", "भेज", "हटा", "डिलीट", "बुक"
+        "transfer", "book", "subscribe", "continue to pay", "upi", "tweet", "uninstall", "factory", "publish", "post",
+        "भुगतान", "पेमेंट", "ऑर्डर", "खरीद", "भेज", "हटा", "डिलीट", "बुक", "पोस्ट"
     )
 
     fun init(ctx: Context) {
@@ -49,18 +42,17 @@ object Agent {
 
     private fun low(x: String) = x.lowercase(Locale.ROOT)
 
-    // ------------------------------------------------------------------ voice entry
-
     private val APPS = listOf(
         "zomato", "swiggy", "blinkit", "zepto", "instamart", "amazon", "flipkart", "myntra", "meesho", "uber", "ola", "rapido",
         "irctc", "makemytrip", "redbus", "bookmyshow", "youtube", "instagram", "spotify", "maps", "netflix", "hotstar", "jiohotstar", "jio hotstar", "gmail", "prime video", "sonyliv", "zee5", "whatsapp", "telegram",
+        "vn", "capcut", "inshot", "youcut", "kinemaster",
         "जोमैटो", "ज़ोमैटो", "स्विगी", "ब्लिंकिट", "ज़ेप्टो", "अमेज़न", "अमेजन", "फ्लिपकार्ट", "मिंत्रा", "उबर", "ओला", "रैपिडो"
     )
     private val ACTS = listOf(
-        "order", "book", "buy", "search", "download", "install", "ऑर्डर", "बुक", "खरीद", "मंगा", "मँगा", "मंगवा", "ढूंढ", "खोज",
-        "mangwa", "manga", "kharid", "dhundh", "khoj", "add to cart", "cart"
+        "order", "book", "buy", "search", "download", "install", "edit", "ऑर्डर", "बुक", "खरीद", "मंगा", "मँगा", "मंगवा", "ढूंढ", "खोज",
+        "mangwa", "manga", "kharid", "dhundh", "khoj", "add to cart", "cart", "एडिट"
     )
-    private val ACTS2 = listOf("chalu", "चालू", "chala", "चला", "laga", "लगा", "play", "login", "log in", "लॉगिन", "dekh", "देख", "match", "मैच", "sign in")
+    private val ACTS2 = listOf("chalu", "चालू", "chala", "चला", "laga", "लगा", "play", "login", "log in", "लॉगिन", "dekh", "देख", "match", "मैच", "sign in", "banao", "बनाओ")
     private val TRIGGERS = listOf(
         "agent", "एजेंट", "autopilot", "ऑटोपायलट", "khud kar", "खुद कर", "apne aap kar", "अपने आप कर", "mere liye kar", "मेरे लिए कर"
     )
@@ -78,17 +70,17 @@ object Agent {
         }
         val tn = Local.strip(rl)
         val explicit = TRIGGERS.any { tn.contains(Local.strip(it)) }
+        val autonomousSkill = AutonomousSkills.isAutonomousSkillCommand(rl) || AutonomousSkills.isVideoEditCommand(rl)
         val smart = !explicit && APPS.any { tn.contains(Local.strip(it)) } && ACTS.any { tn.contains(Local.strip(it)) } &&
-            (rl.contains(" par ") || rl.contains(" पर ") || rl.contains(" me ") || rl.contains(" में ") || rl.contains(" on ") || rl.contains(" se ") || rl.contains(" से "))
+            (rl.contains(" par ") || rl.contains(" पर ") || rl.contains(" me ") || rl.contains(" में ") || rl.contains(" on ") || rl.contains(" se ") || rl.contains(" से ") || autonomousSkill)
         val heavy = !explicit && !smart && APPS.any { tn.contains(Local.strip(it)) } && ACTS2.any { tn.contains(Local.strip(it)) } &&
             (tn.contains(Local.strip("login")) || tn.contains(Local.strip("लॉगिन")) || tn.contains(Local.strip("karke")) || tn.contains(Local.strip("करके")) || raw.trim().split(Regex("\\s+")).size >= 6)
         val connectors = listOf("phir", "फिर", "uske baad", "उसके बाद", "then", "jakar", "जाकर", "jaakar", "karke", "करके")
         val multi = !explicit && !smart && raw.trim().split(Regex("\\s+")).size >= 9 &&
             connectors.any { tn.contains(Local.strip(it)) } &&
-            listOf("open", "kholo", "खोल", "baat", "बात", "upload", "bhej", "भेज", "search", "ढूंढ", "download", "लिख", "likh").any { tn.contains(Local.strip(it)) }
-        if (!explicit && !smart && !multi && !heavy) return null
+            listOf("open", "kholo", "खोल", "baat", "बात", "upload", "bhej", "भेज", "search", "ढूंढ", "download", "लिख", "likh", "edit", "एडिट").any { tn.contains(Local.strip(it)) }
+        if (!explicit && !autonomousSkill && !smart && !multi && !heavy) return null
         if (running) {
-            // a new, different task replaces the old one instead of being refused
             cancel()
             var w = 0
             while (running && w < 30) { Thread.sleep(100); w++ }
@@ -103,14 +95,13 @@ object Agent {
             }
         }
         job = job.trim(' ', ',', ':', '.')
-        if (job.length < 4) return "बताओ क्या करना है? जैसे: एजेंट, ज़ोमैटो पर दो बिरयानी ऑर्डर करो।"
+        if (job.length < 4) return "बताओ क्या करना है? जैसे: एजेंट, ज़ोमैटो पर दो बिरयानी ऑर्डर करो या यह वाली वीडियो एडिट करो।"
         return start(ctx, hands, job)
     }
 
     private val YES = listOf("haan", "han", "yes", "ha", "ji", "ok", "okay", "kar do", "karo", "हाँ", "हां", "हा", "जी", "ठीक", "ओके", "कर दो", "करो", "confirm", "कन्फर्म")
     private val NO = listOf("nahi", "nahin", "no", "mat", "ruko", "ruk", "stop", "cancel", "band", "नहीं", "मत", "रुको", "रुक", "बंद", "कैंसिल", "छोड़")
 
-    /** Answers to the agent's questions, and "ruko" while it works. */
     fun handlePending(t: String, words: List<String>): String? {
         if (!running) return null
         val ws = words.map { Local.strip(it) }
@@ -145,8 +136,6 @@ object Agent {
         userReply = ""
     }
 
-    // ------------------------------------------------------------------ the loop
-
     @Volatile private var task = ""
 
     fun start(ctx: Context, hands: Hands, job: String): String {
@@ -174,12 +163,11 @@ object Agent {
         val svc = hands.service ?: return null
         var root = svc.rootInActiveWindow
         if (root == null) {
-            // fallback: pick the active application window
             try {
                 root = svc.windows.filter { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION }
                     .sortedByDescending { if (it.isActive) 2 else if (it.isFocused) 1 else 0 }
                     .firstNotNullOfOrNull { it.root }
-            } catch (e: Exception) {}
+            } catch (_: Exception) {}
         }
         if (root == null) return null
         val pkg = root.packageName?.toString() ?: ""
@@ -194,7 +182,7 @@ object Agent {
                         if (ac.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) canDown = true
                         if (ac.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD) canUp = true
                     }
-                } catch (e: Exception) {}
+                } catch (_: Exception) {}
             }
             if (list.size >= 130) return
             val label = if (n.isPassword) "(password field)" else listOfNotNull(n.text?.toString()?.take(50), n.contentDescription?.toString()?.take(50))
@@ -212,7 +200,6 @@ object Agent {
         }
         walk(root, 0)
         if (list.size > 55) {
-            // too many: keep the useful ones first (input boxes, labelled buttons, a few icons), then plain text
             val raw = ArrayList(list)
             val picked = HashSet<Int>()
             fun take(max: Int, pred: (El) -> Boolean) {
@@ -250,7 +237,6 @@ object Agent {
         return RISKY.any { l.contains(it) }
     }
 
-    /** Asks a yes/no question out loud and waits up to 45 s. */
     private fun confirm(question: String): Boolean {
         answer = null
         awaiting = "confirm"
@@ -284,7 +270,6 @@ object Agent {
 
     private var wl: android.os.PowerManager.WakeLock? = null
 
-    /** Keeps the screen on while the agent works, so it never stalls on a dimmed or locked screen. */
     private fun keepAwake(on: Boolean) {
         val c = appCtx ?: return
         try {
@@ -297,7 +282,7 @@ object Agent {
                 w.acquire(16 * 60_000L)
                 wl = w
             }
-        } catch (e: Exception) {}
+        } catch (_: Exception) {}
     }
 
     private val DEEP_APPS = listOf("youtube", "maps", "spotify", "amazon", "flipkart", "google", "यूट्यूब", "मैप", "स्पोटिफाई", "अमेज़न", "अमेजन", "फ्लिपकार्ट", "गूगल", "play store", "playstore", "प्ले स्टोर", "netflix", "नेटफ्लिक्स", "reddit", "रेडिट", "pinterest", "पिंटरेस्ट")
@@ -309,7 +294,6 @@ object Agent {
         "youtube", "यूट्यूब", "maps", "map", "मैप", "मैप्स", "spotify", "स्पोटिफाई", "amazon", "अमेज़न", "अमेजन", "flipkart", "फ्लिपकार्ट", "google", "गूगल", "play", "store", "playstore", "प्ले", "स्टोर", "install", "इंस्टॉल", "netflix", "नेटफ्लिक्स", "reddit", "रेडिट", "pinterest", "पिंटरेस्ट"
     )
 
-    /** (app, query) when the job is one short plain sentence like "YouTube pe tagda gaana chalao"; otherwise null. */
     private fun fastGuess(jl: String): Pair<String, String>? {
         val words = jl.split(Regex("[\\s,।.!?]+")).filter { it.isNotEmpty() }
         if (words.size > 9) return null
@@ -331,19 +315,15 @@ object Agent {
         }
         val q = words.filter { it !in FAST_STOP }.joinToString(" ")
         if (q.isEmpty() || q.split(" ").size > 7) return null
-        // "shorts chalao" means the Shorts tab, not a search for the word shorts
         if (app == "youtube" && q.split(" ").all { it in setOf("shorts", "short", "शॉर्ट्स", "शॉर्ट", "शार्ट्स", "reels", "रील्स") }) return null
         return Pair(app, q)
     }
-
-    // ------------------------------------------------------------------ scripted YouTube download (no AI call per step)
 
     private val YT_DL_STOP = setOf(
         "download", "डाउनलोड", "video", "वीडियो", "videos", "360p", "144p", "360", "144", "quality", "क्वालिटी", "nai", "nayi", "naya", "नई", "नयी", "नया", "new", "latest",
         "wali", "वाली", "hai", "है", "karke", "करके", "chahiye", "चाहिए", "do", "दो", "de", "दे", "se", "से", "jaldi", "जल्दी", "quickly", "fast"
     )
 
-    /** (search words, newest first, 144p instead of 360p) for a plain "YouTube pe X ki video download karo", else null. */
     private fun ytDownloadPlan(jl: String): Triple<String, Boolean, Boolean>? {
         if (!(jl.contains("youtube") || jl.contains("यूट्यूब"))) return null
         if (!(jl.contains("download") || jl.contains("डाउनलोड"))) return null
@@ -352,17 +332,12 @@ object Agent {
         val latest = listOf("nai ", "nayi", "naya", "नई", "नयी", "नया", "new", "latest").any { padded.contains(it) }
         val low144 = jl.contains("144")
         val words = jl.split(Regex("[\\s,।.!?]+")).filter { it.isNotEmpty() }
-        // "meri / mere / apni video": the user's OWN video, not a search word -> let the normal agent handle it
         if (words.any { it in setOf("meri", "mera", "mere", "मेरी", "मेरा", "मेरे", "apni", "apna", "अपनी", "अपना", "my") }) return null
         val q = words.filter { it !in FAST_STOP && it !in YT_DL_STOP }.joinToString(" ")
         if (q.isEmpty() || q.split(" ").size > 6) return null
         return Triple(q, latest, low144)
     }
 
-    /**
-     * Search link (videos only, newest first when asked) then: first result's ⋮ -> "Download video" -> quality -> Download.
-     * Returns the sentence to say when the download started, or null when any step was not there (the normal agent then continues from the open results).
-     */
     private fun waitEl(hands: Hands, ms: Long, pick: (List<El>) -> El?): El? {
         val end = System.currentTimeMillis() + ms
         while (System.currentTimeMillis() < end && !cancelled) {
@@ -375,7 +350,7 @@ object Agent {
     }
 
     private fun ytFastDownload(ctx: Context, hands: Hands, q: String, latest: Boolean, low144: Boolean): String? {
-        fun fl(m: String) { try { Assistant.get(ctx).note("⚙ fast download: $m") } catch (ex: Exception) { } }
+        fun fl(m: String) { try { Assistant.get(ctx).note("⚙ fast download: $m") } catch (_: Exception) { } }
         val e = java.net.URLEncoder.encode(q, "UTF-8")
         val sp = if (latest) "&sp=CAISAhAB" else "&sp=EgIQAQ%253D%253D"
         try {
@@ -383,7 +358,7 @@ object Agent {
             i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
             i.setPackage("com.google.android.youtube")
             ctx.startActivity(i)
-        } catch (ex: Exception) { fl("could not open the search link"); return null }
+        } catch (_: Exception) { fl("could not open the search link"); return null }
         val dm = ctx.resources.displayMetrics
         fun moreBtns(els: List<El>) = els.filter {
             val l = low(it.label)
@@ -391,10 +366,9 @@ object Agent {
         }.sortedBy { it.r.top }
         var dl: El? = null
         val dlPick = { els: List<El> -> els.firstOrNull { val l = low(it.label); l.contains("download") && !l.contains("downloads") && !l.contains("downloaded") } }
-        // try the first few videos: a live stream or a video that does not allow downloads has a menu without 'Download video'
         for (idx in 0..3) {
             val more = waitEl(hands, if (idx == 0) 10_000 else 3000) { els -> moreBtns(els).getOrNull(idx) } ?: break
-            Thread.sleep(600) // the list is still settling when the first button shows
+            Thread.sleep(600)
             tapEl(hands, more)
             dl = waitEl(hands, 2500, dlPick)
             if (dl == null) {
@@ -408,7 +382,7 @@ object Agent {
             if (sheet) { hands.press("back"); Thread.sleep(500) }
         }
         if (dl == null) {
-            val seen = try { (observe(hands)?.second ?: emptyList()).map { it.label.trim().take(20) }.filter { it.isNotEmpty() }.distinct().take(14).joinToString(" | ") } catch (ex: Exception) { "" }
+            val seen = try { (observe(hands)?.second ?: emptyList()).map { it.label.trim().take(20) }.filter { it.isNotEmpty() }.distinct().take(14).joinToString(" | ") } catch (_: Exception) { "" }
             fl("step 1/2 failed. On screen: $seen")
             return null
         }
@@ -418,8 +392,7 @@ object Agent {
         if (opt != null) {
             tapEl(hands, opt)
             Thread.sleep(250)
-            // the button; if it is not listed by name, press the spot to the right of Cancel (same row)
-            var go = waitEl(hands, 1800) { els -> els.filter { low(it.label).trim() == "download" }.maxByOrNull { it.r.top } }
+            val go = waitEl(hands, 1800) { els -> els.filter { low(it.label).trim() == "download" }.maxByOrNull { it.r.top } }
             if (go != null) tapEl(hands, go)
             else {
                 val c = waitEl(hands, 1500) { els -> els.firstOrNull { low(it.label).trim() == "cancel" } }
@@ -432,13 +405,9 @@ object Agent {
         return "डाउनलोड शुरू हो गया ($want)। YouTube में You टैब, फिर Downloads में दिखेगा।"
     }
 
-
-    // ------------------------------------------------------------------ scripted Instagram (no AI call per step)
-
     private val IG_STOP = setOf("instagram", "insta", "इंस्टाग्राम", "इंस्टा", "account", "अकाउंट", "profile", "प्रोफाइल", "id", "आईडी", "wala", "wali", "वाला", "वाली", "ka", "ki", "ko", "ke",
         "ye", "yeh", "ise", "is", "isko", "इसको", "इसे", "reel", "reels", "रील", "रील्स", "search", "dhundo", "dhoondo", "khojo", "ढूंढो", "ढूँढो", "खोजो", "karo", "kar", "करो", "कर", "tab", "टैब")
 
-    /** "Instagram kholo / Reels chalao / is reel ko like-save-download karo / next reel / X search karo": straight taps, no AI. Null = let the normal agent do it. */
     private fun igQuick(ctx: Context, hands: Hands, jl: String): String? {
         val named = jl.contains("instagram") || jl.contains("insta") || jl.contains("इंस्टा")
         val reelWord = (jl.contains("reel") || jl.contains("रील")) && !jl.contains("youtube") && !jl.contains("यूट्यूब")
@@ -449,7 +418,7 @@ object Agent {
         val dm = ctx.resources.displayMetrics
         val w = dm.widthPixels
         val h = dm.heightPixels
-        fun fl(m: String) { try { Assistant.get(ctx).note("⚙ insta: $m") } catch (ex: Exception) { } }
+        fun fl(m: String) { try { Assistant.get(ctx).note("⚙ insta: $m") } catch (_: Exception) { } }
         val wantDl = has("download", "डाउनलोड")
         val wantLike = has("like", "लाइक")
         val wantSave = !wantDl && has("save", "सेव")
@@ -489,7 +458,6 @@ object Agent {
         }
 
         if (wantLike || wantSave || wantDl || wantNext) {
-            // act on whatever reel/post is on screen; if Instagram just opened, go to Reels first
             if (openWord && has("reel", "रील") && !wantNext) { goTab(1); Thread.sleep(1500) }
             if (wantNext) {
                 hands.swipe(w / 2, (h * 0.75).toInt(), w / 2, (h * 0.25).toInt(), 260)
@@ -551,13 +519,9 @@ object Agent {
         return "Instagram खोल दिया।"
     }
 
-
-    // ------------------------------------------------------------------ scripted WhatsApp (no AI call per step)
-
-    private val WA_STOP = setOf("whatsapp", "व्हाट्सएप", "व्हाट्सऐप", "वॉट्सऐप", "वाट्सएप", "chat", "चैट", "chats", "kholo", "खोलो", "khol", "खोल", "open", "karo", "kar", "करो", "कर", "ka", "ki", "ke", "ko", "ka", "का", "की", "के", "को",
+    private val WA_STOP = setOf("whatsapp", "व्हाट्सएप", "व्हाट्सऐप", "वॉट्सऐप", "वाट्सएप", "chat", "चैट", "chats", "kholo", "खोलो", "khol", "खोल", "open", "karo", "kar", "करो", "कर", "ka", "ki", "ke", "ko", "का", "की", "के", "को",
         "dikha", "dikhao", "दिखाओ", "dekho", "देखो", "status", "स्टेटस", "wala", "wali", "वाला", "वाली", "me", "mein", "में", "pe", "par", "पर", "se", "से", "ye", "is", "isko", "tab", "टैब", "unread", "favorites", "groups")
 
-    /** "WhatsApp kholo / Updates / Calls / Unread chats / Groups / Rajeev ki chat kholo / Rajeev ka status dekho / Settings": straight taps, no AI. Sending, calling, deleting go through the normal (confirmed) paths. */
     private fun waQuick(ctx: Context, hands: Hands, jl: String): String? {
         if (!(jl.contains("whatsapp") || jl.contains("व्हाट्सएप") || jl.contains("व्हाट्सऐप") || jl.contains("वॉट्सऐप") || jl.contains("वाट्सएप"))) return null
         val padded = " $jl "
@@ -566,7 +530,7 @@ object Agent {
         val dm = ctx.resources.displayMetrics
         val w = dm.widthPixels
         val h = dm.heightPixels
-        fun fl(m: String) { try { Assistant.get(ctx).note("⚙ whatsapp: $m") } catch (ex: Exception) { } }
+        fun fl(m: String) { try { Assistant.get(ctx).note("⚙ whatsapp: $m") } catch (_: Exception) { } }
         val chip = when {
             has("unread", "अनरीड", "अनपढ़ी") -> "unread"
             has("favorite", "favourite", "फेवरेट") -> "favorites"
@@ -595,7 +559,7 @@ object Agent {
             for (attempt in 0 until 3) {
                 val el = waitEl(hands, if (attempt == 0) 3000 else 1800) { els -> els.firstOrNull { e -> e.r.top > h * 0.84 && e.r.bottom < h * 0.97 && low(e.label).trim().startsWith(tabNames[i]) } }
                 if (el != null) { tapEl(hands, el); return true }
-                hands.press("back"); Thread.sleep(500)   // inside a chat/search: come back out
+                hands.press("back"); Thread.sleep(500)
             }
             hands.tap(((i * 2 + 1) * w) / 8, (h * 0.915).toInt())
             return true
@@ -637,7 +601,6 @@ object Agent {
         return when (tab) { 1 -> "Updates (स्टेटस) खोल दिए।"; 2 -> "Communities खोल दी।"; 3 -> "Calls खोल दीं।"; else -> "WhatsApp खोल दिया।" }
     }
 
-    /** "YouTube Downloads kholo" / "YouTube Shorts kholo": straight to the tab, no AI calls. */
     private fun ytQuick(ctx: Context, hands: Hands, jl: String): String? {
         val named = jl.contains("youtube") || jl.contains("यूट्यूब")
         val shortsOnly = !named && (jl.contains("shorts") || jl.contains("शॉर्ट")) && listOf("instagram", "insta", "reel", "रील", "facebook", "snap").none { jl.contains(it) }
@@ -665,18 +628,12 @@ object Agent {
         return "Downloads खोल दिए।"
     }
 
-    /**
-     * Opens a search result page straight from a link (YouTube, Maps, Spotify, Amazon, Flipkart, Google),
-     * skipping the open-app / find-box / type / enter steps. Returns a note for the agent, or null.
-     */
-    /** True when the last deepOpen opened a plain search that needs nothing more (so the agent can stop at once). */
     @Volatile private var deepPure = false
 
     private fun deepOpen(ctx: Context, job: String): String? {
         val jl = low(job)
         deepPure = false
         if (DEEP_APPS.none { jl.contains(it) }) return null
-        // fast path: a short, simple "YouTube pe X chalao" is understood here, without waiting for an AI call
         val local = fastGuess(jl)
         var app: String
         var q: String
@@ -688,7 +645,7 @@ object Agent {
                     "Otherwise reply {\"app\":\"none\",\"query\":\"\"}. JSON only.",
                 90, 8000, true
             ) ?: return null
-            val j = try { JSONObject(r.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()) } catch (e: Exception) { return null }
+            val j = try { JSONObject(r.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()) } catch (_: Exception) { return null }
             app = low(j.optString("app"))
             q = j.optString("query").trim()
         }
@@ -697,16 +654,16 @@ object Agent {
             listOf("navigate", "navigation", "direction", "रास्ता", "rasta", "chalo", "चलो", "route", "रूट", "play", "chalao", "चलाओ", "चला", "lagao", "लगाओ", "laga", "लगा").none { jl.contains(it) }
         val e = java.net.URLEncoder.encode(q, "UTF-8")
         val (url, pkg) = when (app) {
-            "youtube" -> Pair("https://www.youtube.com/results?search_query=$e", "com.google.android.youtube")
-            "maps" -> Pair("https://www.google.com/maps/search/?api=1&query=$e", "com.google.android.apps.maps")
+            "youtube" -> Pair("[https://www.youtube.com/results?search_query=$e](https://www.youtube.com/results?search_query=$e)", "com.google.android.youtube")
+            "maps" -> Pair("[https://www.google.com/maps/search/?api=1&query=$e](https://www.google.com/maps/search/?api=1&query=$e)", "com.google.android.apps.maps")
             "spotify" -> Pair("spotify:search:$e", "com.spotify.music")
-            "amazon" -> Pair("https://www.amazon.in/s?k=$e", "in.amazon.mShop.android.shopping")
-            "flipkart" -> Pair("https://www.flipkart.com/search?q=$e", "com.flipkart.android")
-            "google" -> Pair("https://www.google.com/search?q=$e", "")
+            "amazon" -> Pair("[https://www.amazon.in/s?k=$e](https://www.amazon.in/s?k=$e)", "in.amazon.mShop.android.shopping")
+            "flipkart" -> Pair("[https://www.flipkart.com/search?q=$e](https://www.flipkart.com/search?q=$e)", "com.flipkart.android")
+            "google" -> Pair("[https://www.google.com/search?q=$e](https://www.google.com/search?q=$e)", "")
             "playstore" -> Pair("market://search?q=$e", "com.android.vending")
-            "netflix" -> Pair("https://www.netflix.com/search?q=$e", "com.netflix.mediaclient")
-            "reddit" -> Pair("https://www.reddit.com/search/?q=$e", "com.reddit.frontpage")
-            "pinterest" -> Pair("https://www.pinterest.com/search/pins/?q=$e", "com.pinterest")
+            "netflix" -> Pair("[https://www.netflix.com/search?q=$e](https://www.netflix.com/search?q=$e)", "com.netflix.mediaclient")
+            "reddit" -> Pair("[https://www.reddit.com/search/?q=$e](https://www.reddit.com/search/?q=$e)", "com.reddit.frontpage")
+            "pinterest" -> Pair("[https://www.pinterest.com/search/pins/?q=$e](https://www.pinterest.com/search/pins/?q=$e)", "com.pinterest")
             else -> return null
         }
         fun go(withPkg: Boolean): Boolean = try {
@@ -715,18 +672,16 @@ object Agent {
             if (withPkg && pkg.isNotEmpty()) i.setPackage(pkg)
             ctx.startActivity(i)
             true
-        } catch (ex: Exception) { false }
+        } catch (_: Exception) { false }
         if (!(go(true) || go(false))) return null
         return "opened $app search results for \"$q\" directly via link (the search is ALREADY done; do not search again, continue with the rest of the task)"
     }
-
-    // ---- learned shortcuts: a task that worked once is replayed step by step next time (the screen is checked at every step)
 
     private fun recipeKey(job: String): String = low(job).replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
 
     private fun loadRecipe(job: String): org.json.JSONArray? = try {
         JSONObject(Prefs.recipes).optJSONArray(recipeKey(job))
-    } catch (e: Exception) { null }
+    } catch (_: Exception) { null }
 
     private fun saveRecipe(job: String, steps: List<JSONObject>) {
         try {
@@ -734,13 +689,12 @@ object Agent {
             val arr = org.json.JSONArray()
             steps.forEach { arr.put(it) }
             all.put(recipeKey(job), arr)
-            // keep only the 30 newest
             val keys = ArrayList<String>()
             val it2 = all.keys()
             while (it2.hasNext()) keys.add(it2.next())
             if (keys.size > 30) for (k in keys.take(keys.size - 30)) all.remove(k)
             Prefs.recipes = all.toString()
-        } catch (e: Exception) {}
+        } catch (_: Exception) {}
     }
 
     private fun forgetRecipe(job: String) {
@@ -748,10 +702,9 @@ object Agent {
             val all = JSONObject(Prefs.recipes)
             all.remove(recipeKey(job))
             Prefs.recipes = all.toString()
-        } catch (e: Exception) {}
+        } catch (_: Exception) {}
     }
 
-    /** Replays saved steps. Stops at the first step whose button is not on screen. Returns how many steps ran. */
     private fun replay(hands: Hands, recipe: org.json.JSONArray, history: MutableList<String>): Int {
         var n = 0
         for (i in 0 until recipe.length()) {
@@ -796,7 +749,8 @@ object Agent {
         "jiohotstar" to listOf("JioHotstar", "Hotstar", "Disney+ Hotstar"),
         "jio hotstar" to listOf("JioHotstar", "Hotstar", "Disney+ Hotstar"),
         "prime video" to listOf("Prime Video", "Amazon Prime Video"),
-        "prime" to listOf("Prime Video", "Amazon Prime Video")
+        "prime" to listOf("Prime Video", "Amazon Prime Video"),
+        "editor" to listOf("VN", "CapCut", "InShot", "YouCut", "KineMaster")
     )
 
     private fun openSmart(hands: Hands, name: String): String {
@@ -809,7 +763,6 @@ object Agent {
         return last
     }
 
-    /** Hands over to the user (password, OTP ...) and continues by itself once they are done. Returns false on timeout / cancel. */
     private fun waitForUser(hands: Hands, msg: String, pwd: Boolean): Boolean {
         userReply = null
         awaiting = "ask"
@@ -847,7 +800,6 @@ object Agent {
 Is the WHOLE task (every part the user asked for) REALLY completed right now, judging from the screen and the actions? A login page, home page, loading spinner, search page, error, popup, or a list where the item is not yet playing/added/opened means NOT complete. For 'play/start something' the player or live content must be visible.
 Reply ONLY JSON: {"complete":true,"why":"","next":"the concrete next action if not complete"}""")
         }
-        // with Vision on, the checker also looks at the real picture: a video that is really playing cannot be proven from text alone
         val hasPwd = o.second.any { it.label == "(password field)" }
         val shot: String? = if (Vision.on && !hasPwd) Vision.grab() else null
         val q = if (shot != null) p + "\nA screenshot of the current screen is attached; trust it for what is really visible (video playing, correct channel/title, popups)." else p
@@ -855,7 +807,7 @@ Reply ONLY JSON: {"complete":true,"why":"","next":"the concrete next action if n
         return try {
             val j = JSONObject(r.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim())
             Pair(j.optBoolean("complete", true), j.optString("next", j.optString("why", "")))
-        } catch (e: Exception) { Pair(true, "") }
+        } catch (_: Exception) { Pair(true, "") }
     }
 
     private fun loop(ctx: Context, hands: Hands, job: String) {
@@ -884,37 +836,48 @@ Reply ONLY JSON: {"complete":true,"why":"","next":"the concrete next action if n
         planText = ""
         progress = ""
         val words = job.trim().split(Regex("\\s+")).size
-        planThread = if (words < 6) null else Thread {
-            planText = Brain.quickText(
+        planThread = if (words < 5 && !AutonomousSkills.isAutonomousSkillCommand(low(job))) null else Thread {
+            val basePlan = Brain.quickText(
                 "A phone agent must do this task on an Android phone: \"$job\". Split it into its separate parts in the exact order the user said, then write a short numbered plan (max 8 steps, each under 10 words) including likely obstacles " +
                     "(login with phone number + OTP, permission popups, ads, 'update app', profile pick, slow loading) and how to get past each. Plain text, no preface.",
                 260
             ) ?: ""
+            val autoBrief = if (AutonomousSkills.isAutonomousSkillCommand(low(job))) {
+                AutonomousSkills.prepareZeroStepBrief(job, ctx)
+            } else {
+                ""
+            }
+            planText = listOf(basePlan.trim(), autoBrief.trim()).filter { it.isNotEmpty() }.joinToString("\n\n")
         }
         planThread?.start()
-        // open the named app right away, no AI call needed for that
         val jl = low(job)
-        val quick = try { ytQuick(ctx, hands, jl) } catch (ex: Exception) { null }
+        val quick = try { ytQuick(ctx, hands, jl) } catch (_: Exception) { null }
         if (quick != null) { say(quick); return }
         AppExplorer.attach(ctx)
-        val exp = try { AppExplorer.run(ctx, hands, jl) } catch (ex: Exception) { null }
+        val exp = try { AppExplorer.run(ctx, hands, jl) } catch (_: Exception) { null }
         if (exp != null) { say(exp); return }
-        val igf = try { InstagramFast.run(ctx, hands, jl) } catch (ex: Exception) { null }
+        val igf = try { InstagramFast.run(ctx, hands, jl) } catch (_: Exception) { null }
         if (igf != null) { say(igf); return }
-        val igq = try { igQuick(ctx, hands, jl) } catch (ex: Exception) { null }
+        val igq = try { igQuick(ctx, hands, jl) } catch (_: Exception) { null }
         if (igq != null) { say(igq); return }
-        val waq = try { waQuick(ctx, hands, jl) } catch (ex: Exception) { null }
+        val waq = try { waQuick(ctx, hands, jl) } catch (_: Exception) { null }
         if (waq != null) { say(waq); return }
         val ytdl = ytDownloadPlan(jl)
         if (ytdl != null) {
-            val fast = try { ytFastDownload(ctx, hands, ytdl.first, ytdl.second, ytdl.third) } catch (ex: Exception) { null }
+            val fast = try { ytFastDownload(ctx, hands, ytdl.first, ytdl.second, ytdl.third) } catch (_: Exception) { null }
             if (fast != null) { say(fast); return }
             history.add("opened youtube search results for \"${ytdl.first}\" directly via link (the search is ALREADY done). Quick route failed: do it by hand: tap the ⋮ at the right of the first video, then 'Download video', then the 360p option, then Download.")
         }
         val deep = if (ytdl != null) "" else deepOpen(ctx, job)
         if (deep != null && deep.isNotEmpty()) { history.add(deep); Thread.sleep(1800) }
         if (deep != null && deep.isNotEmpty() && deepPure) { say("ठीक है, खोल दिया।"); return }
-        val first = if (deep != null || ytdl != null) null else APPS.firstOrNull { it.all { c -> c.code < 128 } && jl.contains(it) }
+
+        val editorCandidate = if (AutonomousSkills.isVideoEditCommand(jl)) PlaybookRunner.resolveInstalledEditor(ctx) else null
+        val first = when {
+            deep != null || ytdl != null -> null
+            editorCandidate != null -> editorCandidate.second.lowercase(Locale.ROOT)
+            else -> APPS.firstOrNull { it.all { c -> c.code < 128 } && jl.contains(it) }
+        }
         if (first != null) {
             val r = openSmart(hands, first)
             if (r.startsWith("Opened")) { mainApp = first; history.add("open_app $first -> $r"); Thread.sleep(1200) }
@@ -927,7 +890,7 @@ Reply ONLY JSON: {"complete":true,"why":"","next":"the concrete next action if n
             if (n < saved.length()) forgetRecipe(job)
             recordable = false
         }
-        if (words >= 8) try { planThread?.join(4000) } catch (e: Exception) {}
+        if (words >= 8) try { planThread?.join(4000) } catch (_: Exception) {}
         while (step < 90 && !cancelled) {
             if (System.currentTimeMillis() - started > 15 * 60_000L) {
                 say("काम में बहुत देर लग गई, इसलिए रोक दिया।")
@@ -959,7 +922,6 @@ Reply ONLY JSON: {"complete":true,"why":"","next":"the concrete next action if n
             lastSig = sig
             calm = if (same == 0) calm + 1 else 0
             if (same >= 3) stuckSeen = true
-            // automatic recovery when nothing changes
             if (same >= 4 && same % 4 == 0) {
                 history.add("auto: screen stuck, pressed back -> " + hands.press("back"))
                 Thread.sleep(800)
@@ -969,21 +931,18 @@ Reply ONLY JSON: {"complete":true,"why":"","next":"the concrete next action if n
                 same = 0
                 Thread.sleep(1500)
             }
-            // the agent gets a picture of the screen when text alone is not enough
             val unlabeled = els.count { it.label.isEmpty() }
             val hasPwd = els.any { it.label == "(password field)" }
             val shot: String? = if (Vision.on && !hasPwd && (same >= 2 || els.size < 4 || unlabeled * 2 > els.size)) Vision.grab() else null
             if (!Vision.on && !hinted && System.currentTimeMillis() - visionAsked > 600_000L && (same >= 3 || (els.size < 4 && step > 2))) {
                 hinted = true
                 visionAsked = System.currentTimeMillis()
-                // ask for the screen-view permission right now, so the user only has to press one button
                 say("यहाँ बिना नाम वाले बटन हैं। स्क्रीन देखने की इजाज़त वाली खिड़की खुल रही है, उसमें Start now दबा दो।")
-                try { Vision.ask(ctx) } catch (e: Exception) { }
+                try { Vision.ask(ctx) } catch (_: Exception) { }
                 val waitEnd = System.currentTimeMillis() + 12_000L
                 while (!Vision.on && !cancelled && System.currentTimeMillis() < waitEnd) Thread.sleep(500)
                 if (Vision.on) { Thread.sleep(800); continue }
             }
-            // reflex: obvious popups are closed instantly, no AI call needed
             val rf = els.firstOrNull { e ->
                 val l = low(e.label).trim()
                 e.clickable && l.isNotEmpty() && !(pkg.contains("instagram") && l == "dismiss") && (l in REFLEX_ALWAYS || (!loginJob && l in REFLEX_SOFT))
@@ -999,12 +958,14 @@ Reply ONLY JSON: {"complete":true,"why":"","next":"the concrete next action if n
                     continue
                 }
             }
+            val skillCtx = AutonomousSkills.buildSkillContext(job, pkg, ctx)
             val prompt = buildString {
                 append("You are an expert, persistent agent that operates an Android phone for the user. User's task: \"").append(job).append("\"\n")
                 append("The user speaks Hindi/English/Hinglish; the 'say' field must be in the same style, short.\n")
                 val plan = planText
                 if (plan.isNotBlank()) append("Your plan:\n").append(plan).append('\n')
                 if (progress.isNotBlank()) append("Your progress notes: ").append(progress).append('\n')
+                if (skillCtx.isNotBlank()) append(skillCtx).append('\n')
                 append("Current app package: ").append(pkg).append("\n")
                 appTips(pkg)?.let { append("Tips for this app: ").append(it).append('\n') }
                 append(Know.forTask(job, pkg))
@@ -1021,12 +982,12 @@ Choose ONE next action and reply with ONLY JSON:
 Rules:
 - scroll_find: text = words of the button/title you are looking for; scrolls down by itself (set say="up" to scroll up) until it shows on screen, then you tap it. Use this instead of many scroll_down steps. If the hint says there is no more content below, do not scroll down.
 - tap: id = element number. tap_xy: x,y screen position (for icons without label, player controls, close X). type: id = input element number (0 = focused box), text = text. type_enter: type the text then press search/enter in ONE step (use for search boxes). enter: press keyboard search/enter. open_app: app = name (do it first if the right app is not open).
-- You must FINISH the task. Obstacles are normal and YOU solve them: dismiss popups/ads/rating/update/notification dialogs (Skip, Not now, Later, Close, X, Got it, Maybe later), allow normal app permissions, choose a profile if asked, wait when loading, scroll to find things, use the search box, try another tab/menu/icon, go back and retry a different route. Never give up on the first problem. Use fail only after you truly tried many different ways, and explain exactly what blocks you.
+- You must FINISH the task autonomously without asking step-by-step questions. If clips or tools are missing, find/open/install what is needed yourself. Obstacles are normal and YOU solve them: dismiss popups/ads/rating/update/notification dialogs (Skip, Not now, Later, Close, X, Got it, Maybe later), allow normal app permissions, choose a profile if asked, wait when loading, scroll to find things, use the search box, try another tab/menu/icon, go back and retry a different route. Never give up on the first problem. Use fail only after you truly tried many different ways, and explain exactly what blocks you.
 - Login: if the app needs login and the phone/email field is empty, use ask_user to get the phone number or email, type it, then continue. When an OTP is asked, use ask_user to get the OTP from the user (they read it from their SMS) and type it. Passwords, PINs and card details: NEVER type them; use wait_user with a short message so the user enters them, you continue automatically afterwards.
 - The task can have SEVERAL parts. Do them ALL, in the order the user said. Update "progress" every step (what is finished, what remains). Never say done while a part remains.
-- done only when the goal is really visible on screen (e.g. the match is actually playing). Put a short spoken result in say.
-- ask_user: only for facts only the user knows. Do not ask permission for normal steps.
-- Do not tap the final order/pay/send/subscribe button unless the task clearly asks for it; the app asks the user separately.
+- done only when the goal is really visible on screen (e.g. the match is actually playing or edit/export is ready). Put a short spoken result in say.
+- ask_user: ONLY when genuinely blocked on private info or an unavoidable ambiguity the user must pick. Never ask step-by-step permission for normal execution.
+- Do not tap the final order/pay/send/publish/subscribe button unless the task clearly asks for it; confirm before publishing/sending/paying.
 """)
             }
             var reply: String? = null
@@ -1055,7 +1016,7 @@ Rules:
                 return
             }
             lastAi = System.currentTimeMillis() - tAi
-            val j = try { JSONObject(reply.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()) } catch (e: Exception) {
+            val j = try { JSONObject(reply.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()) } catch (_: Exception) {
                 history.add("(bad reply, retrying)")
                 calm = 0
                 continue
@@ -1158,7 +1119,6 @@ Rules:
                     }
                     val up = low(sayText) == "up"
                     if (target.contains("download") || target.contains("डाउनलोड")) {
-                        // the video page may still be loading: wait up to 3 s for its button row
                         var pw = 0
                         while (pw < 6 && !cancelled) {
                             val o0 = observe(hands)
@@ -1176,9 +1136,8 @@ Rules:
                         tries++
                         settle(hands, s0)
                         val o2 = observe(hands) ?: break
-                        if (o2.first + o2.third.hashCode() == s0) break // end of the list
+                        if (o2.first + o2.third.hashCode() == s0) break
                     }
-                    // buttons under a video (Like, Share, Download...) sit in a row that scrolls SIDEWAYS: swipe that row
                     if (!found && target.isNotEmpty() && !cancelled) {
                         val sw = ctx.resources.displayMetrics.widthPixels
                         val anchors = listOf("share", "like", "remix", "save", "शेयर", "लाइक", "सेव", "clip", "thanks")
@@ -1200,10 +1159,9 @@ Rules:
                     }
                     val seen = if (found) "" else try {
                         (observe(hands)?.second ?: emptyList()).map { e -> e.label.trim().take(24) }.filter { it.isNotEmpty() }.distinct().take(28).joinToString(" | ")
-                    } catch (e: Exception) { "" }
+                    } catch (_: Exception) { "" }
                     history.add("scroll_find \"$txt\": " + if (found) "FOUND on screen after $tries scrolls, tap it now" else "not found after $tries scrolls (end of list reached or it is not here)" + (if (seen.isNotEmpty()) ". On screen now: $seen" else ""))
                     recordable = false
-                    // the same thing searched again and again = it is simply not there: stop honestly instead of looping
                     if (!found && target.isNotEmpty()) {
                         val n = (missCount[target] ?: 0) + 1
                         missCount[target] = n
@@ -1256,7 +1214,7 @@ Rules:
                 "scroll_down" -> { history.add("scroll down -> " + hands.scroll(true)); rec.add(JSONObject().put("a", "scroll_down")) }
                 "scroll_up" -> { history.add("scroll up -> " + hands.scroll(false)); rec.add(JSONObject().put("a", "scroll_up")) }
                 "back" -> { history.add("back -> " + hands.press("back")); rec.add(JSONObject().put("a", "back")) }
-                "home" -> history.add("home -> " + hands.press("home"))
+                "home" -> { history.add("home -> " + hands.press("home")) }
                 "open_app" -> {
                     val nm = j.optString("app", txt)
                     val r = openSmart(hands, nm)
@@ -1277,7 +1235,6 @@ Rules:
             while (logged < history.size) { Assistant.get(ctx).note("⚙ " + history[logged]); logged++ }
             Assistant.get(ctx).note("⏱ step $step: AI $lastAi ms, total ${(System.currentTimeMillis() - t00) / 1000} s${if (calm >= 2) " (fast model)" else ""}")
             val changed = settle(hands, sig)
-            // tell the AI which actions did nothing, so it stops repeating them
             if (!changed && action != "wait" && action != "wait_user" && action != "ask_user" && history.isNotEmpty()) {
                 val k = history.size - 1
                 if (!history[k].contains("SCREEN DID NOT CHANGE")) history[k] = history[k] + " [SCREEN DID NOT CHANGE - this did not work, try something different]"
@@ -1286,8 +1243,6 @@ Rules:
         if (cancelled) say("ठीक है, रुक गया।") else say("काफ़ी कोशिश की पर पूरा नहीं हुआ। बाकी आप देख लो।")
     }
 
-    /** Waits only as long as the screen needs to change (up to ~2.2 s) instead of a fixed pause. */
-    /** Short, hand-written know-how for the apps people use most, so the AI does not have to rediscover it every time. */
     private fun appTips(pkg: String): String? = when {
         pkg.contains("youtube") -> "HOW TO DOWNLOAD (checked on a real phone): there is NO Download button in the row under the video (that row is: channel photo, Subscribe, Like, Dislike, Share, a sparkle icon, and a ⋯ More button). Route A, on the open video page: tap the ⋯ (More / three dots) button at the right end of that row; a sheet opens with Save, Thanks, Download, Report; tap Download. Route B, in search results, a channel page or a list: tap the ⋮ (More options) at the right of the video's title; the menu shows Play next in queue, Save to Watch later, Save to playlist, Download video, Share, Remix, Report; tap 'Download video'. Route B is faster, use it when you are on a list. Then a 'Download quality' dialog appears: choose 'Medium (360p)' (the free maximum) or 'Low (144p)'; the 720p/1080p options are YouTube Premium only, never pick them; then tap the Download button at the bottom of the dialog. If the user asked 360p pick Medium (360p). It is done when the dialog closes and a download starts; downloaded videos are listed in You tab > Downloads. Shorts cannot be downloaded (their ⋯ menu has only Description, Captions, Quality, Not interested, Don't recommend, Report): tell the user honestly. Live streams and some videos do not allow it. The player must be NOT full screen and the video must be open for Route A. Search is the magnifier at the top right; type_enter in the box; results are a vertical list, tap a video TITLE. If a 'Skip ad' / 'Skip' button shows, tap it (ads can last up to 5 s). The video plays by itself; done = the player is on screen and playing."
         pkg.contains("hotstar") -> "After opening choose the profile if asked. Live and sports are under the Sports / Cricket / Live rows or tabs; use Search (magnifier) for a match or show name. A 'Subscribe' wall means no subscription: do not pay, tell the user. Login is by phone number + OTP: use ask_user."
@@ -1300,19 +1255,20 @@ Rules:
         pkg.contains("spotify") -> "Search tab at the bottom; type the song, tap the track, then the big green Play button."
         pkg.contains("netflix") || pkg.contains("primevideo") || pkg.contains("amazon.avod") -> "Choose the profile first; Search icon at the top; tap the title then the Play button. A login or payment wall: ask_user for the phone/OTP, never pay."
         pkg.contains("flipkart") || pkg.contains("amazon.mShop") -> "Search box at the top; tap a product; Add to cart. Never tap Place Order / Pay unless the user clearly asked."
+        pkg.contains("vlog") || pkg.contains("lvoverseas") || pkg.contains("instashot") || pkg.contains("youcut") || pkg.contains("kinemaster") -> "Video editor: start or open a project, import video/clips from gallery or storage, trim/cut/arrange timeline, add captions/effects if requested, and export."
         else -> null
     }
 
     private fun settle(hands: Hands, before: String): Boolean {
-        val end = System.currentTimeMillis() + 2200
-        Thread.sleep(120)
+        val end = System.currentTimeMillis() + 2000
+        Thread.sleep(100)
         while (System.currentTimeMillis() < end && !cancelled) {
             val o = observe(hands)
             if (o != null && (o.first + o.third.hashCode()) != before) {
-                Thread.sleep(140) // let the animation finish
+                Thread.sleep(120)
                 return true
             }
-            Thread.sleep(80)
+            Thread.sleep(75)
         }
         return false
     }
@@ -1336,7 +1292,6 @@ Rules:
             val ok = f.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
             if (ok) return "ok"
         }
-        // older Android: press the keyboard's own Search / Enter / Go key
         try {
             val names = setOf("search", "enter", "go", "done", "send", "next", "खोजें", "खोज", "सर्च", "जाएं", "भेजें")
             fun findKey(n: AccessibilityNodeInfo?, depth: Int): AccessibilityNodeInfo? {
@@ -1357,8 +1312,7 @@ Rules:
                 key.getBoundsInScreen(r)
                 return hands.tap(r.centerX(), r.centerY())
             }
-        } catch (e: Exception) {}
-        // the keys have no readable names: the Enter/Search key sits at the right end of the keyboard's bottom row
+        } catch (_: Exception) {}
         try {
             for (w in svc.windows) {
                 if (w.type != android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD) continue
@@ -1370,7 +1324,7 @@ Rules:
                     return hands.tap(x, y)
                 }
             }
-        } catch (e: Exception) {}
+        } catch (_: Exception) {}
         return "Enter key not available; tap the search suggestion or the search button instead."
     }
 }
