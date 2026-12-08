@@ -272,6 +272,3 @@ object AutonomousSkills {
         }
     }
 }
-```[cite: 1]
-
-Agli file (`Agent.kt`) bhejun?
