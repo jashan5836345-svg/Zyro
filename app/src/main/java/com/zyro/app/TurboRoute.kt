@@ -98,6 +98,3 @@ object TurboRoute {
         "सर्च नहीं खुल पाया: ${e.message}"
     }
 }
-```[cite: 1]
-
-Agli file (`PlaybookRunner.kt`) bhejun?
