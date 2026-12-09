@@ -911,56 +911,61 @@ object Agent {
             }
             lastAction = stepSig
 
-            when (act) {
-                "tap" -> {
-                    val el = target ?: run { history.add("Step $step: missing id"); step++; continue }
-                    val how = tapEl(hands, el)
-                    history.add("Step $step: tap #${el.id} \"${el.label.take(24)}\" ($how) [$thought]")
-                    Thread.sleep(1100)
+            if (act == "tap") {
+                if (target == null) {
+                    history.add("Step $step: missing id")
+                    step++
+                    continue
                 }
-                "type" -> {
-                    if (text.isEmpty()) { history.add("Step $step: empty text"); step++; continue }
-                    if (target != null && !target.editable) {
-                        tapEl(hands, target)
-                        Thread.sleep(500)
-                    } else if (target != null) {
-                        tapEl(hands, target)
-                        Thread.sleep(250)
-                    }
-                    hands.typeText(text)
-                    history.add("Step $step: typed \"$text\"")
-                    Thread.sleep(1100)
+                val how = tapEl(hands, target)
+                history.add("Step $step: tap #${target.id} \"${target.label.take(24)}\" ($how) [$thought]")
+                Thread.sleep(1100)
+            } else if (act == "type") {
+                if (text.isEmpty()) {
+                    history.add("Step $step: empty text")
+                    step++
+                    continue
                 }
-                "scroll" -> {
-                    val dm = ctx.resources.displayMetrics
-                    val w = dm.widthPixels
-                    val h = dm.heightPixels
-                    if (dir == "down") hands.swipe(w / 2, (h * 0.72).toInt(), w / 2, (h * 0.28).toInt(), 350)
-                    else hands.swipe(w / 2, (h * 0.28).toInt(), w / 2, (h * 0.72).toInt(), 350)
-                    history.add("Step $step: scroll $dir")
-                    Thread.sleep(900)
+                if (target != null && !target.editable) {
+                    tapEl(hands, target)
+                    Thread.sleep(500)
+                } else if (target != null) {
+                    tapEl(hands, target)
+                    Thread.sleep(250)
                 }
-                "back" -> {
-                    hands.press("back")
-                    history.add("Step $step: back")
-                    Thread.sleep(900)
+                hands.typeText(text)
+                history.add("Step $step: typed \"$text\"")
+                Thread.sleep(1100)
+            } else if (act == "scroll") {
+                val dm = ctx.resources.displayMetrics
+                val w = dm.widthPixels
+                val h = dm.heightPixels
+                if (dir == "down") hands.swipe(w / 2, (h * 0.72).toInt(), w / 2, (h * 0.28).toInt(), 350)
+                else hands.swipe(w / 2, (h * 0.28).toInt(), w / 2, (h * 0.72).toInt(), 350)
+                history.add("Step $step: scroll $dir")
+                Thread.sleep(900)
+            } else if (act == "back") {
+                hands.press("back")
+                history.add("Step $step: back")
+                Thread.sleep(900)
+            } else if (act == "home") {
+                hands.press("home")
+                history.add("Step $step: home")
+                Thread.sleep(900)
+            } else if (act == "open_app") {
+                if (appName.isEmpty()) {
+                    history.add("Step $step: missing app")
+                    step++
+                    continue
                 }
-                "home" -> {
-                    hands.press("home")
-                    history.add("Step $step: home")
-                    Thread.sleep(900)
-                }
-                "open_app" -> {
-                    if (appName.isEmpty()) { history.add("Step $step: missing app"); step++; continue }
-                    val res = openSmart(hands, appName)
-                    history.add("Step $step: open_app \"$appName\" -> $res")
-                    Thread.sleep(1500)
-                }
-                "wait" -> {
-                    history.add("Step $step: wait")
-                    Thread.sleep(1500)
-                }
-                else -> history.add("Step $step: unknown action \"$act\"")
+                val res = openSmart(hands, appName)
+                history.add("Step $step: open_app \"$appName\" -> $res")
+                Thread.sleep(1500)
+            } else if (act == "wait") {
+                history.add("Step $step: wait")
+                Thread.sleep(1500)
+            } else {
+                history.add("Step $step: unknown action \"$act\"")
             }
 
             if ((same >= 4 || count >= 4) && !visionUsed) {
