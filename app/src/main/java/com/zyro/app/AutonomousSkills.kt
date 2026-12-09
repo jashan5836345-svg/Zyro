@@ -12,7 +12,7 @@ import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject
 
-
+object AutonomousSkills {
 
     private var lastBriefing: String = ""
     private var lastBriefingAt: Long = 0L

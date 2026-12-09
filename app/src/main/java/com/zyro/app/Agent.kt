@@ -296,8 +296,6 @@ object Agent {
         } catch (_: Exception) {}
     }
 
-    private val DEEP_APPS = listOf("youtube", "maps", "spotify", "amazon", "flipkart", "google", "यूट्यूब", "मैप", "स्पोटिफाई", "अमेज़न", "अमेजन", "फ्लिपकार्ट", "गूगल", "play store", "playstore", "प्ले स्टोर", "netflix", "नेटफ्लिक्स", "reddit", "रेडिट", "pinterest", "पिंटरेस्ट")
-
     private val FAST_STOP = setOf(
         "khol", "kholo", "खोल", "खोलो", "open", "search", "serch", "karo", "kar", "करो", "कर", "dhundo", "dhoondo", "ढूंढो", "ढूँढो", "dhundh", "chalao", "chala", "चलाओ", "चला",
         "play", "laga", "lagao", "लगाओ", "लगा", "dekho", "dikhao", "दिखाओ", "देखो", "par", "pe", "पर", "पे", "mein", "me", "में", "ka", "ki", "ke", "ko", "का", "की", "के", "को",
@@ -755,7 +753,8 @@ object Agent {
         var visionUsed = false
         val maxSteps = if (AutonomousSkills.isAutonomousSkillCommand(jl) || AutonomousSkills.isVideoEditCommand(jl)) 42 else 36
 
-        for (step in 1..maxSteps) {
+        var step = 1
+        while (step <= maxSteps) {
             if (cancelled) {
                 GoalAndSafetyMemory.completeActiveGoal(success = false, ctx = ctx)
                 say("रोक दिया।")
@@ -764,6 +763,7 @@ object Agent {
             val obs = observe(hands)
             if (obs == null) {
                 Thread.sleep(700)
+                step++
                 continue
             }
             val (pkg, els, screen) = obs
@@ -771,6 +771,7 @@ object Agent {
             if (hit != null) {
                 history.add("Step $step: auto-dismissed \"$hit\"")
                 Thread.sleep(600)
+                step++
                 continue
             }
             if (pkg in BLOCKED_PKGS) {
@@ -796,17 +797,27 @@ object Agent {
             val prompt = buildString {
                 append("You are Zyro, an autonomous Android screen agent in India.\n")
                 append("Goal: \"$job\"\n")
-                append(zeroStepBrief).append('\n')
-                if (skillBlock.isNotBlank()) append(skillBlock).append('\n')
-                if (memBlock.isNotBlank()) append(memBlock).append('\n')
-                if (wfBlock.isNotBlank()) append(wfBlock).append('\n')
-                if (healBlock.isNotBlank()) append(healBlock).append('\n')
-                if (goalBlock.isNotBlank()) append(goalBlock).append('\n')
+                append(zeroStepBrief)
+                append('\n')
+                if (skillBlock.isNotBlank()) { append(skillBlock); append('\n') }
+                if (memBlock.isNotBlank()) { append(memBlock); append('\n') }
+                if (wfBlock.isNotBlank()) { append(wfBlock); append('\n') }
+                if (healBlock.isNotBlank()) { append(healBlock); append('\n') }
+                if (goalBlock.isNotBlank()) { append(goalBlock); append('\n') }
                 append("Step $step/$maxSteps. Current app: $pkg\n")
-                append(planBlock).append(progBlock)
-                if (history.isNotEmpty()) append("Recent:\n").append(history.takeLast(6).joinToString("\n")).append('\n')
-                if (same >= 2 || count >= 3) append("NOTE: screen has not changed ($same times, seen $count times). Try a DIFFERENT element, scroll, or back.\n")
-                append("Screen elements:\n").append(screen).append('\n')
+                append(planBlock)
+                append(progBlock)
+                if (history.isNotEmpty()) {
+                    append("Recent:\n")
+                    append(history.takeLast(6).joinToString("\n"))
+                    append('\n')
+                }
+                if (same >= 2 || count >= 3) {
+                    append("NOTE: screen has not changed ($same times, seen $count times). Try a DIFFERENT element, scroll, or back.\n")
+                }
+                append("Screen elements:\n")
+                append(screen)
+                append('\n')
                 append("Reply with ONE JSON object only (no markdown, no extra text):\n")
                 append("{\"thought\":\"short reason\",\"progress\":\"what is done so far (or empty)\",\"action\":\"tap|type|scroll|back|home|open_app|wait|ask_user|done\",\"id\":number,\"text\":\"...\",\"dir\":\"down|up\",\"app\":\"...\",\"say\":\"...\"}\n")
                 append("Rules:\n")
@@ -827,6 +838,7 @@ object Agent {
             val obj = parseJson(raw)
             if (obj == null) {
                 history.add("Step $step: bad output")
+                step++
                 continue
             }
             val thought = obj.optString("thought")
@@ -856,12 +868,14 @@ object Agent {
                     return
                 }
                 history.add("Step $step: asked \"$q\" -> user replied \"$ans\"")
+                step++
                 continue
             }
 
             val target = els.firstOrNull { it.id == id }
             if ((act == "tap" || act == "type") && id != -1 && target == null) {
                 history.add("Step $step: id $id not on screen")
+                step++
                 continue
             }
             val checkLabel = when (act) {
@@ -887,19 +901,20 @@ object Agent {
                 same = 0
                 lastAction = ""
                 Thread.sleep(900)
+                step++
                 continue
             }
             lastAction = stepSig
 
             when (act) {
                 "tap" -> {
-                    val el = target ?: run { history.add("Step $step: missing id"); continue }
+                    val el = target ?: run { history.add("Step $step: missing id"); step++; continue }
                     val how = tapEl(hands, el)
                     history.add("Step $step: tap #${el.id} \"${el.label.take(24)}\" ($how) [$thought]")
                     Thread.sleep(1100)
                 }
                 "type" -> {
-                    if (text.isEmpty()) { history.add("Step $step: empty text"); continue }
+                    if (text.isEmpty()) { history.add("Step $step: empty text"); step++; continue }
                     if (target != null && !target.editable) {
                         tapEl(hands, target)
                         Thread.sleep(500)
@@ -931,7 +946,7 @@ object Agent {
                     Thread.sleep(900)
                 }
                 "open_app" -> {
-                    if (appName.isEmpty()) { history.add("Step $step: missing app"); continue }
+                    if (appName.isEmpty()) { history.add("Step $step: missing app"); step++; continue }
                     val res = openSmart(hands, appName)
                     history.add("Step $step: open_app \"$appName\" -> $res")
                     Thread.sleep(1500)
@@ -961,6 +976,7 @@ object Agent {
                     }
                 }
             }
+            step++
         }
         AppContextMemory.recordTaskOutcome(job, "", "", false, "max steps reached", ctx)
         GoalAndSafetyMemory.completeActiveGoal(success = false, ctx = ctx)
