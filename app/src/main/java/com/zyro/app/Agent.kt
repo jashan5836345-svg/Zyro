@@ -789,22 +789,25 @@ object Agent {
             val planBlock = if (p.isNotEmpty()) "\nPlan:\n$p\n" else ""
             val progBlock = if (progress.isNotEmpty()) "Progress so far: $progress\n" else ""
             val skillBlock = AutonomousSkills.buildSkillContext(job, pkg, ctx)
-            val memBlock = AppContextMemory.buildPromptContext(pkg, job)
-            val wfBlock = WorkflowMemory.buildPromptContext(pkg, job)
-            val healBlock = SelfHealingMemory.buildPromptContext(pkg, job)
-            val goalBlock = GoalAndSafetyMemory.buildPromptContext()
 
             val prompt = buildString {
                 append("You are Zyro, an autonomous Android screen agent in India.\n")
-                append("Goal: \"$job\"\n")
+                append("Goal: \"")
+                append(job)
+                append("\"\n")
                 append(zeroStepBrief)
                 append('\n')
-                if (skillBlock.isNotBlank()) { append(skillBlock); append('\n') }
-                if (memBlock.isNotBlank()) { append(memBlock); append('\n') }
-                if (wfBlock.isNotBlank()) { append(wfBlock); append('\n') }
-                if (healBlock.isNotBlank()) { append(healBlock); append('\n') }
-                if (goalBlock.isNotBlank()) { append(goalBlock); append('\n') }
-                append("Step $step/$maxSteps. Current app: $pkg\n")
+                if (skillBlock.isNotBlank()) {
+                    append(skillBlock)
+                    append('\n')
+                }
+                append("Step ")
+                append(step)
+                append("/")
+                append(maxSteps)
+                append(". Current app: ")
+                append(pkg)
+                append('\n')
                 append(planBlock)
                 append(progBlock)
                 if (history.isNotEmpty()) {
@@ -813,7 +816,11 @@ object Agent {
                     append('\n')
                 }
                 if (same >= 2 || count >= 3) {
-                    append("NOTE: screen has not changed ($same times, seen $count times). Try a DIFFERENT element, scroll, or back.\n")
+                    append("NOTE: screen has not changed (")
+                    append(same)
+                    append(" times, seen ")
+                    append(count)
+                    append(" times). Try a DIFFERENT element, scroll, or back.\n")
                 }
                 append("Screen elements:\n")
                 append(screen)
@@ -854,7 +861,6 @@ object Agent {
             if (act == "done") {
                 val msg = if (sayMsg.isNotEmpty()) sayMsg else "काम पूरा हो गया।"
                 AppContextMemory.recordTaskOutcome(job, pkg, appName.ifBlank { pkg }, true, msg, ctx)
-                WorkflowMemory.recordSuccess(job, pkg, history.takeLast(5), ctx)
                 GoalAndSafetyMemory.completeActiveGoal(success = true, ctx = ctx)
                 say(msg)
                 return
@@ -895,7 +901,6 @@ object Agent {
 
             val stepSig = "$act|$id|${low(text).take(16)}|$dir|${low(appName)}"
             if (stepSig == lastAction && same >= 3) {
-                SelfHealingMemory.recordRecovery(pkg, stepSig, "back", ctx)
                 hands.press("back")
                 history.add("Step $step: repeated action, pressed back")
                 same = 0
@@ -962,16 +967,13 @@ object Agent {
                 val now = System.currentTimeMillis()
                 if (now - visionAsked > 60_000) {
                     visionAsked = now
-                    if (Vision.isEnabled(ctx)) {
-                        visionUsed = true
-                        say("स्क्रीन पर साफ़ नहीं दिख रहा, विज़न से देखता हूँ।")
-                        val shot = takeShot(ctx, hands)
-                        if (shot != null) {
-                            val v = askVision(ctx, shot, job)
-                            if (!v.isNullOrBlank()) {
-                                SelfHealingMemory.recordRecovery(pkg, sig, v.take(60), ctx)
-                                history.add("Vision hint: $v")
-                            }
+                    visionUsed = true
+                    say("स्क्रीन पर साफ़ नहीं दिख रहा, विज़न से देखता हूँ।")
+                    val shot = takeShot(ctx, hands)
+                    if (shot != null) {
+                        val v = askVision(ctx, shot, job)
+                        if (!v.isNullOrBlank()) {
+                            history.add("Vision hint: $v")
                         }
                     }
                 }
