@@ -43,12 +43,11 @@ object PlaybookRunner {
         if (AutonomousSkills.isVideoEditCommand(lower)) {
             val editor = resolveInstalledEditor(context)
             val steps = listOf(
-                "Check Gallery/Downloads for target video and source clips; if missing, search YouTube/Browser for needed clips",
-                if (editor != null) "Launch installed video editor (${editor.second}) directly"
-                else "Open Play Store and install a fast video editor (VN, CapCut, InShot, or YouCut)",
-                "Start new project, import target video and extra clips, set 9:16 vertical reel format if needed",
-                "Trim dead air, keep strong opening hook, arrange sequence, add captions/cuts cleanly",
-                "Export video to storage and verify file/gallery before any sharing or posting"
+                "Step 1 (Source): Check Gallery/Movies/Downloads for target/source clips; if missing, search YouTube/Browser for needed clips",
+                if (editor != null) "Step 2 (Editor): Launch installed video editor (${editor.second}) directly"
+                else "Step 2 (Editor): Open Play Store and install a fast video editor (VN, CapCut, InShot, or YouCut)",
+                "Step 3 (Fast Edit): Start new project, load media, trim dead air, keep strong opening hook, add captions/cuts cleanly, and format for 9:16 reels",
+                "Step 4 (Export & Verify): Export to device storage and confirm output before any posting or sharing"
             )
             val landmarks = listOf("New Project", "Gallery", "Media", "Timeline", "Trim", "Split", "Text", "Export")
             val hint = if (context != null) {
@@ -226,6 +225,8 @@ object PlaybookRunner {
             }
             return false
         }
+        val resolvedName = AppPlaybook.detectAppFromCommand(command)?.name
+            ?: packageName.substringAfterLast('.')
         launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(launchIntent)
         SelfHealingMemory.markHealed(packageName, command, "launch_app", context)
@@ -239,7 +240,7 @@ object PlaybookRunner {
             AppContextMemory.recordTaskOutcome(
                 command = command,
                 packageName = packageName,
-                appName = "",
+                appName = resolvedName,
                 success = true,
                 note = "launched via PlaybookRunner",
                 ctx = context

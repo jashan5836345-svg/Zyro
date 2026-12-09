@@ -26,6 +26,10 @@ class Assistant private constructor(private val app: Context) {
         fun get(ctx: Context): Assistant {
             val a = ctx.applicationContext
             Prefs.init(a)
+            AppContextMemory.init(a)
+            WorkflowMemory.init(a)
+            SelfHealingMemory.init(a)
+            GoalAndSafetyMemory.init(a)
             Tv.init(a)
             Extras.init(a)
             Comms.init(a)
@@ -41,10 +45,6 @@ class Assistant private constructor(private val app: Context) {
             Mission.init(a)
             AppPlaybook.warmUp()
             AutonomousSkills.warmUp(a)
-            AppContextMemory.init(a)
-            WorkflowMemory.init(a)
-            SelfHealingMemory.init(a)
-            GoalAndSafetyMemory.init(a)
             Live.init(a)
             Genius.init(a)
             return inst ?: synchronized(this) { inst ?: Assistant(a).also { inst = it } }
@@ -550,7 +550,11 @@ class Assistant private constructor(private val app: Context) {
         if (AutonomousSkills.isNewsBriefingCommand(lower)) {
             state("Thinking…", OrbView.THINK)
             Thread {
-                val briefing = AutonomousSkills.runNewsBriefing(app, text)
+                val briefing = try {
+                    AutonomousSkills.runNewsBriefing(app, text)
+                } catch (_: Exception) {
+                    "अभी ताज़ा खबरें fetch नहीं हो पाईं, थोड़ा बाद फिर से पूछें।"
+                }
                 main.post {
                     log("${Prefs.friendName}: $briefing")
                     state("Speaking…", OrbView.SPEAK)

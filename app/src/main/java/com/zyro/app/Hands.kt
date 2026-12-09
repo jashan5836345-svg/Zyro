@@ -57,8 +57,11 @@ class Hands(private val app: Context) {
         val sb = StringBuilder("App: ${root.packageName}\n")
         var count = 0
 
-        fun walk(n: AccessibilityNodeInfo, depth: Int) {
-            if (count >= 120 || depth > 30) return
+        fun walk(n: AccessibilityNodeInfo, depth: Int, isRoot: Boolean) {
+            if (count >= 120 || depth > 30) {
+                if (!isRoot) try { n.recycle() } catch (_: Exception) { }
+                return
+            }
             val label = if (n.isPassword) {
                 "(password field)"
             } else {
@@ -83,11 +86,12 @@ class Hands(private val app: Context) {
             }
             for (i in 0 until n.childCount) {
                 val c = n.getChild(i) ?: continue
-                walk(c, depth + 1)
+                walk(c, depth + 1, false)
             }
+            if (!isRoot) try { n.recycle() } catch (_: Exception) { }
         }
 
-        walk(root, 0)
+        walk(root, 0, true)
         if (count == 0) sb.append("(nothing readable on screen – it may be a game or video. Try tap with coordinates.)\n")
         if (count >= 120) sb.append("(list cut off – scroll for more)\n")
         sb.append("Coordinates are x,y in pixels of the screen centre of each item.")
