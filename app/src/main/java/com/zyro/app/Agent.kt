@@ -45,7 +45,7 @@ object Agent {
     private val APPS = listOf(
         "zomato", "swiggy", "blinkit", "zepto", "instamart", "amazon", "flipkart", "myntra", "meesho", "uber", "ola", "rapido",
         "irctc", "makemytrip", "redbus", "bookmyshow", "youtube", "instagram", "spotify", "maps", "netflix", "hotstar", "jiohotstar", "jio hotstar", "gmail", "prime video", "sonyliv", "zee5", "whatsapp", "telegram",
-        "vn", "capcut", "inshot", "youcut", "kinemaster",
+        "vn", "capcut", "inshot", "youcut", "kinemaster", "video maker", "वीडियो मेकर",
         "जोमैटो", "ज़ोमैटो", "स्विगी", "ब्लिंकिट", "ज़ेप्टो", "अमेज़न", "अमेजन", "फ्लिपकार्ट", "मिंत्रा", "उबर", "ओला", "रैपिडो"
     )
     private val ACTS = listOf(
@@ -166,8 +166,10 @@ object Agent {
 
     private fun say(text: String) {
         val c = appCtx ?: return
-        lastSay = text
-        Assistant.get(c).announce(text)
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        lastSay = clean
+        Assistant.get(c).announce(clean)
     }
 
     private fun observe(hands: Hands): Triple<String, List<El>, String>? {
@@ -751,6 +753,7 @@ object Agent {
         var lastAction = ""
         val seen = HashMap<String, Int>()
         var visionUsed = false
+        var apiMisses = 0
         val maxSteps = if (AutonomousSkills.isAutonomousSkillCommand(jl) || AutonomousSkills.isVideoEditCommand(jl)) 42 else 36
 
         var step = 1
@@ -838,10 +841,18 @@ object Agent {
 
             val raw = askGemini(ctx, prompt)
             if (raw == null) {
-                GoalAndSafetyMemory.completeActiveGoal(success = false, ctx = ctx)
-                say("जवाब नहीं मिल पाया, काम रोक रहा हूँ।")
-                return
+                apiMisses++
+                history.add("Step $step: temporary model timeout/empty response")
+                if (apiMisses >= 3) {
+                    GoalAndSafetyMemory.completeActiveGoal(success = false, ctx = ctx)
+                    say("जवाब नहीं मिल पाया, काम रोक रहा हूँ।")
+                    return
+                }
+                Thread.sleep(1000)
+                step++
+                continue
             }
+            apiMisses = 0
             val obj = parseJson(raw)
             if (obj == null) {
                 history.add("Step $step: bad output")
@@ -1035,15 +1046,16 @@ object Agent {
             nl.contains("zomato") || nl.contains("ज़ोमैटो") || nl.contains("जोमैटो") -> "com.application.zomato"
             nl.contains("swiggy") || nl.contains("स्विगी") -> "in.swiggy.android"
             nl.contains("blinkit") || nl.contains("ब्लिंकिट") -> "com.grofers.customerapp"
-            nl.contains("zepto") || nl.contains("ज़ेप्टो") -> "com.zepto.app"
+            nl.contains("zepto") || nl.contains("ज़ेप्टो") -> "com.zeptoconeuro.app"
             nl.contains("amazon") || nl.contains("अमेज़न") || nl.contains("अमेजन") -> "in.amazon.mShop.android.shopping"
             nl.contains("flipkart") || nl.contains("फ्लिपकार्ट") -> "com.flipkart.android"
             nl.contains("netflix") || nl.contains("नेटफ्लिक्स") -> "com.netflix.mediaclient"
             nl.contains("telegram") || nl.contains("टेलीग्राम") -> "org.telegram.messenger"
-            nl.contains("vn") -> "com.frontrow.vlog"
-            nl.contains("capcut") -> "com.lemon.lvoverseas"
-            nl.contains("inshot") -> "com.camerasideas.instashot"
-            nl.contains("youcut") -> "com.camerasideas.trimmer"
+            nl.contains("vn") || nl.contains("वीएन") -> "com.frontrow.vlog"
+            nl.contains("capcut") || nl.contains("कैपकट") -> "com.lemon.lvoverseas"
+            nl.contains("inshot") || nl.contains("इनशॉट") -> "com.camerasideas.instashot"
+            nl.contains("youcut") || nl.contains("यूकट") -> "com.ryzenrise.youcut"
+            nl.contains("kinemaster") || nl.contains("काइनमास्टर") -> "com.nexstreaming.app.kinemasterfree"
             else -> null
         }
         val pm = c.packageManager
@@ -1053,6 +1065,16 @@ object Agent {
                 intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
                 c.startActivity(intent)
                 return "Opened $name"
+            }
+        }
+        if (nl.contains("video maker") || nl.contains("वीडियो मेकर") || nl.contains("video editor") || nl.contains("वीडियो एडिटर")) {
+            for (pkg in listOf("com.frontrow.vlog", "com.lemon.lvoverseas", "com.camerasideas.instashot", "com.ryzenrise.youcut", "com.nexstreaming.app.kinemasterfree")) {
+                val intent = pm.getLaunchIntentForPackage(pkg)
+                if (intent != null) {
+                    intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    c.startActivity(intent)
+                    return "Opened $pkg"
+                }
             }
         }
         return hands.openApp(name)
@@ -1081,7 +1103,7 @@ object Agent {
             val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 10_000
-                readTimeout = 20_000
+                readTimeout = 25_000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
             }
@@ -1100,13 +1122,15 @@ object Agent {
             } finally {
                 conn.disconnect()
             }
-            JSONObject(raw)
+            val txt = JSONObject(raw)
                 .optJSONArray("candidates")
                 ?.optJSONObject(0)
                 ?.optJSONObject("content")
                 ?.optJSONArray("parts")
                 ?.optJSONObject(0)
                 ?.optString("text")
+                ?.trim()
+            if (txt.isNullOrEmpty()) null else txt
         } catch (_: Exception) { null }
     }
 
