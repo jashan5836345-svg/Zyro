@@ -440,7 +440,7 @@ object AppPlaybook {
         ),
         AppGuide(
             name = "PharmEasy",
-            packageName = "com.phonepe.business.de",
+            packageName = "com.phonepe.android.pharmeasy",
             aliases = listOf("pharmeasy", "फार्मेसी"),
             category = "Pharmacy",
             workflows = parseFlow("Search medicine/health product -> Add to cart -> Confirm before Checkout"),
@@ -854,8 +854,11 @@ object AppPlaybook {
     fun buildContextForCommand(command: String): String {
         val q = command.lowercase(Locale.ROOT)
         val matched = CATALOG.filter { entry ->
-            entry.aliases.any { alias -> q.contains(alias.lowercase(Locale.ROOT)) }
-        }.take(4)
+            entry.aliases.any { alias ->
+                val a = alias.lowercase(Locale.ROOT).trim()
+                a.isNotEmpty() && (q.contains(a) || Regex("(^|[^\\p{L}\\p{N}])${Regex.escape(a)}([^\\p{L}\\p{N}]|$)").containsMatchIn(q))
+            }
+        }.distinctBy { it.packageName }.take(4)
 
         val sb = StringBuilder()
         sb.append("Playbook Catalog Size: ").append(CATALOG.size).append("+ apps.\n")

@@ -61,7 +61,7 @@ object Mission {
     fun handle(ctx: Context, hands: Hands, t: String, raw: String): String? {
         appCtx = ctx.applicationContext
         lastHands = hands
-        val tn = t
+        val tn = strip(t)
         listOf("mission", "मिशन", "mishan").firstOrNull { tn.contains(strip(it)) } ?: return null
         fun any(vararg w: String) = w.any { tn.contains(strip(it)) }
 
