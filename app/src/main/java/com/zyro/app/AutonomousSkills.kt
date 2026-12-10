@@ -31,6 +31,13 @@ object AutonomousSkills {
         val suggestedSourceQuery: String
     )
 
+    data class EditorTarget(
+        val packageName: String,
+        val label: String,
+        val isInstalled: Boolean,
+        val fallbackPackage: String
+    )
+
     private var lastBriefing: String = ""
     private var lastBriefingAt: Long = 0L
 
@@ -73,6 +80,35 @@ object AutonomousSkills {
             listOf("post", "share", "reel", "instagram", "whatsapp", "telegram", "भेज", "शेयर")
                 .any { lowerCommand.contains(it) }
         return clipOrReel || socialRoutine || newsToSocial
+    }
+
+    fun resolveEditorTarget(ctx: Context, job: String): EditorTarget {
+        val installed = PlaybookRunner.resolveInstalledEditor(ctx, job)
+        if (installed != null) {
+            return EditorTarget(
+                packageName = installed.first,
+                label = installed.second,
+                isInstalled = true,
+                fallbackPackage = "com.android.vending"
+            )
+        }
+        val atlasPkg = AppAtlas.resolvePackage(job)
+        val editorPkgs = setOf(
+            "com.frontrow.vlog",
+            "com.lemon.lvoverseas",
+            "com.camerasideas.instashot",
+            "com.ryzenrise.youcut",
+            "com.nexstreaming.app.kinemasterfree",
+            "com.xinmei365.video"
+        )
+        val desiredPkg = if (atlasPkg in editorPkgs && atlasPkg != null) atlasPkg else "com.frontrow.vlog"
+        val desiredLabel = AppAtlas.findEntry(desiredPkg)?.name ?: "VN"
+        return EditorTarget(
+            packageName = desiredPkg,
+            label = desiredLabel,
+            isInstalled = false,
+            fallbackPackage = "com.android.vending"
+        )
     }
 
     fun findLocalVideoAssets(job: String = "", maxItems: Int = 8): List<VideoClipAsset> {
@@ -182,12 +218,12 @@ object AutonomousSkills {
     fun prepareZeroStepBrief(job: String, ctx: Context): String {
         val sourceReport = inspectClipSource(job)
         val clips = sourceReport.clips.map { "${it.name} (${it.sizeMb}MB)" }
-        val editor = PlaybookRunner.resolveInstalledEditor(ctx)
+        val editorTarget = resolveEditorTarget(ctx, job)
         val plan = PlaybookRunner.planFromCommand(job, context = ctx)
         val geminiDirection = if (Prefs.hasGemini && isVideoEditCommand(job.lowercase(Locale.ROOT))) {
             Brain.quickText(
                 "Task: \"$job\". Local clips found: ${if (clips.isEmpty()) "none" else clips.joinToString(", ")}. " +
-                    "Installed editor: ${editor?.second ?: "none"}. " +
+                    "Editor target: ${if (editorTarget.isInstalled) "${editorTarget.label} (${editorTarget.packageName})" else "none installed -> fallback ${editorTarget.fallbackPackage}"}. " +
                     "Write a concise 4-line zero-step execution plan: clip sourcing if needed, editor choice, pacing/cuts/captions, and export check. Plain text only.",
                 180
             )?.trim().orEmpty()
@@ -201,8 +237,11 @@ object AutonomousSkills {
             if (!sourceReport.hasUsableClips) {
                 append("Step 1 Action hint: Source clips using query \"${sourceReport.suggestedSourceQuery}\" via YouTube/Browser or available app.\n")
             }
-            if (editor != null) append("Detected video editor: ${editor.second} (${editor.first}).\n")
-            else append("No video editor pre-detected; check/install a video editor via Play Store if editing requires it.\n")
+            if (editorTarget.isInstalled) {
+                append("Step 2 Editor status: Installed editor ready -> ${editorTarget.label} (${editorTarget.packageName}).\n")
+            } else {
+                append("Step 2 Editor status: No video editor installed; open Play Store (${editorTarget.fallbackPackage}) to install ${editorTarget.label} or another editor.\n")
+            }
             if (clips.isNotEmpty()) {
                 append("Recent local video clips: ").append(clips.joinToString("; ")).append(".\n")
             } else {
@@ -252,11 +291,17 @@ object AutonomousSkills {
                 .any { q.contains(it) }
         if (wantsClipToReel) {
             val sourceReport = inspectClipSource(job)
+            val editorTarget = resolveEditorTarget(ctx, job)
+            val editorLine = if (editorTarget.isInstalled) {
+                "Open installed video editor ${editorTarget.label} (`${editorTarget.packageName}`)."
+            } else {
+                "No video editor installed; open Play Store (`${editorTarget.fallbackPackage}`) and install VN, CapCut, InShot, or YouCut."
+            }
             sb.append("### Skill: Autonomous Clip-to-Reel Pipeline\n")
             sb.append("- Act autonomously without asking step-by-step instructions unless a critical choice is truly blocked.\n")
             sb.append("- Step 1 (Source): ").append(sourceReport.summary)
             sb.append(" If missing or insufficient, search YouTube/Browser (query: \"${sourceReport.suggestedSourceQuery}\") or check apps to source needed clips.\n")
-            sb.append("- Step 2 (Editor): Open an installed video editor (VN `com.frontrow.vlog`, CapCut `com.lemon.lvoverseas`, InShot `com.camerasideas.instashot`, or YouCut). If none is installed, open Play Store (`com.android.vending`) and install one.\n")
+            sb.append("- Step 2 (Editor): ").append(editorLine).append('\n')
             sb.append("- Step 3 (Fast Edit): Start new project, load media, trim/cut dead air, keep strong opening hook, add captions/transitions cleanly, and format for target aspect ratio (9:16 for reels).\n")
             sb.append("- Step 4 (Export & Verify): Export to device storage and confirm output before posting/sharing.\n")
             sb.append("- Always ask user confirmation before final posting/publishing/sending externally.\n")

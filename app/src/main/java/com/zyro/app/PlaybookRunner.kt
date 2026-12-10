@@ -42,16 +42,20 @@ object PlaybookRunner {
 
         if (AutonomousSkills.isVideoEditCommand(lower)) {
             val sourceReport = AutonomousSkills.inspectClipSource(rawCommand)
-            val editor = resolveInstalledEditor(context)
+            val editor = resolveInstalledEditor(context, rawCommand)
             val step1Text = if (sourceReport.hasUsableClips) {
                 "Step 1 (Source): ${sourceReport.summary} Use matched local clip or add extra clips from YouTube/Browser if needed"
             } else {
                 "Step 1 (Source): ${sourceReport.summary} Search YouTube/Browser for \"${sourceReport.suggestedSourceQuery}\" to source clips"
             }
+            val step2Text = if (editor != null) {
+                "Step 2 (Editor): Launch installed video editor (${editor.second} / ${editor.first}) and enter project picker"
+            } else {
+                "Step 2 (Editor): Open Play Store (com.android.vending) and install a fast video editor (VN, CapCut, InShot, or YouCut)"
+            }
             val steps = listOf(
                 step1Text,
-                if (editor != null) "Step 2 (Editor): Launch installed video editor (${editor.second}) directly"
-                else "Step 2 (Editor): Open Play Store and install a fast video editor (VN, CapCut, InShot, or YouCut)",
+                step2Text,
                 "Step 3 (Fast Edit): Start new project, load media, trim dead air, keep strong opening hook, add captions/cuts cleanly, and format for 9:16 reels",
                 "Step 4 (Export & Verify): Export to device storage and confirm output before any posting or sharing"
             )
@@ -64,7 +68,7 @@ object PlaybookRunner {
             }
             return ExecutionPlan.UiSteps(
                 appName = editor?.second ?: "Video Editor",
-                packageName = editor?.first ?: "com.frontrow.vlog",
+                packageName = editor?.first ?: "com.android.vending",
                 taskKey = "edit_video_autonomous",
                 steps = steps,
                 uiLandmarks = landmarks,
@@ -200,20 +204,47 @@ object PlaybookRunner {
         )
     }
 
-    internal fun resolveInstalledEditor(context: Context?): Pair<String, String>? {
+    private val editorCandidates: List<Pair<String, String>> = listOf(
+        "com.frontrow.vlog" to "VN",
+        "com.lemon.lvoverseas" to "CapCut",
+        "com.camerasideas.instashot" to "InShot",
+        "com.ryzenrise.youcut" to "YouCut",
+        "com.nexstreaming.app.kinemasterfree" to "KineMaster",
+        "com.xinmei365.video" to "VivaVideo"
+    )
+
+    internal fun resolveInstalledEditor(context: Context?, command: String = ""): Pair<String, String>? {
         val ctx = context ?: return null
-        val candidates = listOf(
-            "com.frontrow.vlog" to "VN",
-            "com.lemon.lvoverseas" to "CapCut",
-            "com.camerasideas.instashot" to "InShot",
-            "com.xinmei365.video" to "VivaVideo",
-            "com.nexstreaming.app.kinemasterfree" to "KineMaster",
-            "com.ryzenrise.youcut" to "YouCut"
-        )
-        for ((pkg, label) in candidates) {
+        val lowCmd = command.lowercase(Locale.ROOT)
+        for ((pkg, label) in editorCandidates) {
+            val key = label.lowercase(Locale.ROOT)
+            if (lowCmd.contains(key) && ctx.packageManager.getLaunchIntentForPackage(pkg) != null) {
+                return pkg to label
+            }
+        }
+        for ((pkg, label) in editorCandidates) {
             if (ctx.packageManager.getLaunchIntentForPackage(pkg) != null) return pkg to label
         }
         return null
+    }
+
+    internal fun launchStep2Editor(context: Context, command: String = ""): String {
+        val editor = resolveInstalledEditor(context, command)
+        if (editor != null) {
+            val ok = launchApp(context, editor.first, command)
+            return if (ok) "Launched ${editor.second} (${editor.first}) for Step 2 editing."
+            else "Found ${editor.second} (${editor.first}) but launch intent failed."
+        }
+        return try {
+            val storeIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/search?q=video+editor&c=apps")).apply {
+                setPackage("com.android.vending")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(storeIntent)
+            "No video editor installed; opened Play Store search for video editors."
+        } catch (_: Exception) {
+            "No video editor installed and Play Store could not be opened."
+        }
     }
 
     fun launchApp(context: Context, packageName: String, command: String = ""): Boolean {

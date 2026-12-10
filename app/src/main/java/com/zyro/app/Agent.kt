@@ -745,7 +745,8 @@ object Agent {
                 return
             }
         }
-        val sourceReport = if (AutonomousSkills.isVideoEditCommand(jl)) {
+        val isVideoEdit = AutonomousSkills.isVideoEditCommand(jl)
+        val sourceReport = if (isVideoEdit) {
             val rep = AutonomousSkills.inspectClipSource(job)
             if (!rep.hasUsableClips) {
                 val srcAction = AutonomousSkills.sourceMissingClips(ctx, job)
@@ -754,11 +755,22 @@ object Agent {
             }
             rep
         } else null
+        var editorLaunchedInStep2 = false
+        if (isVideoEdit && sourceReport?.hasUsableClips == true) {
+            val step2Msg = PlaybookRunner.launchStep2Editor(ctx, job)
+            editorLaunchedInStep2 = step2Msg.startsWith("Launched")
+            try { Assistant.get(ctx).note("⚙ step 2 editor: $step2Msg") } catch (_: Exception) {}
+            Thread.sleep(1100)
+        }
         val zeroStepBrief = AutonomousSkills.prepareZeroStepBrief(job, ctx)
         fastPlan(ctx, job)
         val history = ArrayList<String>()
         if (sourceReport != null) {
             history.add("Step 1 (Source): ${sourceReport.summary}")
+        }
+        if (editorLaunchedInStep2) {
+            val ed = AutonomousSkills.resolveEditorTarget(ctx, job)
+            history.add("Step 2 (Editor): opened ${ed.label} (${ed.packageName})")
         }
         var lastSig = ""
         var same = 0
@@ -766,7 +778,7 @@ object Agent {
         val seen = HashMap<String, Int>()
         var visionUsed = false
         var apiMisses = 0
-        val maxSteps = if (AutonomousSkills.isAutonomousSkillCommand(jl) || AutonomousSkills.isVideoEditCommand(jl)) 42 else 36
+        val maxSteps = if (AutonomousSkills.isAutonomousSkillCommand(jl) || isVideoEdit) 42 else 36
 
         var step = 1
         while (step <= maxSteps) {
@@ -1080,12 +1092,13 @@ object Agent {
             }
         }
         if (nl.contains("video maker") || nl.contains("वीडियो मेकर") || nl.contains("video editor") || nl.contains("वीडियो एडिटर")) {
-            for (pkg in listOf("com.frontrow.vlog", "com.lemon.lvoverseas", "com.camerasideas.instashot", "com.ryzenrise.youcut", "com.nexstreaming.app.kinemasterfree")) {
-                val intent = pm.getLaunchIntentForPackage(pkg)
+            val resolved = PlaybookRunner.resolveInstalledEditor(c, name)
+            if (resolved != null) {
+                val intent = pm.getLaunchIntentForPackage(resolved.first)
                 if (intent != null) {
                     intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
                     c.startActivity(intent)
-                    return "Opened $pkg"
+                    return "Opened ${resolved.first}"
                 }
             }
         }
