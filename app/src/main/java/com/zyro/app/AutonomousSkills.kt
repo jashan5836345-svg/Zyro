@@ -38,6 +38,14 @@ object AutonomousSkills {
         val fallbackPackage: String
     )
 
+    data class FastEditBlueprint(
+        val aspectRatio: String,
+        val hookStrategy: String,
+        val trimStrategy: String,
+        val captionStrategy: String,
+        val exportCheck: String
+    )
+
     private var lastBriefing: String = ""
     private var lastBriefingAt: Long = 0L
 
@@ -80,6 +88,34 @@ object AutonomousSkills {
             listOf("post", "share", "reel", "instagram", "whatsapp", "telegram", "भेज", "शेयर")
                 .any { lowerCommand.contains(it) }
         return clipOrReel || socialRoutine || newsToSocial
+    }
+
+    fun buildFastEditBlueprint(job: String): FastEditBlueprint {
+        val low = job.lowercase(Locale.ROOT)
+        val aspect = when {
+            low.contains("16:9") || low.contains("landscape") || low.contains("youtube video") -> "16:9"
+            low.contains("1:1") || low.contains("square") -> "1:1"
+            else -> "9:16"
+        }
+        val hook = if (low.contains("hook")) {
+            "Keep a punchy hook in the first 2-3 seconds and trim slow intro buildup."
+        } else {
+            "Start immediately on the strongest visual/voice moment in the first 2-3 seconds; remove dead air at the start."
+        }
+        val trim = "Trim silence, filler pauses, and off-topic sections on the timeline; split and cut low-energy parts for tight pacing."
+        val caption = if (low.contains("caption") || low.contains("text") || low.contains("subtitle")) {
+            "Add short, high-contrast captions/text overlays synced with key moments, keeping clear margin from top/bottom UI safe zones."
+        } else {
+            "Add a concise title/caption overlay if helpful, keeping text readable and away from screen edges."
+        }
+        val export = "Set canvas/aspect ratio to $aspect, preview timeline start-to-end, and export to gallery/storage before any sharing."
+        return FastEditBlueprint(
+            aspectRatio = aspect,
+            hookStrategy = hook,
+            trimStrategy = trim,
+            captionStrategy = caption,
+            exportCheck = export
+        )
     }
 
     fun resolveEditorTarget(ctx: Context, job: String): EditorTarget {
@@ -219,12 +255,14 @@ object AutonomousSkills {
         val sourceReport = inspectClipSource(job)
         val clips = sourceReport.clips.map { "${it.name} (${it.sizeMb}MB)" }
         val editorTarget = resolveEditorTarget(ctx, job)
+        val editBlueprint = buildFastEditBlueprint(job)
         val plan = PlaybookRunner.planFromCommand(job, context = ctx)
         val geminiDirection = if (Prefs.hasGemini && isVideoEditCommand(job.lowercase(Locale.ROOT))) {
             Brain.quickText(
                 "Task: \"$job\". Local clips found: ${if (clips.isEmpty()) "none" else clips.joinToString(", ")}. " +
                     "Editor target: ${if (editorTarget.isInstalled) "${editorTarget.label} (${editorTarget.packageName})" else "none installed -> fallback ${editorTarget.fallbackPackage}"}. " +
-                    "Write a concise 4-line zero-step execution plan: clip sourcing if needed, editor choice, pacing/cuts/captions, and export check. Plain text only.",
+                    "Target aspect: ${editBlueprint.aspectRatio}. " +
+                    "Write a concise 4-line zero-step execution plan: clip sourcing if needed, editor choice, hook/trim/captions/aspect edit, and export check. Plain text only.",
                 180
             )?.trim().orEmpty()
         } else {
@@ -241,6 +279,9 @@ object AutonomousSkills {
                 append("Step 2 Editor status: Installed editor ready -> ${editorTarget.label} (${editorTarget.packageName}).\n")
             } else {
                 append("Step 2 Editor status: No video editor installed; open Play Store (${editorTarget.fallbackPackage}) to install ${editorTarget.label} or another editor.\n")
+            }
+            if (isVideoEditCommand(job.lowercase(Locale.ROOT))) {
+                append("Step 3 Fast Edit rules: Aspect=${editBlueprint.aspectRatio} | Hook=${editBlueprint.hookStrategy} | Trim=${editBlueprint.trimStrategy} | Captions=${editBlueprint.captionStrategy} | Export=${editBlueprint.exportCheck}\n")
             }
             if (clips.isNotEmpty()) {
                 append("Recent local video clips: ").append(clips.joinToString("; ")).append(".\n")
@@ -292,6 +333,7 @@ object AutonomousSkills {
         if (wantsClipToReel) {
             val sourceReport = inspectClipSource(job)
             val editorTarget = resolveEditorTarget(ctx, job)
+            val editBlueprint = buildFastEditBlueprint(job)
             val editorLine = if (editorTarget.isInstalled) {
                 "Open installed video editor ${editorTarget.label} (`${editorTarget.packageName}`)."
             } else {
@@ -302,8 +344,12 @@ object AutonomousSkills {
             sb.append("- Step 1 (Source): ").append(sourceReport.summary)
             sb.append(" If missing or insufficient, search YouTube/Browser (query: \"${sourceReport.suggestedSourceQuery}\") or check apps to source needed clips.\n")
             sb.append("- Step 2 (Editor): ").append(editorLine).append('\n')
-            sb.append("- Step 3 (Fast Edit): Start new project, load media, trim/cut dead air, keep strong opening hook, add captions/transitions cleanly, and format for target aspect ratio (9:16 for reels).\n")
-            sb.append("- Step 4 (Export & Verify): Export to device storage and confirm output before posting/sharing.\n")
+            sb.append("- Step 3 (Fast Edit): Start new project, load media, and apply all four edit pillars:\n")
+            sb.append("  * Aspect & Framing: Set ${editBlueprint.aspectRatio} and center key subjects cleanly.\n")
+            sb.append("  * Opening Hook: ").append(editBlueprint.hookStrategy).append('\n')
+            sb.append("  * Timeline Trimming: ").append(editBlueprint.trimStrategy).append('\n')
+            sb.append("  * Captions & Overlays: ").append(editBlueprint.captionStrategy).append('\n')
+            sb.append("- Step 4 (Export & Verify): ").append(editBlueprint.exportCheck).append('\n')
             sb.append("- Always ask user confirmation before final posting/publishing/sending externally.\n")
         }
 
@@ -421,3 +467,11 @@ object AutonomousSkills {
         }
     }
 }
+```[cite: 2]
+
+Agli file (`PlaybookRunner.kt`) bhejun?
+
+<ElicitationsGroup message="Agla step ya file ke liye chunein:">
+  <Elicitation label="Bhejo PlaybookRunner.kt" query="PlaybookRunner.kt bhejo"/>
+  <Elicitation label="GitHub commit check" query="GitHub mein AutonomousSkills.kt commit karne ke baad kya check karna hai?"/>
+</ElicitationsGroup>

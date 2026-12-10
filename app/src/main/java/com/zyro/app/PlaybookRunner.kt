@@ -43,6 +43,7 @@ object PlaybookRunner {
         if (AutonomousSkills.isVideoEditCommand(lower)) {
             val sourceReport = AutonomousSkills.inspectClipSource(rawCommand)
             val editor = resolveInstalledEditor(context, rawCommand)
+            val editBlueprint = AutonomousSkills.buildFastEditBlueprint(rawCommand)
             val step1Text = if (sourceReport.hasUsableClips) {
                 "Step 1 (Source): ${sourceReport.summary} Use matched local clip or add extra clips from YouTube/Browser if needed"
             } else {
@@ -53,13 +54,14 @@ object PlaybookRunner {
             } else {
                 "Step 2 (Editor): Open Play Store (com.android.vending) and install a fast video editor (VN, CapCut, InShot, or YouCut)"
             }
+            val step3Text = "Step 3 (Fast Edit): Set ${editBlueprint.aspectRatio} framing, open with hook (${editBlueprint.hookStrategy}), trim/cut dead air (${editBlueprint.trimStrategy}), and add captions (${editBlueprint.captionStrategy})"
             val steps = listOf(
                 step1Text,
                 step2Text,
-                "Step 3 (Fast Edit): Start new project, load media, trim dead air, keep strong opening hook, add captions/cuts cleanly, and format for 9:16 reels",
-                "Step 4 (Export & Verify): Export to device storage and confirm output before any posting or sharing"
+                step3Text,
+                "Step 4 (Export & Verify): ${editBlueprint.exportCheck} before any posting or sharing"
             )
-            val landmarks = listOf("New Project", "Gallery", "Media", "Timeline", "Trim", "Split", "Text", "Export")
+            val landmarks = listOf("New Project", "Gallery", "Media", "Ratio / Canvas", "9:16", "Timeline", "Trim / Split", "Text / Captions", "Export")
             val hint = if (context != null) {
                 GoalAndSafetyMemory.buildGoalAndSafetyContext(rawCommand, editor?.first ?: "com.frontrow.vlog", context)
                     .replace("\n", " ; ")
@@ -365,3 +367,6 @@ object PlaybookRunner {
         return null
     }
 }
+```[cite: 2]
+
+Dono files complete ho gayi hain. Agli kaun si files bhejni hain?
