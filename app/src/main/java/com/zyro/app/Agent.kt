@@ -843,7 +843,7 @@ object Agent {
             if (raw == null) {
                 apiMisses++
                 history.add("Step $step: temporary model timeout/empty response")
-                if (apiMisses >= 3) {
+                if (apiMisses >= 5) {
                     GoalAndSafetyMemory.completeActiveGoal(success = false, ctx = ctx)
                     say("जवाब नहीं मिल पाया, काम रोक रहा हूँ।")
                     return
@@ -1098,7 +1098,7 @@ object Agent {
     private fun askGemini(ctx: Context, prompt: String): String? {
         val key = Prefs.apiKey.trim()
         if (key.isEmpty()) return null
-        return try {
+        val direct = try {
             val url = java.net.URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${java.net.URLEncoder.encode(key, "UTF-8")}")
             val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
                 requestMethod = "POST"
@@ -1112,25 +1112,29 @@ object Agent {
                 put("generationConfig", JSONObject().apply {
                     put("temperature", 0.2)
                     put("responseMimeType", "application/json")
-                    put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
                 })
             }
             val raw = try {
                 conn.outputStream.use { os -> os.write(body.toString().toByteArray(Charsets.UTF_8)) }
-                if (conn.responseCode !in 200..299) return null
-                conn.inputStream.use { ins -> java.io.BufferedReader(java.io.InputStreamReader(ins, "UTF-8")).use { it.readText() } }
+                if (conn.responseCode !in 200..299) null
+                else conn.inputStream.use { ins -> java.io.BufferedReader(java.io.InputStreamReader(ins, "UTF-8")).use { it.readText() } }
             } finally {
                 conn.disconnect()
             }
-            val txt = JSONObject(raw)
-                .optJSONArray("candidates")
-                ?.optJSONObject(0)
-                ?.optJSONObject("content")
-                ?.optJSONArray("parts")
-                ?.optJSONObject(0)
-                ?.optString("text")
-                ?.trim()
-            if (txt.isNullOrEmpty()) null else txt
+            raw?.let {
+                JSONObject(it)
+                    .optJSONArray("candidates")
+                    ?.optJSONObject(0)
+                    ?.optJSONObject("content")
+                    ?.optJSONArray("parts")
+                    ?.optJSONObject(0)
+                    ?.optString("text")
+                    ?.trim()
+            }
+        } catch (_: Exception) { null }
+        if (!direct.isNullOrEmpty()) return direct
+        return try {
+            Brain.quickJson(prompt, 400, 20000, false)?.trim()?.takeIf { it.isNotEmpty() }
         } catch (_: Exception) { null }
     }
 
