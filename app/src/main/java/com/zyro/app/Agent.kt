@@ -745,9 +745,21 @@ object Agent {
                 return
             }
         }
+        val sourceReport = if (AutonomousSkills.isVideoEditCommand(jl)) {
+            val rep = AutonomousSkills.inspectClipSource(job)
+            if (!rep.hasUsableClips) {
+                val srcAction = AutonomousSkills.sourceMissingClips(ctx, job)
+                try { Assistant.get(ctx).note("⚙ step 1 source: $srcAction") } catch (_: Exception) {}
+                Thread.sleep(900)
+            }
+            rep
+        } else null
         val zeroStepBrief = AutonomousSkills.prepareZeroStepBrief(job, ctx)
         fastPlan(ctx, job)
         val history = ArrayList<String>()
+        if (sourceReport != null) {
+            history.add("Step 1 (Source): ${sourceReport.summary}")
+        }
         var lastSig = ""
         var same = 0
         var lastAction = ""

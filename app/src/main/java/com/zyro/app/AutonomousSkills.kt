@@ -1,6 +1,8 @@
 package com.zyro.app
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Environment
 import java.io.BufferedReader
 import java.io.File
@@ -13,6 +15,21 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 object AutonomousSkills {
+
+    data class VideoClipAsset(
+        val file: File,
+        val name: String,
+        val sizeMb: Long,
+        val lastModified: Long,
+        val matchScore: Int
+    )
+
+    data class ClipSourceReport(
+        val hasUsableClips: Boolean,
+        val clips: List<VideoClipAsset>,
+        val summary: String,
+        val suggestedSourceQuery: String
+    )
 
     private var lastBriefing: String = ""
     private var lastBriefingAt: Long = 0L
@@ -58,7 +75,7 @@ object AutonomousSkills {
         return clipOrReel || socialRoutine || newsToSocial
     }
 
-    fun findLocalVideoClips(maxItems: Int = 8): List<String> {
+    fun findLocalVideoAssets(job: String = "", maxItems: Int = 8): List<VideoClipAsset> {
         val dirs = listOfNotNull(
             Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES),
             Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
@@ -66,24 +83,105 @@ object AutonomousSkills {
             File(Environment.getExternalStorageDirectory(), "DCIM")
         )
         val exts = setOf("mp4", "mkv", "mov", "webm", "3gp", "avi")
-        val found = ArrayList<File>()
+        val stopWords = setOf(
+            "video", "वीडियो", "clip", "clips", "reel", "reels", "रील", "रील्स",
+            "edit", "एडिट", "karo", "करो", "banao", "बनाओ", "ye", "yeh", "wali", "wala",
+            "ka", "ki", "ke", "se", "aur", "for", "to", "a", "an", "the", "with", "my", "mera", "meri"
+        )
+        val keywords = job.lowercase(Locale.ROOT)
+            .split(Regex("[^\\p{L}\\p{N}]+"))
+            .filter { it.length >= 2 && it !in stopWords }
+            .distinct()
+
+        val found = ArrayList<VideoClipAsset>()
         for (dir in dirs) {
             if (!dir.exists() || !dir.isDirectory) continue
             val files = dir.listFiles() ?: continue
             for (f in files) {
-                if (f.isFile && f.length() > 50_000L) {
-                    val ext = f.extension.lowercase(Locale.ROOT)
-                    if (ext in exts) found.add(f)
-                }
+                if (!f.isFile || f.length() <= 50_000L) continue
+                val ext = f.extension.lowercase(Locale.ROOT)
+                if (ext !in exts) continue
+                val nameLow = f.name.lowercase(Locale.ROOT)
+                val score = keywords.sumOf { kw -> if (nameLow.contains(kw)) 10 else 0 }
+                val sizeMb = (f.length() / (1024 * 1024)).coerceAtLeast(1L)
+                found.add(VideoClipAsset(f, f.name, sizeMb, f.lastModified(), score))
             }
         }
-        return found.sortedByDescending { it.lastModified() }
+        return found
+            .sortedWith(compareByDescending<VideoClipAsset> { it.matchScore }.thenByDescending { it.lastModified })
             .take(maxItems)
-            .map { "${it.name} (${it.length() / (1024 * 1024).coerceAtLeast(1)}MB)" }
+    }
+
+    fun findLocalVideoClips(maxItems: Int = 8): List<String> {
+        return findLocalVideoAssets(job = "", maxItems = maxItems)
+            .map { "${it.name} (${it.sizeMb}MB)" }
+    }
+
+    fun extractSourceQuery(job: String): String {
+        val stop = setOf(
+            "video", "वीडियो", "clip", "clips", "reel", "reels", "रील", "रील्स",
+            "edit", "एडिट", "karo", "करो", "banao", "बनाओ", "ye", "yeh", "wali", "wala",
+            "ka", "ki", "ke", "se", "aur", "for", "to", "a", "an", "the", "with", "my", "mera", "meri",
+            "source", "download", "डाउनलोड", "find", "dhundho", "ढूंढो", "9:16", "trim", "cut", "caption"
+        )
+        val cleaned = job.lowercase(Locale.ROOT)
+            .split(Regex("[^\\p{L}\\p{N}]+"))
+            .filter { it.length >= 2 && it !in stop }
+            .joinToString(" ")
+            .trim()
+        return if (cleaned.isNotBlank()) "$cleaned clip" else "trending short video clip"
+    }
+
+    fun inspectClipSource(job: String): ClipSourceReport {
+        val assets = findLocalVideoAssets(job = job, maxItems = 8)
+        val query = extractSourceQuery(job)
+        if (assets.isEmpty()) {
+            return ClipSourceReport(
+                hasUsableClips = false,
+                clips = emptyList(),
+                summary = "No usable local clips in Movies/Downloads/DCIM; source needed via YouTube/browser/app.",
+                suggestedSourceQuery = query
+            )
+        }
+        val topNames = assets.take(3).joinToString(", ") { "${it.name} (${it.sizeMb}MB)" }
+        return ClipSourceReport(
+            hasUsableClips = true,
+            clips = assets,
+            summary = "Found ${assets.size} local clip(s):$topNames.",
+            suggestedSourceQuery = query
+        )
+    }
+
+    fun sourceMissingClips(ctx: Context, job: String): String {
+        val report = inspectClipSource(job)
+        if (report.hasUsableClips) {
+            return "Local source available: ${report.summary}"
+        }
+        val encoded = URLEncoder.encode(report.suggestedSourceQuery, "UTF-8")
+        val uri = Uri.parse("https://www.youtube.com/results?search_query=$encoded")
+        return try {
+            val ytIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                setPackage("com.google.android.youtube")
+            }
+            ctx.startActivity(ytIntent)
+            "No local clips found; opened YouTube search for '${report.suggestedSourceQuery}' to source clips."
+        } catch (_: Exception) {
+            try {
+                val webIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                ctx.startActivity(webIntent)
+                "No local clips found; opened browser search for '${report.suggestedSourceQuery}' to source clips."
+            } catch (_: Exception) {
+                "No local clips found and could not auto-open YouTube/browser for '${report.suggestedSourceQuery}'."
+            }
+        }
     }
 
     fun prepareZeroStepBrief(job: String, ctx: Context): String {
-        val clips = findLocalVideoClips()
+        val sourceReport = inspectClipSource(job)
+        val clips = sourceReport.clips.map { "${it.name} (${it.sizeMb}MB)" }
         val editor = PlaybookRunner.resolveInstalledEditor(ctx)
         val plan = PlaybookRunner.planFromCommand(job, context = ctx)
         val geminiDirection = if (Prefs.hasGemini && isVideoEditCommand(job.lowercase(Locale.ROOT))) {
@@ -99,6 +197,10 @@ object AutonomousSkills {
 
         return buildString {
             append("ZERO-STEP AUTONOMOUS MODE: Do not ask the user step-by-step; figure out missing clips/apps and execute end-to-end.\n")
+            append("Step 1 Source status: ").append(sourceReport.summary).append('\n')
+            if (!sourceReport.hasUsableClips) {
+                append("Step 1 Action hint: Source clips using query \"${sourceReport.suggestedSourceQuery}\" via YouTube/Browser or available app.\n")
+            }
             if (editor != null) append("Detected video editor: ${editor.second} (${editor.first}).\n")
             else append("No video editor pre-detected; check/install a video editor via Play Store if editing requires it.\n")
             if (clips.isNotEmpty()) {
@@ -107,7 +209,7 @@ object AutonomousSkills {
                 append("No local video clips found in standard folders; source clips via YouTube/browser/app if extra clips are needed.\n")
             }
             if (plan is PlaybookRunner.ExecutionPlan.UiSteps) {
-                append("Roadmap (${plan.appName} / ${plan.taskKey}): ").append(plan.steps.joinToString(" -> ")).append(".\n")
+                append("Roadmap (${plan.appName} /${plan.taskKey}): ").append(plan.steps.joinToString(" -> ")).append(".\n")
             }
             if (geminiDirection.isNotBlank()) {
                 append("Gemini execution plan:\n").append(geminiDirection).append('\n')
@@ -149,9 +251,11 @@ object AutonomousSkills {
             listOf("clip", "clips", "reel", "reels", "highlight", "highlights", "edit", "एडिट", "रील", "रील्स")
                 .any { q.contains(it) }
         if (wantsClipToReel) {
+            val sourceReport = inspectClipSource(job)
             sb.append("### Skill: Autonomous Clip-to-Reel Pipeline\n")
             sb.append("- Act autonomously without asking step-by-step instructions unless a critical choice is truly blocked.\n")
-            sb.append("- Step 1 (Source): Check Gallery/Movies/Downloads for target/source clips; if missing or insufficient, search YouTube/Browser or check apps to source needed clips.\n")
+            sb.append("- Step 1 (Source): ").append(sourceReport.summary)
+            sb.append(" If missing or insufficient, search YouTube/Browser (query: \"${sourceReport.suggestedSourceQuery}\") or check apps to source needed clips.\n")
             sb.append("- Step 2 (Editor): Open an installed video editor (VN `com.frontrow.vlog`, CapCut `com.lemon.lvoverseas`, InShot `com.camerasideas.instashot`, or YouCut). If none is installed, open Play Store (`com.android.vending`) and install one.\n")
             sb.append("- Step 3 (Fast Edit): Start new project, load media, trim/cut dead air, keep strong opening hook, add captions/transitions cleanly, and format for target aspect ratio (9:16 for reels).\n")
             sb.append("- Step 4 (Export & Verify): Export to device storage and confirm output before posting/sharing.\n")
@@ -234,7 +338,7 @@ object AutonomousSkills {
             val prompt = buildString {
                 append("Summarize these headlines concisely in natural Hindi/Hinglish for a voice assistant briefing (max 4 short points, no markdown symbols):\n")
                 if (topic.isNotBlank()) append("Focus topic: $topic\n")
-                headlines.forEachIndexed { i, h -> append("${i + 1}. $h\n") }
+                headlines.forEachIndexed { i, h -> append("${i + 1}.$h\n") }
             }
             val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${URLEncoder.encode(key, "UTF-8")}")
             val conn = (url.openConnection() as HttpURLConnection).apply {

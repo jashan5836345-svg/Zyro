@@ -41,9 +41,15 @@ object PlaybookRunner {
         val lower = rawCommand.lowercase(Locale.ROOT)
 
         if (AutonomousSkills.isVideoEditCommand(lower)) {
+            val sourceReport = AutonomousSkills.inspectClipSource(rawCommand)
             val editor = resolveInstalledEditor(context)
+            val step1Text = if (sourceReport.hasUsableClips) {
+                "Step 1 (Source): ${sourceReport.summary} Use matched local clip or add extra clips from YouTube/Browser if needed"
+            } else {
+                "Step 1 (Source): ${sourceReport.summary} Search YouTube/Browser for \"${sourceReport.suggestedSourceQuery}\" to source clips"
+            }
             val steps = listOf(
-                "Step 1 (Source): Check Gallery/Movies/Downloads for target/source clips; if missing, search YouTube/Browser for needed clips",
+                step1Text,
                 if (editor != null) "Step 2 (Editor): Launch installed video editor (${editor.second}) directly"
                 else "Step 2 (Editor): Open Play Store and install a fast video editor (VN, CapCut, InShot, or YouCut)",
                 "Step 3 (Fast Edit): Start new project, load media, trim dead air, keep strong opening hook, add captions/cuts cleanly, and format for 9:16 reels",
