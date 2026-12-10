@@ -467,11 +467,3 @@ object AutonomousSkills {
         }
     }
 }
-```[cite: 2]
-
-Agli file (`PlaybookRunner.kt`) bhejun?
-
-<ElicitationsGroup message="Agla step ya file ke liye chunein:">
-  <Elicitation label="Bhejo PlaybookRunner.kt" query="PlaybookRunner.kt bhejo"/>
-  <Elicitation label="GitHub commit check" query="GitHub mein AutonomousSkills.kt commit karne ke baad kya check karna hai?"/>
-</ElicitationsGroup>
