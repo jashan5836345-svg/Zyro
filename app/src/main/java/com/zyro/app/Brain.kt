@@ -350,8 +350,6 @@ class Brain(private val hands: Hands) {
             return try {
                 JSONObject(text).getJSONArray("choices").getJSONObject(0)
                     .getJSONObject("message").optString("content").trim()
-            } catch (_: JSONObject::class.java) {
-                text.trim()
             } catch (_: Exception) {
                 text.trim()
             }
@@ -663,3 +661,4 @@ Tools:
 """.trimIndent()
     }
 }
+```[cite: 3, 5]
