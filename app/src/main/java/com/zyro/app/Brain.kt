@@ -661,4 +661,3 @@ Tools:
 """.trimIndent()
     }
 }
-```[cite: 3, 5]
