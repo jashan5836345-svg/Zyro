@@ -590,8 +590,3 @@ class Hands(private val app: Context) {
         }
     }
 }
-```[cite: 6]
-
----
-
-Iske alawa pichle turn mein `AutonomousSkills.kt`, `PlaybookRunner.kt`, `Agent.kt`, aur `Extras.kt` bhi poori share ki ja chuki hain. Kya ab main **Step 2 (Editor)** ka kaam shuru kar doon, ya kisi aur file ki zaroorat hai?

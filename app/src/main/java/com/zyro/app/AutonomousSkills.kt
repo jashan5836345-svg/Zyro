@@ -21,7 +21,7 @@ object AutonomousSkills {
         val name: String,
         val sizeMb: Long,
         val lastModified: Long,
-        val matchScore: Int
+        val matchScore: Long
     )
 
     data class ClipSourceReport(
@@ -102,7 +102,7 @@ object AutonomousSkills {
                 val ext = f.extension.lowercase(Locale.ROOT)
                 if (ext !in exts) continue
                 val nameLow = f.name.lowercase(Locale.ROOT)
-                val score = keywords.sumOf { kw -> if (nameLow.contains(kw)) 10 else 0 }
+                val score = keywords.sumOf { kw -> if (nameLow.contains(kw)) 10L else 0L }
                 val sizeMb = (f.length() / (1024 * 1024)).coerceAtLeast(1L)
                 found.add(VideoClipAsset(f, f.name, sizeMb, f.lastModified(), score))
             }
@@ -376,3 +376,13 @@ object AutonomousSkills {
         }
     }
 }
+```[cite: 9]
+
+### Build Test Steps
+
+1. Fixed `AutonomousSkills.kt` aur poori `Hands.kt` ko GitHub mein relevant `.kt` files mein upload ya commit karein.
+   *Verification:* Repository mein `AutonomousSkills.kt` aur `Hands.kt` ke latest commits save aur visible hon.
+2. GitHub Actions workflow (`Build debug APK`) chalayein aur `compileDebugKotlin` step ka status dekhein.
+   *Verification:* Line 105 ka `Overload resolution ambiguity` aur `Hands.kt` ke `Expecting a top level declaration` errors log se hat jayein.
+
+<FollowUp label="Want me to check if any other Kotlin file has build errors?" query="Yes, check if any other Kotlin file has build errors or needs updating for Zyro."/>
