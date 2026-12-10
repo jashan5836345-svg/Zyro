@@ -369,6 +369,3 @@ object PlaybookRunner {
         return null
     }
 }
-```[cite: 5]
-
-Ab dono files (`AutonomousSkills.kt` aur `PlaybookRunner.kt`) ready hain. GitHub mein daal kar build run kar sakte ho—agar koi error aaye ya kisi aur file mein wire karna ho to turant batao.
