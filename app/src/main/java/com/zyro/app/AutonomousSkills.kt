@@ -46,6 +46,13 @@ object AutonomousSkills {
         val exportCheck: String
     )
 
+    data class ExportVerifyReport(
+        val latestExportedFile: VideoClipAsset?,
+        val exportedAfterMs: Long,
+        val verifiedOnDisk: Boolean,
+        val summary: String
+    )
+
     private var lastBriefing: String = ""
     private var lastBriefingAt: Long = 0L
 
@@ -108,13 +115,38 @@ object AutonomousSkills {
         } else {
             "Add a concise title/caption overlay if helpful, keeping text readable and away from screen edges."
         }
-        val export = "Set canvas/aspect ratio to $aspect, preview timeline start-to-end, and export to gallery/storage before any sharing."
+        val export = "Tap Export/Save in the editor, wait for rendering to finish, and verify the saved video file or completion screen."
         return FastEditBlueprint(
             aspectRatio = aspect,
             hookStrategy = hook,
             trimStrategy = trim,
             captionStrategy = caption,
             exportCheck = export
+        )
+    }
+
+    fun verifyExportedOutput(startedAtMs: Long = 0L): ExportVerifyReport {
+        val fresh = findLocalVideoAssets(job = "", maxItems = 10)
+            .filter { startedAtMs <= 0L || it.lastModified >= startedAtMs - 5_000L }
+            .maxByOrNull { it.lastModified }
+        if (fresh != null && fresh.file.exists() && fresh.file.length() > 50_000L) {
+            return ExportVerifyReport(
+                latestExportedFile = fresh,
+                exportedAfterMs = startedAtMs,
+                verifiedOnDisk = true,
+                summary = "Verified output file ${fresh.name} (${fresh.sizeMb}MB) in storage."
+            )
+        }
+        val fallbackLatest = findLocalVideoAssets(job = "", maxItems = 1).firstOrNull()
+        return ExportVerifyReport(
+            latestExportedFile = fallbackLatest,
+            exportedAfterMs = startedAtMs,
+            verifiedOnDisk = false,
+            summary = if (fallbackLatest != null) {
+                "No brand-new file detected yet; latest video in storage is ${fallbackLatest.name} (${fallbackLatest.sizeMb}MB). Check editor export progress or UI completion."
+            } else {
+                "No video file detected in storage yet; complete Export in editor and verify output on screen."
+            }
         )
     }
 
@@ -256,13 +288,14 @@ object AutonomousSkills {
         val clips = sourceReport.clips.map { "${it.name} (${it.sizeMb}MB)" }
         val editorTarget = resolveEditorTarget(ctx, job)
         val editBlueprint = buildFastEditBlueprint(job)
+        val exportVerify = verifyExportedOutput()
         val plan = PlaybookRunner.planFromCommand(job, context = ctx)
         val geminiDirection = if (Prefs.hasGemini && isVideoEditCommand(job.lowercase(Locale.ROOT))) {
             Brain.quickText(
                 "Task: \"$job\". Local clips found: ${if (clips.isEmpty()) "none" else clips.joinToString(", ")}. " +
                     "Editor target: ${if (editorTarget.isInstalled) "${editorTarget.label} (${editorTarget.packageName})" else "none installed -> fallback ${editorTarget.fallbackPackage}"}. " +
                     "Target aspect: ${editBlueprint.aspectRatio}. " +
-                    "Write a concise 4-line zero-step execution plan: clip sourcing if needed, editor choice, hook/trim/captions/aspect edit, and export check. Plain text only.",
+                    "Write a concise 4-line zero-step execution plan: clip sourcing if needed, editor choice, hook/trim/captions/aspect edit, and export+verify check. Plain text only.",
                 180
             )?.trim().orEmpty()
         } else {
@@ -270,7 +303,7 @@ object AutonomousSkills {
         }
 
         return buildString {
-            append("ZERO-STEP AUTONOMOUS MODE: Do not ask the user step-by-step; figure out missing clips/apps and execute end-to-end.\n")
+            append("ZERO-STEP AUTONOMOUS MODE: Execute directly without excuses or step-by-step stalling; adapt to whatever is on screen and finish.\n")
             append("Step 1 Source status: ").append(sourceReport.summary).append('\n')
             if (!sourceReport.hasUsableClips) {
                 append("Step 1 Action hint: Source clips using query \"${sourceReport.suggestedSourceQuery}\" via YouTube/Browser or available app.\n")
@@ -281,7 +314,8 @@ object AutonomousSkills {
                 append("Step 2 Editor status: No video editor installed; open Play Store (${editorTarget.fallbackPackage}) to install ${editorTarget.label} or another editor.\n")
             }
             if (isVideoEditCommand(job.lowercase(Locale.ROOT))) {
-                append("Step 3 Fast Edit rules: Aspect=${editBlueprint.aspectRatio} | Hook=${editBlueprint.hookStrategy} | Trim=${editBlueprint.trimStrategy} | Captions=${editBlueprint.captionStrategy} | Export=${editBlueprint.exportCheck}\n")
+                append("Step 3 Fast Edit rules: Aspect=${editBlueprint.aspectRatio} | Hook=${editBlueprint.hookStrategy} | Trim=${editBlueprint.trimStrategy} | Captions=${editBlueprint.captionStrategy}\n")
+                append("Step 4 Export & Verify: ").append(editBlueprint.exportCheck).append(" Status: ").append(exportVerify.summary).append('\n')
             }
             if (clips.isNotEmpty()) {
                 append("Recent local video clips: ").append(clips.joinToString("; ")).append(".\n")
@@ -340,7 +374,7 @@ object AutonomousSkills {
                 "No video editor installed; open Play Store (`${editorTarget.fallbackPackage}`) and install VN, CapCut, InShot, or YouCut."
             }
             sb.append("### Skill: Autonomous Clip-to-Reel Pipeline\n")
-            sb.append("- Act autonomously without asking step-by-step instructions unless a critical choice is truly blocked.\n")
+            sb.append("- Push forward actively on every step; do not make excuses or stop early unless genuinely blocked.\n")
             sb.append("- Step 1 (Source): ").append(sourceReport.summary)
             sb.append(" If missing or insufficient, search YouTube/Browser (query: \"${sourceReport.suggestedSourceQuery}\") or check apps to source needed clips.\n")
             sb.append("- Step 2 (Editor): ").append(editorLine).append('\n')
@@ -349,8 +383,8 @@ object AutonomousSkills {
             sb.append("  * Opening Hook: ").append(editBlueprint.hookStrategy).append('\n')
             sb.append("  * Timeline Trimming: ").append(editBlueprint.trimStrategy).append('\n')
             sb.append("  * Captions & Overlays: ").append(editBlueprint.captionStrategy).append('\n')
-            sb.append("- Step 4 (Export & Verify): ").append(editBlueprint.exportCheck).append('\n')
-            sb.append("- Always ask user confirmation before final posting/publishing/sending externally.\n")
+            sb.append("- Step 4 (Export & Verify): ").append(editBlueprint.exportCheck)
+            sb.append(" Confirm export finished/saved cleanly; only ask confirmation if posting/publishing/sending externally.\n")
         }
 
         val wantsSocialRoutine = listOf("instagram", "insta", "reel", "reels", "trend", "trending", "viral", "post", "dm", "social", "इंस्टाग्राम")

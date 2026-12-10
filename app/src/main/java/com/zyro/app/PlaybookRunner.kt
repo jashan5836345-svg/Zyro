@@ -44,6 +44,7 @@ object PlaybookRunner {
             val sourceReport = AutonomousSkills.inspectClipSource(rawCommand)
             val editor = resolveInstalledEditor(context, rawCommand)
             val editBlueprint = AutonomousSkills.buildFastEditBlueprint(rawCommand)
+            val verifyReport = AutonomousSkills.verifyExportedOutput()
             val step1Text = if (sourceReport.hasUsableClips) {
                 "Step 1 (Source): ${sourceReport.summary} Use matched local clip or add extra clips from YouTube/Browser if needed"
             } else {
@@ -55,13 +56,14 @@ object PlaybookRunner {
                 "Step 2 (Editor): Open Play Store (com.android.vending) and install a fast video editor (VN, CapCut, InShot, or YouCut)"
             }
             val step3Text = "Step 3 (Fast Edit): Set ${editBlueprint.aspectRatio} framing, open with hook (${editBlueprint.hookStrategy}), trim/cut dead air (${editBlueprint.trimStrategy}), and add captions (${editBlueprint.captionStrategy})"
+            val step4Text = "Step 4 (Export & Verify): ${editBlueprint.exportCheck}. ${verifyReport.summary}"
             val steps = listOf(
                 step1Text,
                 step2Text,
                 step3Text,
-                "Step 4 (Export & Verify): ${editBlueprint.exportCheck} before any posting or sharing"
+                step4Text
             )
-            val landmarks = listOf("New Project", "Gallery", "Media", "Ratio / Canvas", "9:16", "Timeline", "Trim / Split", "Text / Captions", "Export")
+            val landmarks = listOf("New Project", "Gallery", "Media", "Ratio / Canvas", "9:16", "Timeline", "Trim / Split", "Text / Captions", "Export", "Save")
             val hint = if (context != null) {
                 GoalAndSafetyMemory.buildGoalAndSafetyContext(rawCommand, editor?.first ?: "com.frontrow.vlog", context)
                     .replace("\n", " ; ")
@@ -75,9 +77,9 @@ object PlaybookRunner {
                 steps = steps,
                 uiLandmarks = landmarks,
                 safetyWarning = if (hint.isBlank()) {
-                    "Never publish/post/send externally without confirmation"
+                    "Confirm only before external posting/publishing/sending"
                 } else {
-                    "$hint ; Never publish/post/send externally without confirmation"
+                    "$hint ; Confirm only before external posting/publishing/sending"
                 }
             )
         }
@@ -367,3 +369,6 @@ object PlaybookRunner {
         return null
     }
 }
+```[cite: 5]
+
+Ab dono files (`AutonomousSkills.kt` aur `PlaybookRunner.kt`) ready hain. GitHub mein daal kar build run kar sakte ho—agar koi error aaye ya kisi aur file mein wire karna ho to turant batao.
