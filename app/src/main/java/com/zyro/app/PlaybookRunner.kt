@@ -367,6 +367,3 @@ object PlaybookRunner {
         return null
     }
 }
-```[cite: 2]
-
-Dono files complete ho gayi hain. Agli kaun si files bhejni hain?
