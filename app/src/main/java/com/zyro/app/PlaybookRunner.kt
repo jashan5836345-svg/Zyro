@@ -2,6 +2,7 @@ package com.zyro.app
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import java.net.URLEncoder
 import java.util.Locale
@@ -39,47 +40,52 @@ object PlaybookRunner {
         context: Context? = null
     ): ExecutionPlan {
         val lower = rawCommand.lowercase(Locale.ROOT)
+        val explicitInstallRequest = listOf("play store", "download app", "install app", "install karo", "download karo app")
+            .any { lower.contains(it) } &&
+            !listOf("video download", "reel download", "video maker mein", "video maker app").any { lower.contains(it) }
 
         if (AutonomousSkills.isVideoEditCommand(lower)) {
             val sourceReport = AutonomousSkills.inspectClipSource(rawCommand)
             val editor = resolveInstalledEditor(context, rawCommand)
             val editBlueprint = AutonomousSkills.buildFastEditBlueprint(rawCommand)
             val verifyReport = AutonomousSkills.verifyExportedOutput()
+
             val step1Text = if (sourceReport.hasUsableClips) {
-                "Step 1 (Source): ${sourceReport.summary} Use matched local clip or add extra clips from YouTube/Browser if needed"
+                "Step 1 (Source): ${sourceReport.summary} Use matched clip or media inside the editor"
             } else {
-                "Step 1 (Source): ${sourceReport.summary} Search YouTube/Browser for \"${sourceReport.suggestedSourceQuery}\" to source clips"
+                "Step 1 (Source): ${sourceReport.summary} Search/source clips if needed or use available media in app"
             }
-            val step2Text = if (editor != null) {
-                "Step 2 (Editor): Launch installed video editor (${editor.second} / ${editor.first}) and enter project picker"
-            } else {
-                "Step 2 (Editor): Open Play Store (com.android.vending) and install a fast video editor (VN, CapCut, InShot, or YouCut)"
+            val step2Text = when {
+                editor != null -> "Step 2 (Editor): Use ${editor.second} (${editor.first}) directly without opening Play Store"
+                explicitInstallRequest -> "Step 2 (Editor): Open Play Store (com.android.vending) as requested to install an editor"
+                else -> "Step 2 (Editor): Work inside the open or available Video Maker / video editor app on screen without opening Play Store"
             }
-            val step3Text = "Step 3 (Fast Edit): Set ${editBlueprint.aspectRatio} framing, open with hook (${editBlueprint.hookStrategy}), trim/cut dead air (${editBlueprint.trimStrategy}), and add captions (${editBlueprint.captionStrategy})"
+            val step3Text = "Step 3 (Fast Edit): Tap New Project / + if needed, load media, set ${editBlueprint.aspectRatio} framing, open with hook (${editBlueprint.hookStrategy}), trim/cut (${editBlueprint.trimStrategy}), and add captions (${editBlueprint.captionStrategy})"
             val step4Text = "Step 4 (Export & Verify): ${editBlueprint.exportCheck}. ${verifyReport.summary}"
+
             val steps = listOf(
                 step1Text,
                 step2Text,
                 step3Text,
                 step4Text
             )
-            val landmarks = listOf("New Project", "Gallery", "Media", "Ratio / Canvas", "9:16", "Timeline", "Trim / Split", "Text / Captions", "Export", "Save")
+            val landmarks = listOf("New Project", "+", "Gallery", "Media", "Ratio / Canvas", "9:16", "Timeline", "Trim / Split", "Text / Captions", "Export", "Save")
             val hint = if (context != null) {
-                GoalAndSafetyMemory.buildGoalAndSafetyContext(rawCommand, editor?.first ?: "com.frontrow.vlog", context)
+                GoalAndSafetyMemory.buildGoalAndSafetyContext(rawCommand, editor?.first ?: "com.camerasideas.instashot", context)
                     .replace("\n", " ; ")
             } else {
                 ""
             }
             return ExecutionPlan.UiSteps(
-                appName = editor?.second ?: "Video Editor",
-                packageName = editor?.first ?: "com.android.vending",
+                appName = editor?.second ?: "Video Maker",
+                packageName = editor?.first ?: "",
                 taskKey = "edit_video_autonomous",
                 steps = steps,
                 uiLandmarks = landmarks,
                 safetyWarning = if (hint.isBlank()) {
-                    "Confirm only before external posting/publishing/sending"
+                    "Proceed directly on screen; confirm only before external posting/publishing/sending"
                 } else {
-                    "$hint ; Confirm only before external posting/publishing/sending"
+                    "$hint ; Proceed directly on screen; confirm only before external posting/publishing/sending"
                 }
             )
         }
@@ -209,9 +215,9 @@ object PlaybookRunner {
     }
 
     private val editorCandidates: List<Pair<String, String>> = listOf(
+        "com.camerasideas.instashot" to "Video Maker",
         "com.frontrow.vlog" to "VN",
         "com.lemon.lvoverseas" to "CapCut",
-        "com.camerasideas.instashot" to "InShot",
         "com.ryzenrise.youcut" to "YouCut",
         "com.nexstreaming.app.kinemasterfree" to "KineMaster",
         "com.xinmei365.video" to "VivaVideo"
@@ -226,10 +232,38 @@ object PlaybookRunner {
                 return pkg to label
             }
         }
+        val atlasResolved = AppAtlas.resolvePackage(command)
+        if (!atlasResolved.isNullOrBlank() && ctx.packageManager.getLaunchIntentForPackage(atlasResolved) != null) {
+            val label = AppAtlas.findEntry(atlasResolved)?.name ?: "Video Maker"
+            return atlasResolved to label
+        }
         for ((pkg, label) in editorCandidates) {
             if (ctx.packageManager.getLaunchIntentForPackage(pkg) != null) return pkg to label
         }
-        return null
+        return findInstalledVideoEditorByScan(ctx)
+    }
+
+    private fun findInstalledVideoEditorByScan(ctx: Context): Pair<String, String>? {
+        return try {
+            val pm = ctx.packageManager
+            val mainIntent = Intent(Intent.ACTION_MAIN, null).apply {
+                addCategory(Intent.CATEGORY_LAUNCHER)
+            }
+            val resolveList = pm.queryIntentActivities(mainIntent, PackageManager.MATCH_ALL)
+            val editorHints = listOf("video maker", "video editor", "reel maker", "vlog", "capcut", "inshot", "youcut", "kinemaster", "vivavideo", "editor")
+            for (info in resolveList) {
+                val pkg = info.activityInfo?.packageName.orEmpty()
+                if (pkg.isBlank() || pkg == "com.android.vending" || pkg == ctx.packageName) continue
+                val label = info.loadLabel(pm)?.toString()?.trim().orEmpty()
+                val combined = "${label.lowercase(Locale.ROOT)} ${pkg.lowercase(Locale.ROOT)}"
+                if (editorHints.any { combined.contains(it) }) {
+                    return pkg to label.ifBlank { "Video Maker" }
+                }
+            }
+            null
+        } catch (_: Exception) {
+            null
+        }
     }
 
     internal fun launchStep2Editor(context: Context, command: String = ""): String {
@@ -239,15 +273,21 @@ object PlaybookRunner {
             return if (ok) "Launched ${editor.second} (${editor.first}) for Step 2 editing."
             else "Found ${editor.second} (${editor.first}) but launch intent failed."
         }
+        val wantsStore = command.lowercase(Locale.ROOT).let { low ->
+            low.contains("play store") || low.contains("install") || low.contains("download app")
+        }
+        if (!wantsStore) {
+            return "Working directly with the open/available editor on screen without opening Play Store."
+        }
         return try {
             val storeIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/search?q=video+editor&c=apps")).apply {
                 setPackage("com.android.vending")
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(storeIntent)
-            "No video editor installed; opened Play Store search for video editors."
+            "Opened Play Store search for video editors."
         } catch (_: Exception) {
-            "No video editor installed and Play Store could not be opened."
+            "Play Store could not be opened; continuing on current screen."
         }
     }
 

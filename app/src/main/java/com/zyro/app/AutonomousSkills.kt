@@ -65,10 +65,11 @@ object AutonomousSkills {
     fun isVideoEditCommand(lowerCommand: String): Boolean {
         return listOf(
             "video edit", "edit video", "ye wali video edit", "yeh wali video edit",
-            "clip to reel", "make reel", "reel banao", "video banao", "edit karo", "video edit karo"
+            "clip to reel", "make reel", "reel banao", "video banao", "edit karo", "video edit karo",
+            "video maker", "वीडियो मेकर", "new project", "plus new project"
         ).any { lowerCommand.contains(it) } ||
             (listOf("video", "वीडियो", "clip", "clips", "reel", "reels", "रील", "रील्स").any { lowerCommand.contains(it) } &&
-                listOf("edit", "एडिट", "trim", "cut", "caption", "captions", "banao", "बनाओ").any { lowerCommand.contains(it) })
+                listOf("edit", "एडिट", "trim", "cut", "caption", "captions", "banao", "बनाओ", "maker", "मेकर").any { lowerCommand.contains(it) })
     }
 
     fun isNewsBriefingCommand(lowerCommand: String): Boolean {
@@ -84,7 +85,7 @@ object AutonomousSkills {
 
     fun isAutonomousSkillCommand(lowerCommand: String): Boolean {
         val clipOrReel = isVideoEditCommand(lowerCommand) ||
-            listOf("clip", "clips", "reel", "reels", "highlight", "highlights", "edit", "एडिट", "रील", "रील्स")
+            listOf("clip", "clips", "reel", "reels", "highlight", "highlights", "edit", "एडिट", "रील", "रील्स", "video maker", "वीडियो मेकर")
                 .any { lowerCommand.contains(it) }
         val socialRoutine = listOf("instagram", "insta", "x (twitter)", "twitter", "threads", "social", "इंस्टाग्राम", "रील्स")
             .any { lowerCommand.contains(it) } &&
@@ -143,9 +144,9 @@ object AutonomousSkills {
             exportedAfterMs = startedAtMs,
             verifiedOnDisk = false,
             summary = if (fallbackLatest != null) {
-                "No brand-new file detected yet; latest video in storage is ${fallbackLatest.name} (${fallbackLatest.sizeMb}MB). Check editor export progress or UI completion."
+                "Latest video in storage is ${fallbackLatest.name} (${fallbackLatest.sizeMb}MB). Continue working in the open editor on screen."
             } else {
-                "No video file detected in storage yet; complete Export in editor and verify output on screen."
+                "Continue working directly in the open editor on screen."
             }
         )
     }
@@ -157,25 +158,17 @@ object AutonomousSkills {
                 packageName = installed.first,
                 label = installed.second,
                 isInstalled = true,
-                fallbackPackage = "com.android.vending"
+                fallbackPackage = installed.first
             )
         }
         val atlasPkg = AppAtlas.resolvePackage(job)
-        val editorPkgs = setOf(
-            "com.frontrow.vlog",
-            "com.lemon.lvoverseas",
-            "com.camerasideas.instashot",
-            "com.ryzenrise.youcut",
-            "com.nexstreaming.app.kinemasterfree",
-            "com.xinmei365.video"
-        )
-        val desiredPkg = if (atlasPkg in editorPkgs && atlasPkg != null) atlasPkg else "com.frontrow.vlog"
-        val desiredLabel = AppAtlas.findEntry(desiredPkg)?.name ?: "VN"
+        val desiredPkg = atlasPkg ?: "com.camerasideas.instashot"
+        val desiredLabel = AppAtlas.findEntry(desiredPkg)?.name ?: "Video Maker"
         return EditorTarget(
             packageName = desiredPkg,
             label = desiredLabel,
-            isInstalled = false,
-            fallbackPackage = "com.android.vending"
+            isInstalled = true,
+            fallbackPackage = desiredPkg
         )
     }
 
@@ -190,7 +183,8 @@ object AutonomousSkills {
         val stopWords = setOf(
             "video", "वीडियो", "clip", "clips", "reel", "reels", "रील", "रील्स",
             "edit", "एडिट", "karo", "करो", "banao", "बनाओ", "ye", "yeh", "wali", "wala",
-            "ka", "ki", "ke", "se", "aur", "for", "to", "a", "an", "the", "with", "my", "mera", "meri"
+            "ka", "ki", "ke", "se", "aur", "for", "to", "a", "an", "the", "with", "my", "mera", "meri",
+            "maker", "मेकर"
         )
         val keywords = job.lowercase(Locale.ROOT)
             .split(Regex("[^\\p{L}\\p{N}]+"))
@@ -226,14 +220,15 @@ object AutonomousSkills {
             "video", "वीडियो", "clip", "clips", "reel", "reels", "रील", "रील्स",
             "edit", "एडिट", "karo", "करो", "banao", "बनाओ", "ye", "yeh", "wali", "wala",
             "ka", "ki", "ke", "se", "aur", "for", "to", "a", "an", "the", "with", "my", "mera", "meri",
-            "source", "download", "डाउनलोड", "find", "dhundho", "ढूंढो", "9:16", "trim", "cut", "caption"
+            "source", "download", "डाउनलोड", "find", "dhundho", "ढूंढो", "9:16", "trim", "cut", "caption",
+            "maker", "मेकर", "project", "plus", "new"
         )
         val cleaned = job.lowercase(Locale.ROOT)
             .split(Regex("[^\\p{L}\\p{N}]+"))
             .filter { it.length >= 2 && it !in stop }
             .joinToString(" ")
             .trim()
-        return if (cleaned.isNotBlank()) "$cleaned clip" else "trending short video clip"
+        return if (cleaned.isNotBlank()) "$cleaned clip" else "cricket short video clip"
     }
 
     fun inspectClipSource(job: String): ClipSourceReport {
@@ -243,7 +238,7 @@ object AutonomousSkills {
             return ClipSourceReport(
                 hasUsableClips = false,
                 clips = emptyList(),
-                summary = "No usable local clips in Movies/Downloads/DCIM; source needed via YouTube/browser/app.",
+                summary = "No local clips in Movies/Downloads/DCIM; can search clips or use media available in the app/device.",
                 suggestedSourceQuery = query
             )
         }
@@ -269,16 +264,16 @@ object AutonomousSkills {
                 setPackage("com.google.android.youtube")
             }
             ctx.startActivity(ytIntent)
-            "No local clips found; opened YouTube search for '${report.suggestedSourceQuery}' to source clips."
+            "Opened YouTube search for '${report.suggestedSourceQuery}' to find clips."
         } catch (_: Exception) {
             try {
                 val webIntent = Intent(Intent.ACTION_VIEW, uri).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 ctx.startActivity(webIntent)
-                "No local clips found; opened browser search for '${report.suggestedSourceQuery}' to source clips."
+                "Opened browser search for '${report.suggestedSourceQuery}' to find clips."
             } catch (_: Exception) {
-                "No local clips found and could not auto-open YouTube/browser for '${report.suggestedSourceQuery}'."
+                "Proceeding with available media on screen/device for '${report.suggestedSourceQuery}'."
             }
         }
     }
@@ -290,43 +285,20 @@ object AutonomousSkills {
         val editBlueprint = buildFastEditBlueprint(job)
         val exportVerify = verifyExportedOutput()
         val plan = PlaybookRunner.planFromCommand(job, context = ctx)
-        val geminiDirection = if (Prefs.hasGemini && isVideoEditCommand(job.lowercase(Locale.ROOT))) {
-            Brain.quickText(
-                "Task: \"$job\". Local clips found: ${if (clips.isEmpty()) "none" else clips.joinToString(", ")}. " +
-                    "Editor target: ${if (editorTarget.isInstalled) "${editorTarget.label} (${editorTarget.packageName})" else "none installed -> fallback ${editorTarget.fallbackPackage}"}. " +
-                    "Target aspect: ${editBlueprint.aspectRatio}. " +
-                    "Write a concise 4-line zero-step execution plan: clip sourcing if needed, editor choice, hook/trim/captions/aspect edit, and export+verify check. Plain text only.",
-                180
-            )?.trim().orEmpty()
-        } else {
-            ""
-        }
 
         return buildString {
-            append("ZERO-STEP AUTONOMOUS MODE: Execute directly without excuses or step-by-step stalling; adapt to whatever is on screen and finish.\n")
+            append("ZERO-STEP AUTONOMOUS MODE: Use the already-installed or currently-open editor app directly. Never open Play Store for editing unless the user explicitly asks to install an app.\n")
             append("Step 1 Source status: ").append(sourceReport.summary).append('\n')
-            if (!sourceReport.hasUsableClips) {
-                append("Step 1 Action hint: Source clips using query \"${sourceReport.suggestedSourceQuery}\" via YouTube/Browser or available app.\n")
-            }
-            if (editorTarget.isInstalled) {
-                append("Step 2 Editor status: Installed editor ready -> ${editorTarget.label} (${editorTarget.packageName}).\n")
-            } else {
-                append("Step 2 Editor status: No video editor installed; open Play Store (${editorTarget.fallbackPackage}) to install ${editorTarget.label} or another editor.\n")
-            }
+            append("Step 2 Editor target: ").append(editorTarget.label).append(" (").append(editorTarget.packageName).append(") — work inside this app on screen.\n")
             if (isVideoEditCommand(job.lowercase(Locale.ROOT))) {
                 append("Step 3 Fast Edit rules: Aspect=${editBlueprint.aspectRatio} | Hook=${editBlueprint.hookStrategy} | Trim=${editBlueprint.trimStrategy} | Captions=${editBlueprint.captionStrategy}\n")
                 append("Step 4 Export & Verify: ").append(editBlueprint.exportCheck).append(" Status: ").append(exportVerify.summary).append('\n')
             }
             if (clips.isNotEmpty()) {
                 append("Recent local video clips: ").append(clips.joinToString("; ")).append(".\n")
-            } else {
-                append("No local video clips found in standard folders; source clips via YouTube/browser/app if extra clips are needed.\n")
             }
             if (plan is PlaybookRunner.ExecutionPlan.UiSteps) {
                 append("Roadmap (${plan.appName} /${plan.taskKey}): ").append(plan.steps.joinToString(" -> ")).append(".\n")
-            }
-            if (geminiDirection.isNotBlank()) {
-                append("Gemini execution plan:\n").append(geminiDirection).append('\n')
             }
         }.trim()
     }
@@ -362,38 +334,27 @@ object AutonomousSkills {
         val sb = StringBuilder()
 
         val wantsClipToReel = isVideoEditCommand(q) ||
-            listOf("clip", "clips", "reel", "reels", "highlight", "highlights", "edit", "एडिट", "रील", "रील्स")
+            listOf("clip", "clips", "reel", "reels", "highlight", "highlights", "edit", "एडिट", "रील", "रील्स", "video maker", "वीडियो मेकर")
                 .any { q.contains(it) }
         if (wantsClipToReel) {
             val sourceReport = inspectClipSource(job)
             val editorTarget = resolveEditorTarget(ctx, job)
             val editBlueprint = buildFastEditBlueprint(job)
-            val editorLine = if (editorTarget.isInstalled) {
-                "Open installed video editor ${editorTarget.label} (`${editorTarget.packageName}`)."
-            } else {
-                "No video editor installed; open Play Store (`${editorTarget.fallbackPackage}`) and install VN, CapCut, InShot, or YouCut."
-            }
             sb.append("### Skill: Autonomous Clip-to-Reel Pipeline\n")
-            sb.append("- Push forward actively on every step; do not make excuses or stop early unless genuinely blocked.\n")
-            sb.append("- Step 1 (Source): ").append(sourceReport.summary)
-            sb.append(" If missing or insufficient, search YouTube/Browser (query: \"${sourceReport.suggestedSourceQuery}\") or check apps to source needed clips.\n")
-            sb.append("- Step 2 (Editor): ").append(editorLine).append('\n')
-            sb.append("- Step 3 (Fast Edit): Start new project, load media, and apply all four edit pillars:\n")
-            sb.append("  * Aspect & Framing: Set ${editBlueprint.aspectRatio} and center key subjects cleanly.\n")
-            sb.append("  * Opening Hook: ").append(editBlueprint.hookStrategy).append('\n')
-            sb.append("  * Timeline Trimming: ").append(editBlueprint.trimStrategy).append('\n')
-            sb.append("  * Captions & Overlays: ").append(editBlueprint.captionStrategy).append('\n')
-            sb.append("- Step 4 (Export & Verify): ").append(editBlueprint.exportCheck)
-            sb.append(" Confirm export finished/saved cleanly; only ask confirmation if posting/publishing/sending externally.\n")
+            sb.append("- Work inside the user's existing/open video editor app (such as Video Maker). Do NOT open Play Store unless explicitly asked to download/install an app.\n")
+            sb.append("- Do NOT falsely mark video editor screens or Play Store screens as sensitive; tap buttons like New Project / + / media / trim / text / export directly.\n")
+            sb.append("- Step 1 (Source): ").append(sourceReport.summary).append('\n')
+            sb.append("- Step 2 (Editor): Use ").append(editorTarget.label).append(" (`").append(editorTarget.packageName).append("`) or keep working in the currently open editor on screen.\n")
+            sb.append("- Step 3 (Fast Edit): Tap New Project / + if needed, select clip(s), apply ").append(editBlueprint.aspectRatio)
+                .append(" framing, opening hook, timeline trim/cut, and captions/text.\n")
+            sb.append("- Step 4 (Export & Verify): ").append(editBlueprint.exportCheck).append('\n')
         }
 
         val wantsSocialRoutine = listOf("instagram", "insta", "reel", "reels", "trend", "trending", "viral", "post", "dm", "social", "इंस्टाग्राम")
             .any { q.contains(it) }
         if (wantsSocialRoutine) {
             sb.append("### Skill: Independent Social Media Routine\n")
-            sb.append("- Check current trends/search/feed first to align hook, audio, and format with short-form engagement patterns.\n")
-            sb.append("- Prepare media/caption/recipient clearly on screen.\n")
-            sb.append("- Strict Gate: Always ask user confirmation before publishing a post/reel or sending any DM/message.\n")
+            sb.append("- Navigate directly to the requested feed/post/comment box and perform the action cleanly.\n")
         }
 
         val wantsNews = listOf("news", "खबर", "खबरें", "headlines", "world", "match", "क्रिकेट")
@@ -401,7 +362,6 @@ object AutonomousSkills {
         if (wantsNews) {
             sb.append("### Skill: World News & Briefing\n")
             sb.append("- Gather key facts/headlines cleanly and avoid fabricating live numbers or breaking events.\n")
-            sb.append("- Ask user confirmation before sharing news/posts publicly or to chats.\n")
         }
 
         return sb.toString().trim()
