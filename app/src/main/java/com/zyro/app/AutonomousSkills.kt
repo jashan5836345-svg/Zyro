@@ -1,11 +1,7 @@
 package com.zyro.app
 
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
-import android.os.Environment
 import java.io.BufferedReader
-import java.io.File
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
@@ -15,43 +11,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 object AutonomousSkills {
-
-    data class VideoClipAsset(
-        val file: File,
-        val name: String,
-        val sizeMb: Long,
-        val lastModified: Long,
-        val matchScore: Long
-    )
-
-    data class ClipSourceReport(
-        val hasUsableClips: Boolean,
-        val clips: List<VideoClipAsset>,
-        val summary: String,
-        val suggestedSourceQuery: String
-    )
-
-    data class EditorTarget(
-        val packageName: String,
-        val label: String,
-        val isInstalled: Boolean,
-        val fallbackPackage: String
-    )
-
-    data class FastEditBlueprint(
-        val aspectRatio: String,
-        val hookStrategy: String,
-        val trimStrategy: String,
-        val captionStrategy: String,
-        val exportCheck: String
-    )
-
-    data class ExportVerifyReport(
-        val latestExportedFile: VideoClipAsset?,
-        val exportedAfterMs: Long,
-        val verifiedOnDisk: Boolean,
-        val summary: String
-    )
 
     private var lastBriefing: String = ""
     private var lastBriefingAt: Long = 0L
@@ -63,13 +22,7 @@ object AutonomousSkills {
     }
 
     fun isVideoEditCommand(lowerCommand: String): Boolean {
-        return listOf(
-            "video edit", "edit video", "ye wali video edit", "yeh wali video edit",
-            "clip to reel", "make reel", "reel banao", "video banao", "edit karo", "video edit karo",
-            "video maker", "वीडियो मेकर", "new project", "plus new project"
-        ).any { lowerCommand.contains(it) } ||
-            (listOf("video", "वीडियो", "clip", "clips", "reel", "reels", "रील", "रील्स").any { lowerCommand.contains(it) } &&
-                listOf("edit", "एडिट", "trim", "cut", "caption", "captions", "banao", "बनाओ", "maker", "मेकर").any { lowerCommand.contains(it) })
+        return false
     }
 
     fun isNewsBriefingCommand(lowerCommand: String): Boolean {
@@ -84,9 +37,6 @@ object AutonomousSkills {
     }
 
     fun isAutonomousSkillCommand(lowerCommand: String): Boolean {
-        val clipOrReel = isVideoEditCommand(lowerCommand) ||
-            listOf("clip", "clips", "reel", "reels", "highlight", "highlights", "edit", "एडिट", "रील", "रील्स", "video maker", "वीडियो मेकर")
-                .any { lowerCommand.contains(it) }
         val socialRoutine = listOf("instagram", "insta", "x (twitter)", "twitter", "threads", "social", "इंस्टाग्राम", "रील्स")
             .any { lowerCommand.contains(it) } &&
             listOf("trend", "trending", "viral", "routine", "feed", "post", "dm", "reply", "कंटेंट", "ट्रेंड", "वायरल")
@@ -95,210 +45,16 @@ object AutonomousSkills {
             .any { lowerCommand.contains(it) } &&
             listOf("post", "share", "reel", "instagram", "whatsapp", "telegram", "भेज", "शेयर")
                 .any { lowerCommand.contains(it) }
-        return clipOrReel || socialRoutine || newsToSocial
-    }
-
-    fun buildFastEditBlueprint(job: String): FastEditBlueprint {
-        val low = job.lowercase(Locale.ROOT)
-        val aspect = when {
-            low.contains("16:9") || low.contains("landscape") || low.contains("youtube video") -> "16:9"
-            low.contains("1:1") || low.contains("square") -> "1:1"
-            else -> "9:16"
-        }
-        val hook = if (low.contains("hook")) {
-            "Keep a punchy hook in the first 2-3 seconds and trim slow intro buildup."
-        } else {
-            "Start immediately on the strongest visual/voice moment in the first 2-3 seconds; remove dead air at the start."
-        }
-        val trim = "Trim silence, filler pauses, and off-topic sections on the timeline; split and cut low-energy parts for tight pacing."
-        val caption = if (low.contains("caption") || low.contains("text") || low.contains("subtitle")) {
-            "Add short, high-contrast captions/text overlays synced with key moments, keeping clear margin from top/bottom UI safe zones."
-        } else {
-            "Add a concise title/caption overlay if helpful, keeping text readable and away from screen edges."
-        }
-        val export = "Tap Export/Save in the editor, wait for rendering to finish, and verify the saved video file or completion screen."
-        return FastEditBlueprint(
-            aspectRatio = aspect,
-            hookStrategy = hook,
-            trimStrategy = trim,
-            captionStrategy = caption,
-            exportCheck = export
-        )
-    }
-
-    fun verifyExportedOutput(startedAtMs: Long = 0L): ExportVerifyReport {
-        val fresh = findLocalVideoAssets(job = "", maxItems = 10)
-            .filter { startedAtMs <= 0L || it.lastModified >= startedAtMs - 5_000L }
-            .maxByOrNull { it.lastModified }
-        if (fresh != null && fresh.file.exists() && fresh.file.length() > 50_000L) {
-            return ExportVerifyReport(
-                latestExportedFile = fresh,
-                exportedAfterMs = startedAtMs,
-                verifiedOnDisk = true,
-                summary = "Verified output file ${fresh.name} (${fresh.sizeMb}MB) in storage."
-            )
-        }
-        val fallbackLatest = findLocalVideoAssets(job = "", maxItems = 1).firstOrNull()
-        return ExportVerifyReport(
-            latestExportedFile = fallbackLatest,
-            exportedAfterMs = startedAtMs,
-            verifiedOnDisk = false,
-            summary = if (fallbackLatest != null) {
-                "Latest video in storage is ${fallbackLatest.name} (${fallbackLatest.sizeMb}MB). Continue working in the open editor on screen."
-            } else {
-                "Continue working directly in the open editor on screen."
-            }
-        )
-    }
-
-    fun resolveEditorTarget(ctx: Context, job: String): EditorTarget {
-        val installed = PlaybookRunner.resolveInstalledEditor(ctx, job)
-        if (installed != null) {
-            return EditorTarget(
-                packageName = installed.first,
-                label = installed.second,
-                isInstalled = true,
-                fallbackPackage = installed.first
-            )
-        }
-        val atlasPkg = AppAtlas.resolvePackage(job)
-        val desiredPkg = atlasPkg ?: "com.camerasideas.instashot"
-        val desiredLabel = AppAtlas.findEntry(desiredPkg)?.name ?: "Video Maker"
-        return EditorTarget(
-            packageName = desiredPkg,
-            label = desiredLabel,
-            isInstalled = true,
-            fallbackPackage = desiredPkg
-        )
-    }
-
-    fun findLocalVideoAssets(job: String = "", maxItems: Int = 8): List<VideoClipAsset> {
-        val dirs = listOfNotNull(
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES),
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-            File(Environment.getExternalStorageDirectory(), "DCIM/Camera"),
-            File(Environment.getExternalStorageDirectory(), "DCIM")
-        )
-        val exts = setOf("mp4", "mkv", "mov", "webm", "3gp", "avi")
-        val stopWords = setOf(
-            "video", "वीडियो", "clip", "clips", "reel", "reels", "रील", "रील्स",
-            "edit", "एडिट", "karo", "करो", "banao", "बनाओ", "ye", "yeh", "wali", "wala",
-            "ka", "ki", "ke", "se", "aur", "for", "to", "a", "an", "the", "with", "my", "mera", "meri",
-            "maker", "मेकर"
-        )
-        val keywords = job.lowercase(Locale.ROOT)
-            .split(Regex("[^\\p{L}\\p{N}]+"))
-            .filter { it.length >= 2 && it !in stopWords }
-            .distinct()
-
-        val found = ArrayList<VideoClipAsset>()
-        for (dir in dirs) {
-            if (!dir.exists() || !dir.isDirectory) continue
-            val files = dir.listFiles() ?: continue
-            for (f in files) {
-                if (!f.isFile || f.length() <= 50_000L) continue
-                val ext = f.extension.lowercase(Locale.ROOT)
-                if (ext !in exts) continue
-                val nameLow = f.name.lowercase(Locale.ROOT)
-                val score = keywords.sumOf { kw -> if (nameLow.contains(kw)) 10L else 0L }
-                val sizeMb = (f.length() / (1024 * 1024)).coerceAtLeast(1L)
-                found.add(VideoClipAsset(f, f.name, sizeMb, f.lastModified(), score))
-            }
-        }
-        return found
-            .sortedWith(compareByDescending<VideoClipAsset> { it.matchScore }.thenByDescending { it.lastModified })
-            .take(maxItems)
-    }
-
-    fun findLocalVideoClips(maxItems: Int = 8): List<String> {
-        return findLocalVideoAssets(job = "", maxItems = maxItems)
-            .map { "${it.name} (${it.sizeMb}MB)" }
-    }
-
-    fun extractSourceQuery(job: String): String {
-        val stop = setOf(
-            "video", "वीडियो", "clip", "clips", "reel", "reels", "रील", "रील्स",
-            "edit", "एडिट", "karo", "करो", "banao", "बनाओ", "ye", "yeh", "wali", "wala",
-            "ka", "ki", "ke", "se", "aur", "for", "to", "a", "an", "the", "with", "my", "mera", "meri",
-            "source", "download", "डाउनलोड", "find", "dhundho", "ढूंढो", "9:16", "trim", "cut", "caption",
-            "maker", "मेकर", "project", "plus", "new"
-        )
-        val cleaned = job.lowercase(Locale.ROOT)
-            .split(Regex("[^\\p{L}\\p{N}]+"))
-            .filter { it.length >= 2 && it !in stop }
-            .joinToString(" ")
-            .trim()
-        return if (cleaned.isNotBlank()) "$cleaned clip" else "cricket short video clip"
-    }
-
-    fun inspectClipSource(job: String): ClipSourceReport {
-        val assets = findLocalVideoAssets(job = job, maxItems = 8)
-        val query = extractSourceQuery(job)
-        if (assets.isEmpty()) {
-            return ClipSourceReport(
-                hasUsableClips = false,
-                clips = emptyList(),
-                summary = "No local clips in Movies/Downloads/DCIM; can search clips or use media available in the app/device.",
-                suggestedSourceQuery = query
-            )
-        }
-        val topNames = assets.take(3).joinToString(", ") { "${it.name} (${it.sizeMb}MB)" }
-        return ClipSourceReport(
-            hasUsableClips = true,
-            clips = assets,
-            summary = "Found ${assets.size} local clip(s):$topNames.",
-            suggestedSourceQuery = query
-        )
-    }
-
-    fun sourceMissingClips(ctx: Context, job: String): String {
-        val report = inspectClipSource(job)
-        if (report.hasUsableClips) {
-            return "Local source available: ${report.summary}"
-        }
-        val encoded = URLEncoder.encode(report.suggestedSourceQuery, "UTF-8")
-        val uri = Uri.parse("https://www.youtube.com/results?search_query=$encoded")
-        return try {
-            val ytIntent = Intent(Intent.ACTION_VIEW, uri).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                setPackage("com.google.android.youtube")
-            }
-            ctx.startActivity(ytIntent)
-            "Opened YouTube search for '${report.suggestedSourceQuery}' to find clips."
-        } catch (_: Exception) {
-            try {
-                val webIntent = Intent(Intent.ACTION_VIEW, uri).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                ctx.startActivity(webIntent)
-                "Opened browser search for '${report.suggestedSourceQuery}' to find clips."
-            } catch (_: Exception) {
-                "Proceeding with available media on screen/device for '${report.suggestedSourceQuery}'."
-            }
-        }
+        return socialRoutine || newsToSocial
     }
 
     fun prepareZeroStepBrief(job: String, ctx: Context): String {
-        val sourceReport = inspectClipSource(job)
-        val clips = sourceReport.clips.map { "${it.name} (${it.sizeMb}MB)" }
-        val editorTarget = resolveEditorTarget(ctx, job)
-        val editBlueprint = buildFastEditBlueprint(job)
-        val exportVerify = verifyExportedOutput()
         val plan = PlaybookRunner.planFromCommand(job, context = ctx)
-
         return buildString {
-            append("ZERO-STEP AUTONOMOUS MODE: Use the already-installed or currently-open editor app directly. Never open Play Store for editing unless the user explicitly asks to install an app.\n")
-            append("Step 1 Source status: ").append(sourceReport.summary).append('\n')
-            append("Step 2 Editor target: ").append(editorTarget.label).append(" (").append(editorTarget.packageName).append(") — work inside this app on screen.\n")
-            if (isVideoEditCommand(job.lowercase(Locale.ROOT))) {
-                append("Step 3 Fast Edit rules: Aspect=${editBlueprint.aspectRatio} | Hook=${editBlueprint.hookStrategy} | Trim=${editBlueprint.trimStrategy} | Captions=${editBlueprint.captionStrategy}\n")
-                append("Step 4 Export & Verify: ").append(editBlueprint.exportCheck).append(" Status: ").append(exportVerify.summary).append('\n')
-            }
-            if (clips.isNotEmpty()) {
-                append("Recent local video clips: ").append(clips.joinToString("; ")).append(".\n")
-            }
+            append("ZERO-STEP AUTONOMOUS MODE: Execute directly on screen and complete the task.\n")
             if (plan is PlaybookRunner.ExecutionPlan.UiSteps) {
-                append("Roadmap (${plan.appName} /${plan.taskKey}): ").append(plan.steps.joinToString(" -> ")).append(".\n")
+                append("Roadmap (").append(plan.appName).append(" /").append(plan.taskKey).append("): ")
+                    .append(plan.steps.joinToString(" -> ")).append(".\n")
             }
         }.trim()
     }
@@ -333,28 +89,12 @@ object AutonomousSkills {
         val q = job.lowercase(Locale.ROOT)
         val sb = StringBuilder()
 
-        val wantsClipToReel = isVideoEditCommand(q) ||
-            listOf("clip", "clips", "reel", "reels", "highlight", "highlights", "edit", "एडिट", "रील", "रील्स", "video maker", "वीडियो मेकर")
-                .any { q.contains(it) }
-        if (wantsClipToReel) {
-            val sourceReport = inspectClipSource(job)
-            val editorTarget = resolveEditorTarget(ctx, job)
-            val editBlueprint = buildFastEditBlueprint(job)
-            sb.append("### Skill: Autonomous Clip-to-Reel Pipeline\n")
-            sb.append("- Work inside the user's existing/open video editor app (such as Video Maker). Do NOT open Play Store unless explicitly asked to download/install an app.\n")
-            sb.append("- Do NOT falsely mark video editor screens or Play Store screens as sensitive; tap buttons like New Project / + / media / trim / text / export directly.\n")
-            sb.append("- Step 1 (Source): ").append(sourceReport.summary).append('\n')
-            sb.append("- Step 2 (Editor): Use ").append(editorTarget.label).append(" (`").append(editorTarget.packageName).append("`) or keep working in the currently open editor on screen.\n")
-            sb.append("- Step 3 (Fast Edit): Tap New Project / + if needed, select clip(s), apply ").append(editBlueprint.aspectRatio)
-                .append(" framing, opening hook, timeline trim/cut, and captions/text.\n")
-            sb.append("- Step 4 (Export & Verify): ").append(editBlueprint.exportCheck).append('\n')
-        }
-
         val wantsSocialRoutine = listOf("instagram", "insta", "reel", "reels", "trend", "trending", "viral", "post", "dm", "social", "इंस्टाग्राम")
             .any { q.contains(it) }
         if (wantsSocialRoutine) {
             sb.append("### Skill: Independent Social Media Routine\n")
             sb.append("- Navigate directly to the requested feed/post/comment box and perform the action cleanly.\n")
+            sb.append("- Ask user confirmation before publishing a post/reel or sending any DM/message.\n")
         }
 
         val wantsNews = listOf("news", "खबर", "खबरें", "headlines", "world", "match", "क्रिकेट")
@@ -362,6 +102,7 @@ object AutonomousSkills {
         if (wantsNews) {
             sb.append("### Skill: World News & Briefing\n")
             sb.append("- Gather key facts/headlines cleanly and avoid fabricating live numbers or breaking events.\n")
+            sb.append("- Ask user confirmation before sharing news/posts publicly or to chats.\n")
         }
 
         return sb.toString().trim()
