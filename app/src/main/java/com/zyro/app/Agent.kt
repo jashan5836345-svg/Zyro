@@ -1,11 +1,24 @@
 package com.zyro.app
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Rect
-import android.os.Build
+import android.net.Uri
+import android.os.Bundle
+import android.os.PowerManager
 import android.view.accessibility.AccessibilityNodeInfo
-import org.json.JSONObject
+import android.view.accessibility.AccessibilityWindowInfo
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
 import java.util.Locale
+import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * Phone agent: "Zyro, Zomato par 2 biryani order karo".
@@ -19,16 +32,26 @@ object Agent {
 
     @Volatile var running = false
         private set
-    @Volatile private var visionAsked = 0L
     @Volatile private var cancelled = false
     val wasCancelled: Boolean get() = cancelled
-    /** The last thing the agent said: Mission uses it as the result of a step. */
     @Volatile var lastSay = ""
-    @Volatile private var awaiting: String? = null // question waiting for yes/no
+    @Volatile private var awaiting: String? = null
     @Volatile private var answer: Boolean? = null
     @Volatile private var userReply: String? = null
+    @Volatile private var task = ""
+    @Volatile private var planText = ""
+    @Volatile private var progress = ""
 
-    private class El(val id: Int, val node: AccessibilityNodeInfo, val label: String, val r: Rect, val clickable: Boolean, val editable: Boolean)
+    private val actionHistory = ArrayDeque<String>()
+
+    private class El(
+        val id: Int,
+        val node: AccessibilityNodeInfo,
+        val label: String,
+        val r: Rect,
+        val clickable: Boolean,
+        val editable: Boolean
+    )
 
     internal val BLOCKED_PKGS = listOf(
         "com.google.android.apps.nbu.paisa.user", "com.phonepe.app", "net.one97.paytm", "in.org.npci.upiapp",
@@ -47,9 +70,11 @@ object Agent {
         appCtx = ctx.applicationContext
     }
 
-    private fun low(x: String) = x.lowercase(Locale.ROOT)
+    fun warmUp(ctx: Context? = null) {
+        if (ctx != null) appCtx = ctx.applicationContext
+    }
 
-    // ------------------------------------------------------------------ voice entry
+    private fun low(x: String) = x.lowercase(Locale.ROOT)
 
     private val APPS = listOf(
         "zomato", "swiggy", "blinkit", "zepto", "instamart", "amazon", "flipkart", "myntra", "meesho", "uber", "ola", "rapido",
@@ -57,10 +82,10 @@ object Agent {
         "जोमैटो", "ज़ोमैटो", "स्विगी", "ब्लिंकिट", "ज़ेप्टो", "अमेज़न", "अमेजन", "फ्लिपकार्ट", "मिंत्रा", "उबर", "ओला", "रैपिडो"
     )
     private val ACTS = listOf(
-        "order", "book", "buy", "search", "download", "install", "ऑर्डर", "बुक", "खरीद", "मंगा", "मँगा", "मंगवा", "ढूंढ", "खोज",
-        "mangwa", "manga", "kharid", "dhundh", "khoj", "add to cart", "cart"
+        "order", "book", "buy", "search", "download", "install", "comment", "ऑर्डर", "बुक", "खरीद", "मंगा", "मँगा", "मंगवा", "ढूंढ", "खोज",
+        "mangwa", "manga", "kharid", "dhundh", "khoj", "add to cart", "cart", "कमेंट"
     )
-    private val ACTS2 = listOf("chalu", "चालू", "chala", "चला", "laga", "लगा", "play", "login", "log in", "लॉगिन", "dekh", "देख", "match", "मैच", "sign in")
+    private val ACTS2 = listOf("chalu", "चालू", "chala", "चला", "laga", "लगा", "play", "login", "log in", "लॉगिन", "dekh", "देख", "match", "मैच", "sign in", "comment", "कमेंट")
     private val TRIGGERS = listOf(
         "agent", "एजेंट", "autopilot", "ऑटोपायलट", "khud kar", "खुद कर", "apne aap kar", "अपने आप कर", "mere liye kar", "मेरे लिए कर"
     )
@@ -71,7 +96,9 @@ object Agent {
         if (running && (rl.contains("agent status") || rl.contains("kya kar rahe") || rl.contains("क्या कर रहे"))) {
             return "मैं अभी आपका काम कर रहा हूँ: $task"
         }
-        if (listOf("zyro check", "health check", "ज़ीरो चेक", "जीरो चेक", "सब चेक", "sab check", "self check", "diagnos").any { rl.contains(it) }) return Health.run(ctx, hands)
+        if (listOf("zyro check", "health check", "ज़ीरो चेक", "जीरो चेक", "सब चेक", "sab check", "self check", "diagnos").any { rl.contains(it) }) {
+            return Health.run(ctx, hands)
+        }
         if (listOf("vision", "विज़न", "विजन").any { rl.contains(it) }) {
             if (listOf("band", "बंद", "off", "stop").any { rl.contains(it) }) return Vision.stop(ctx)
             if (listOf("chalu", "चालू", "on", "start", "shuru", "शुरू").any { rl.contains(it) }) return Vision.ask(ctx)
@@ -79,18 +106,21 @@ object Agent {
         val tn = Local.strip(rl)
         val explicit = TRIGGERS.any { tn.contains(Local.strip(it)) }
         val smart = !explicit && APPS.any { tn.contains(Local.strip(it)) } && ACTS.any { tn.contains(Local.strip(it)) } &&
-            (rl.contains(" par ") || rl.contains(" पर ") || rl.contains(" me ") || rl.contains(" में ") || rl.contains(" on ") || rl.contains(" se ") || rl.contains(" से "))
+            (rl.contains(" par ") || rl.contains(" पर ") || rl.contains(" me ") || rl.contains(" में ") || rl.contains(" on ") || rl.contains(" se ") || rl.contains(" से ") || rl.contains("reel") || rl.contains("रील"))
         val heavy = !explicit && !smart && APPS.any { tn.contains(Local.strip(it)) } && ACTS2.any { tn.contains(Local.strip(it)) } &&
             (tn.contains(Local.strip("login")) || tn.contains(Local.strip("लॉगिन")) || tn.contains(Local.strip("karke")) || tn.contains(Local.strip("करके")) || raw.trim().split(Regex("\\s+")).size >= 6)
-        val connectors = listOf("phir", "फिर", "uske baad", "उसके बाद", "then", "jakar", "जाकर", "jaakar", "karke", "करके")
-        val multi = !explicit && !smart && raw.trim().split(Regex("\\s+")).size >= 9 &&
+        val connectors = listOf("phir", "फिर", "uske baad", "उसके बाद", "then", "jakar", "जाकर", "jaakar", "karke", "करके", "aur ", " और ")
+        val multi = !explicit && !smart && raw.trim().split(Regex("\\s+")).size >= 7 &&
             connectors.any { tn.contains(Local.strip(it)) } &&
-            listOf("open", "kholo", "खोल", "baat", "बात", "upload", "bhej", "भेज", "search", "ढूंढ", "download", "लिख", "likh").any { tn.contains(Local.strip(it)) }
+            listOf("open", "kholo", "खोल", "baat", "बात", "upload", "bhej", "भेज", "search", "ढूंढ", "download", "लिख", "likh", "comment", "कमेंट").any { tn.contains(Local.strip(it)) }
         if (!explicit && !smart && !multi && !heavy) return null
         if (running) {
             cancel()
             var w = 0
-            while (running && w < 30) { Thread.sleep(100); w++ }
+            while (running && w < 30) {
+                Thread.sleep(100)
+                w++
+            }
             if (running) return "मैं पहले से एक काम कर रहा हूँ। उसे रोकना हो तो बोलो रुको।"
         }
         var job = raw.trim()
@@ -143,10 +173,6 @@ object Agent {
         userReply = ""
     }
 
-    // ------------------------------------------------------------------ the loop
-
-    @Volatile private var task = ""
-
     fun start(ctx: Context, hands: Hands, job: String): String {
         if (!Prefs.hasGemini) return "एजेंट के लिए Gemini key चाहिए। सेटिंग में डालो।"
         if (hands.service == null) return "एजेंट के लिए Accessibility में Zyro चालू करो।"
@@ -158,7 +184,17 @@ object Agent {
         userReply = null
         task = job
         keepAwake(true)
-        Thread { try { loop(ctx, hands, job) } catch (e: Exception) { say("काम के बीच में दिक्कत आ गई: ${e.message}") } finally { running = false; awaiting = null; keepAwake(false) } }.start()
+        Thread {
+            try {
+                loop(ctx, hands, job)
+            } catch (e: Exception) {
+                say("काम के बीच में दिक्कत आ गई: ${e.message}")
+            } finally {
+                running = false
+                awaiting = null
+                keepAwake(false)
+            }
+        }.start()
         return "ठीक है, शुरू करता हूँ। बीच में रोकना हो तो बोलो रुको।"
     }
 
@@ -168,15 +204,40 @@ object Agent {
         Assistant.get(c).announce(text)
     }
 
+    private fun rememberHabit(ctx: Context, entry: String) {
+        try {
+            val sp = ctx.getSharedPreferences("zyro_jarvis_mem", Context.MODE_PRIVATE)
+            val prev = sp.getString("habits", "") ?: ""
+            val lines = (prev.split("\n").filter { it.isNotBlank() } + entry).takeLast(12)
+            sp.edit().putString("habits", lines.joinToString("\n")).apply()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun getHabits(ctx: Context): String {
+        return try {
+            ctx.getSharedPreferences("zyro_jarvis_mem", Context.MODE_PRIVATE)
+                .getString("habits", "")?.takeIf { it.isNotBlank() } ?: "none"
+        } catch (_: Exception) {
+            "none"
+        }
+    }
+
+    private fun recordHistory(item: String) {
+        if (actionHistory.size >= 8) actionHistory.removeFirst()
+        actionHistory.addLast(item)
+    }
+
     private fun observe(hands: Hands): Triple<String, List<El>, String>? {
         val svc = hands.service ?: return null
         var root = svc.rootInActiveWindow
         if (root == null) {
             try {
-                root = svc.windows.filter { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION }
+                root = svc.windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
                     .sortedByDescending { if (it.isActive) 2 else if (it.isFocused) 1 else 0 }
                     .firstNotNullOfOrNull { it.root }
-            } catch (e: Exception) {}
+            } catch (_: Exception) {
+            }
         }
         if (root == null) return null
         val pkg = root.packageName?.toString() ?: ""
@@ -191,11 +252,14 @@ object Agent {
                         if (ac.id == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) canDown = true
                         if (ac.id == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD) canUp = true
                     }
-                } catch (e: Exception) {}
+                } catch (_: Exception) {
+                }
             }
             if (list.size >= 130) return
-            val label = if (n.isPassword) "(password field)" else listOfNotNull(n.text?.toString()?.take(50), n.contentDescription?.toString()?.take(50))
-                .filter { it.isNotBlank() }.joinToString(" | ")
+            val label = if (n.isPassword) "(password field)" else listOfNotNull(
+                n.text?.toString()?.take(50),
+                n.contentDescription?.toString()?.take(50)
+            ).filter { it.isNotBlank() }.joinToString(" | ")
             val interesting = label.isNotEmpty() || n.isClickable || n.isEditable
             if (interesting && n.isVisibleToUser) {
                 val r = Rect()
@@ -215,7 +279,10 @@ object Agent {
                 var c = 0
                 for (e in raw) {
                     if (picked.size >= 55 || c >= max) break
-                    if (e.id !in picked && pred(e)) { picked.add(e.id); c++ }
+                    if (e.id !in picked && pred(e)) {
+                        picked.add(e.id)
+                        c++
+                    }
                 }
             }
             take(10) { it.editable }
@@ -223,7 +290,9 @@ object Agent {
             take(8) { it.clickable && it.label.isEmpty() }
             take(55) { true }
             list.clear()
-            raw.filter { it.id in picked }.forEachIndexed { i, e -> list.add(El(i + 1, e.node, e.label, e.r, e.clickable, e.editable)) }
+            raw.filter { it.id in picked }.forEachIndexed { i, e ->
+                list.add(El(i + 1, e.node, e.label, e.r, e.clickable, e.editable))
+            }
         }
         val sb = StringBuilder()
         for (e in list) {
@@ -235,8 +304,10 @@ object Agent {
             if (f.isNotEmpty()) sb.append(" [").append(f.joinToString(",")).append("]")
             sb.append('\n')
         }
-        if (canDown || canUp) sb.append("(scrolling: more content below = ").append(if (canDown) "yes" else "no")
-            .append(", more above = ").append(if (canUp) "yes" else "no").append(")\n")
+        if (canDown || canUp) {
+            sb.append("(scrolling: more content below = ").append(if (canDown) "yes" else "no")
+                .append(", more above = ").append(if (canUp) "yes" else "no").append(")\n")
+        }
         return Triple(pkg, list, sb.toString())
     }
 
@@ -273,11 +344,7 @@ object Agent {
     private val REFLEX_ALWAYS = setOf("while using the app", "only this time", "no thanks", "no, thanks", "skip ad", "skip ads", "got it", "dismiss", "not now", "maybe later", "अभी नहीं")
     private val REFLEX_SOFT = setOf("skip", "later", "close", "बाद में", "छोड़ें")
 
-    @Volatile private var planText = ""
-    @Volatile private var progress = ""
-    private var planThread: Thread? = null
-
-    private var wl: android.os.PowerManager.WakeLock? = null
+    private var wl: PowerManager.WakeLock? = null
 
     private fun keepAwake(on: Boolean) {
         val c = appCtx ?: return
@@ -285,13 +352,14 @@ object Agent {
             wl?.let { if (it.isHeld) it.release() }
             wl = null
             if (on) {
-                val pm = c.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+                val pm = c.getSystemService(Context.POWER_SERVICE) as PowerManager
                 @Suppress("DEPRECATION")
-                val w = pm.newWakeLock(android.os.PowerManager.SCREEN_BRIGHT_WAKE_LOCK or android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP, "zyro:agent")
+                val w = pm.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP, "zyro:agent")
                 w.acquire(16 * 60_000L)
                 wl = w
             }
-        } catch (e: Exception) {}
+        } catch (_: Exception) {
+        }
     }
 
     private val DEEP_APPS = listOf("youtube", "maps", "spotify", "amazon", "flipkart", "google", "यूट्यूब", "मैप", "स्पोटिफाई", "अमेज़न", "अमेजन", "फ्लिपकार्ट", "गूगल", "play store", "playstore", "प्ले स्टोर", "netflix", "नेटफ्लिक्स", "reddit", "रेडिट", "pinterest", "पिंटरेस्ट")
@@ -358,23 +426,69 @@ object Agent {
         return null
     }
 
+    private fun tapEl(hands: Hands, el: El) {
+        if (el.clickable && el.node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return
+        hands.tap(el.r.centerX(), el.r.centerY())
+    }
+
+    private fun typeIntoEl(hands: Hands, el: El, text: String) {
+        try {
+            if (!el.node.isFocused) {
+                el.node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                hands.tap(el.r.centerX(), el.r.centerY())
+                Thread.sleep(140)
+            }
+            val args = Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+            }
+            if (el.node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return
+            val cm = appCtx?.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            cm?.setPrimaryClip(ClipData.newPlainText("zyro_input", text))
+            if (el.node.performAction(AccessibilityNodeInfo.ACTION_PASTE)) return
+        } catch (_: Exception) {
+        }
+        hands.tap(el.r.centerX(), el.r.centerY())
+    }
+
+    private fun scrollDir(hands: Hands, dir: String) {
+        when (dir) {
+            "up" -> hands.press("scroll_up")
+            "left" -> hands.press("swipe_left")
+            "right" -> hands.press("swipe_right")
+            else -> hands.press("scroll_down")
+        }
+    }
+
     private fun ytFastDownload(ctx: Context, hands: Hands, q: String, latest: Boolean, low144: Boolean): String? {
-        fun fl(m: String) { try { Assistant.get(ctx).note("⚙ fast download: $m") } catch (ex: Exception) { } }
-        val e = java.net.URLEncoder.encode(q, "UTF-8")
+        fun fl(m: String) {
+            try {
+                Assistant.get(ctx).note("⚙ fast download: $m")
+            } catch (_: Exception) {
+            }
+        }
+        val e = URLEncoder.encode(q, "UTF-8")
         val sp = if (latest) "&sp=CAISAhAB" else "&sp=EgIQAQ%253D%253D"
         try {
-            val i = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://www.youtube.com/results?search_query=$e$sp"))
-            i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            val i = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=$e$sp"))
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             i.setPackage("com.google.android.youtube")
             ctx.startActivity(i)
-        } catch (ex: Exception) { fl("could not open the search link"); return null }
+        } catch (_: Exception) {
+            fl("could not open the search link")
+            return null
+        }
         val dm = ctx.resources.displayMetrics
         fun moreBtns(els: List<El>) = els.filter {
             val l = low(it.label)
             (l.contains("more options") || l.contains("action menu") || l == "more") && it.r.top > dm.heightPixels * 0.2 && it.r.centerX() > dm.widthPixels * 0.75
         }.sortedBy { it.r.top }
         var dl: El? = null
-        val dlPick = { els: List<El> -> els.firstOrNull { val l = low(it.label); l.contains("download") && !l.contains("downloads") && !l.contains("downloaded") } }
+        val dlPick = { els: List<El> ->
+            els.firstOrNull {
+                val l = low(it.label)
+                l.contains("download") && !l.contains("downloads") && !l.contains("downloaded")
+            }
+        }
         for (idx in 0..3) {
             val more = waitEl(hands, if (idx == 0) 10_000 else 3000) { els -> moreBtns(els).getOrNull(idx) } ?: break
             Thread.sleep(600)
@@ -386,12 +500,22 @@ object Agent {
             }
             if (dl != null) break
             val o = observe(hands)
-            val sheet = o?.second?.any { val l = low(it.label); l.contains("share") || l.contains("report") || l.contains("save to") || l.contains("play next") } == true
+            val sheet = o?.second?.any {
+                val l = low(it.label)
+                l.contains("share") || l.contains("report") || l.contains("save to") || l.contains("play next")
+            } == true
             fl("video ${idx + 1}: its menu has no 'Download video'" + (if (sheet) " (live or not allowed); trying the next video" else ""))
-            if (sheet) { hands.press("back"); Thread.sleep(500) }
+            if (sheet) {
+                hands.press("back")
+                Thread.sleep(500)
+            }
         }
         if (dl == null) {
-            val seen = try { (observe(hands)?.second ?: emptyList()).map { it.label.trim().take(20) }.filter { it.isNotEmpty() }.distinct().take(14).joinToString(" | ") } catch (ex: Exception) { "" }
+            val seen = try {
+                (observe(hands)?.second ?: emptyList()).map { it.label.trim().take(20) }.filter { it.isNotEmpty() }.distinct().take(14).joinToString(" | ")
+            } catch (_: Exception) {
+                ""
+            }
             fl("step 1/2 failed. On screen: $seen")
             return null
         }
@@ -406,7 +530,10 @@ object Agent {
                 tapEl(hands, go)
             } else {
                 val c = waitEl(hands, 1500) { els -> els.firstOrNull { low(it.label).trim() == "cancel" } }
-                if (c == null) { fl("step 4 failed: dialog has no Download or Cancel button"); return null }
+                if (c == null) {
+                    fl("step 4 failed: dialog has no Download or Cancel button")
+                    return null
+                }
                 hands.tap(c.r.centerX() + (dm.widthPixels * 0.457).toInt(), c.r.centerY())
                 fl("pressed the spot right of Cancel")
             }
@@ -425,5 +552,339 @@ object Agent {
         return "डाउनलोड शुरू हो गया ($want)। YouTube में You टैब, फिर Downloads में दिखेगा।"
     }
 
-    // Baaki helper functions aur loop wahi hain jo Agent_updated.kt mein generate kiye gaye hain.
+    private fun tryReflexPopup(hands: Hands, els: List<El>): Boolean {
+        for (e in els) {
+            val l = low(e.label).trim()
+            if (l in REFLEX_ALWAYS || l in REFLEX_SOFT) {
+                tapEl(hands, e)
+                Thread.sleep(350)
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun askGeminiPlan(
+        ctx: Context,
+        job: String,
+        pkg: String,
+        screenText: String,
+        step: Int,
+        recoveryHint: String = ""
+    ): JSONObject? {
+        val key = Prefs.apiKey.trim()
+        if (key.isEmpty()) return null
+        val guidance = AppPlaybook.buildContextForCommand("$job $pkg")
+        val habits = getHabits(ctx)
+        val hist = if (actionHistory.isEmpty()) "none" else actionHistory.joinToString(" -> ")
+
+        val systemPrompt = """
+You are Jarvis, an ultra-fast, autonomous Android screen agent inside Zyro.
+Return ONLY one valid JSON object containing a short `plan` and a `steps` array of 1 to 3 consecutive actions that can execute without waiting for a screen reload.
+
+JSON format:
+{
+  "plan": "<1-line current goal>",
+  "steps": [
+    {"action":"tap","id":<int>,"reason":"<short>"},
+    {"action":"input","id":<int>,"text":"<string>","submit":<bool>,"reason":"<short>"},
+    {"action":"scroll","dir":"down"|"up"|"left"|"right","reason":"<short>"},
+    {"action":"press","key":"back"|"home"|"enter","reason":"<short>"},
+    {"action":"open_app","app":"<name>","reason":"<short>"},
+    {"action":"ask_user","question":"<hindi/hinglish question>"},
+    {"action":"wait","seconds":<1..3>,"reason":"<short>"},
+    {"action":"done","say":"<hindi/hinglish completion message>","remember":"<optional habit to save>"},
+    {"action":"fail","say":"<hindi/hinglish reason>"}
+  ]
+}
+$guidance
+""".trimIndent()
+
+        val userPrompt = """
+Task: $job
+User habits/memory: $habits
+Current package: $pkg
+Step cycle: $step
+Recent actions: $hist
+Recovery hint: ${recoveryHint.ifEmpty { "none" }}
+Screen:
+$screenText
+""".trimIndent()
+
+        val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${URLEncoder.encode(key, "UTF-8")}")
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 10_000
+            readTimeout = 18_000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+        }
+
+        val body = JSONObject().apply {
+            put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt))))
+            put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", userPrompt)))))
+            put("generationConfig", JSONObject().apply {
+                put("temperature", 0.15)
+                put("responseMimeType", "application/json")
+            })
+        }
+
+        return try {
+            OutputStreamWriter(conn.outputStream, "UTF-8").use { it.write(body.toString()) }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val raw = stream?.let { BufferedReader(InputStreamReader(it, "UTF-8")).use { br -> br.readText() } } ?: return null
+            if (code !in 200..299) return null
+            val text = JSONObject(raw)
+                .optJSONArray("candidates")
+                ?.optJSONObject(0)
+                ?.optJSONObject("content")
+                ?.optJSONArray("parts")
+                ?.optJSONObject(0)
+                ?.optString("text")
+                ?.trim()
+                ?: return null
+            val cleaned = text.removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+            val start = cleaned.indexOf('{')
+            val end = cleaned.lastIndexOf('}')
+            if (start >= 0 && end > start) JSONObject(cleaned.substring(start, end + 1)) else null
+        } catch (_: Exception) {
+            null
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun runSingleAction(ctx: Context, hands: Hands, els: List<El>, cmd: JSONObject): String? {
+        val action = low(cmd.optString("action", ""))
+        val reason = cmd.optString("reason", "")
+        when (action) {
+            "done" -> {
+                val mem = cmd.optString("remember", "").trim()
+                if (mem.isNotEmpty()) rememberHabit(ctx, mem)
+                val msg = cmd.optString("say", "काम पूरा हो गया।").ifBlank { "काम पूरा हो गया।" }
+                say(msg)
+                return "DONE"
+            }
+            "fail" -> {
+                val msg = cmd.optString("say", "यह काम पूरा नहीं हो पाया।").ifBlank { "यह काम पूरा नहीं हो पाया।" }
+                say(msg)
+                return "DONE"
+            }
+            "ask_user" -> {
+                val q = cmd.optString("question", "आगे क्या करूँ?").ifBlank { "आगे क्या करूँ?" }
+                val reply = askUser(q)
+                if (reply == null) {
+                    say("ठीक है, रोक दिया।")
+                    return "DONE"
+                }
+                recordHistory("User: $reply")
+                progress = "$progress | User replied: $reply".takeLast(400)
+                return "BREAK_BATCH"
+            }
+            "wait" -> {
+                val secs = cmd.optInt("seconds", 1).coerceIn(1, 3)
+                Thread.sleep(secs * 1000L)
+                return "OK"
+            }
+            "press" -> {
+                val key = low(cmd.optString("key", "back"))
+                hands.press(key)
+                Thread.sleep(380)
+                recordHistory("press($key)")
+                return "OK"
+            }
+            "open_app" -> {
+                val app = cmd.optString("app", "").trim()
+                if (app.isEmpty()) return null
+                if (low(app) in BLOCKED_PKGS) {
+                    say("सुरक्षा कारणों से इस ऐप पर काम नहीं कर सकता।")
+                    return "DONE"
+                }
+                hands.openApp(app)
+                Thread.sleep(850)
+                recordHistory("open($app)")
+                return "BREAK_BATCH"
+            }
+            "scroll" -> {
+                val dir = low(cmd.optString("dir", "down"))
+                scrollDir(hands, dir)
+                Thread.sleep(450)
+                recordHistory("scroll($dir)")
+                return "BREAK_BATCH"
+            }
+            "tap" -> {
+                val id = cmd.optInt("id", -1)
+                val el = els.firstOrNull { it.id == id } ?: return null
+                if (el.label.contains("(password field)", ignoreCase = true)) {
+                    say("पासवर्ड फील्ड पर मैं अपने आप टैप नहीं करूँगा।")
+                    return "DONE"
+                }
+                if (risky(el.label) || risky(reason)) {
+                    val ok = confirm("\"${el.label.ifBlank { reason }}\" पर क्लिक करूँ?")
+                    if (!ok) {
+                        say("ठीक है, रोक दिया।")
+                        return "DONE"
+                    }
+                }
+                tapEl(hands, el)
+                Thread.sleep(400)
+                recordHistory("tap(${el.label.ifBlank { "#$id" }.take(22)})")
+                return "OK"
+            }
+            "input" -> {
+                val id = cmd.optInt("id", -1)
+                val text = cmd.optString("text", "")
+                val submit = cmd.optBoolean("submit", false)
+                val el = els.firstOrNull { it.id == id } ?: return null
+                if (el.label.contains("(password field)", ignoreCase = true)) {
+                    say("पासवर्ड फील्ड में मैं टाइप नहीं करूँगा।")
+                    return "DONE"
+                }
+                if (risky(text) || risky(reason)) {
+                    val ok = confirm("क्या मैं \"$text\" लिख दूँ?")
+                    if (!ok) {
+                        say("ठीक है, रोक दिया।")
+                        return "DONE"
+                    }
+                }
+                typeIntoEl(hands, el, text)
+                if (submit) {
+                    Thread.sleep(160)
+                    hands.press("enter")
+                }
+                Thread.sleep(420)
+                recordHistory("input(\"$text\")")
+                return if (submit) "BREAK_BATCH" else "OK"
+            }
+            else -> return null
+        }
+    }
+
+    private fun runStepCycle(ctx: Context, hands: Hands, job: String, maxSteps: Int) {
+        var lastSignature = ""
+        var sameScreenCount = 0
+        var recoveryHint = ""
+
+        for (step in 1..maxSteps) {
+            if (cancelled) {
+                say("काम रोक दिया।")
+                return
+            }
+            val obs = observe(hands)
+            if (obs == null) {
+                Thread.sleep(450)
+                continue
+            }
+            val (pkg, els, screenText) = obs
+            if (pkg in BLOCKED_PKGS) {
+                say("सुरक्षा के कारण इस स्क्रीन पर एजेंट नहीं चल सकता।")
+                return
+            }
+
+            if (tryReflexPopup(hands, els)) continue
+
+            val sig = "$pkg|$screenText"
+            if (sig == lastSignature) {
+                sameScreenCount++
+            } else {
+                lastSignature = sig
+                sameScreenCount = 0
+                recoveryHint = ""
+            }
+
+            if (sameScreenCount == 2) {
+                scrollDir(hands, "down")
+                Thread.sleep(450)
+                recoveryHint = "Screen did not change after previous action; auto-scrolled down."
+                continue
+            } else if (sameScreenCount == 4) {
+                hands.press("back")
+                Thread.sleep(450)
+                recoveryHint = "Still stuck on same screen; pressed Back."
+                continue
+            } else if (sameScreenCount >= 6) {
+                val okRetry = confirm("यह स्क्रीन बार-बार एक ही जगह रुक रही है, क्या मैं फिर से कोशिश करूँ?")
+                if (!okRetry) {
+                    say("ठीक है, रोक दिया।")
+                    return
+                }
+                sameScreenCount = 0
+                recoveryHint = "User asked to retry."
+            }
+
+            val response = askGeminiPlan(ctx, job, pkg, screenText, step, recoveryHint)
+            if (response == null) {
+                Thread.sleep(600)
+                continue
+            }
+
+            planText = response.optString("plan", planText)
+            val stepsArr = response.optJSONArray("steps")
+            if (stepsArr == null || stepsArr.length() == 0) {
+                val status = runSingleAction(ctx, hands, els, response)
+                if (status == "DONE") return
+                if (status == null) sameScreenCount++
+                continue
+            }
+
+            for (i in 0 until stepsArr.length().coerceAtMost(3)) {
+                if (cancelled) {
+                    say("काम रोक दिया।")
+                    return
+                }
+                val cmd = stepsArr.optJSONObject(i) ?: continue
+                val status = runSingleAction(ctx, hands, els, cmd)
+                if (status == "DONE") return
+                if (status == "BREAK_BATCH") break
+                if (status == null) {
+                    sameScreenCount++
+                    break
+                }
+            }
+        }
+
+        val okMore = confirm("अभी तक काफी कदम हो चुके हैं, क्या मैं और आगे जारी रखूँ?")
+        if (!okMore) {
+            say("ठीक है, रोक दिया।")
+            return
+        }
+        runStepCycle(ctx, hands, job, maxSteps)
+    }
+
+    private fun loop(ctx: Context, hands: Hands, job: String) {
+        progress = ""
+        planText = ""
+        actionHistory.clear()
+        val jl = low(job)
+
+        val dlPlan = ytDownloadPlan(jl)
+        if (dlPlan != null) {
+            val res = ytFastDownload(ctx, hands, dlPlan.first, dlPlan.second, dlPlan.third)
+            if (res != null) {
+                say(res)
+                return
+            }
+        }
+
+        val guess = fastGuess(jl)
+        if (guess != null && guess.first == "youtube") {
+            val e = URLEncoder.encode(guess.second, "UTF-8")
+            val r = hands.openUri("[https://www.youtube.com/results?search_query=$e](https://www.youtube.com/results?search_query=$e)")
+            if (r.startsWith("Opened") || r.isEmpty()) {
+                say("YouTube पर ${guess.second} ढूँढ दिया।")
+                return
+            }
+        }
+        if (guess != null && guess.first == "google") {
+            say(hands.webSearch(guess.second))
+            return
+        }
+        if (guess != null && guess.first !in DEEP_APPS) {
+            hands.openApp(guess.first)
+            Thread.sleep(650)
+        }
+
+        runStepCycle(ctx, hands, job, 50)
+    }
 }
