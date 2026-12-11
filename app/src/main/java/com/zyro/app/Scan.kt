@@ -70,7 +70,7 @@ object Scan {
             list.size > 1 -> MULTI_PROMPT
             else -> SCAN_PROMPT
         }
-        val raw = try { Brain.quickText(prompt, maxTokens = 450, maxTotalMs = 12000L, preferFast = false) ?: "फोटो नहीं देख पाया।" } catch (e: Exception) { "फोटो नहीं देख पाया।" }
+        val raw = try { Brain.describeImages(list, prompt) } catch (e: Exception) { "फोटो नहीं देख पाया।" }
         var reply = if (doc) Pro.docReply(raw) else raw.replace(Regex("[*#]+"), "").trim()
         // a bill: the last line carries the shop and the total; offer to note it as an expense
         val m = Regex("BILL\\|([^|\\n]*)\\|\\s*([0-9][0-9,]*)").find(reply)
@@ -117,7 +117,7 @@ object Scan {
         if (list.isEmpty()) return "अभी मेरे पास कोई फोटो नहीं है।"
         val p = "पहले इन फोटो के बारे में यह बताया गया था: \"$lastAnswer\"\nअब सवाल: $question\n" +
             "फोटो फिर से देखकर हिंदी (थोड़ी English मिलाकर) में 2 से 3 छोटे वाक्यों में सीधा जवाब दो। कोई सूची, तारे या चिह्न मत लिखो।"
-        val r = try { (Brain.quickText(p, maxTokens = 300, maxTotalMs = 10000L, preferFast = false) ?: "जवाब नहीं मिल पाया।").replace(Regex("[*#]+"), "").trim() } catch (e: Exception) { "जवाब नहीं मिल पाया।" }
+        val r = try { Brain.describeImages(list, p).replace(Regex("[*#]+"), "").trim() } catch (e: Exception) { "जवाब नहीं मिल पाया।" }
         lastAnswer = r
         lastAt = System.currentTimeMillis()
         return r

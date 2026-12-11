@@ -115,7 +115,7 @@ object Smart {
         val today = SimpleDateFormat("d MMMM yyyy, EEEE", Locale("en", "IN")).format(Date())
         val ans = Brain.quickText(
             "आज की तारीख़: $today. सवाल: $raw\nइंटरनेट पर ताज़ा जानकारी देखकर हिंदी में 2 से 3 छोटे वाक्यों में जवाब दो। " +
-                "सादा टेक्स्ट, कोई markdown, लिंक या सितारे नहीं। अगर पक्का न पता चले तो साफ़ कहो।", 600, 10000L, false
+                "सादा टेक्स्ट, कोई markdown, लिंक या सितारे नहीं। अगर पक्का न पता चले तो साफ़ कहो।", 600, true
         )?.trim() ?: return null
         return ans.replace(Regex("[*#]+"), "").replace(Regex("\\s+"), " ").take(700)
     }

@@ -101,20 +101,7 @@ object Genius {
                 any("padho", "पढ़ो") -> "इस फोटो में जो लिखा है वह पढ़कर सुनाओ।"
                 else -> "इस फोटो में क्या है? हिंदी (थोड़ी English मिलाकर) में 2-3 छोटे वाक्यों में बताओ।"
             }
-            val res = Brain.quickJson(
-                prompt = "$prompt\nReturn JSON: {\"answer\":\"...\"}",
-                maxTokens = 300,
-                maxTotalMs = 11000L,
-                preferFast = false,
-                imageBase64 = b64
-            )?.let { rawJson ->
-                try {
-                    org.json.JSONObject(rawJson.substring(rawJson.indexOf('{'), rawJson.lastIndexOf('}') + 1)).optString("answer", rawJson)
-                } catch (_: Exception) {
-                    rawJson
-                }
-            } ?: "फोटो नहीं देख पाया।"
-            return spoken(res)
+            return spoken(Brain(hands).describeImage(b64, prompt))
         }
 
         // ---------------- research / news / prices (live web search) ----------------
@@ -123,19 +110,19 @@ object Genius {
             if (topic.length < 3) return "किस विषय पर रिसर्च करूँ?"
             val out = Brain.quickText(
                 "Research this topic using current web information: \"$topic\". Give 5 key facts in Hinglish as short spoken sentences. Add one line on what is uncertain or disputed. No markdown.",
-                700, 11000L, false
+                700, search = true
             ) ?: return "रिसर्च नहीं हो पाई, इंटरनेट या Gemini key देखो।"
             return spoken(out, 1100)
         }
         if (any("khabrein", "खबरें", "ख़बरें", "news batao", "न्यूज़ बताओ", "न्यूज बताओ", "aaj ki khabar", "आज की खबर", "headlines", "हेडलाइन")) {
             val out = Brain.quickText(
                 "Today is ${java.text.SimpleDateFormat("d MMMM yyyy", java.util.Locale.ENGLISH).format(java.util.Date())}. Give the 5 most important news headlines for India today from current web results, each as one short Hinglish spoken sentence. No markdown.",
-                500, 10000L, false
+                500, search = true
             ) ?: return "खबरें नहीं मिल पाईं, इंटरनेट देखो।"
             return spoken(out, 900)
         }
         if (any("share price", "शेयर का भाव", "शेयर प्राइस", "bitcoin", "बिटकॉइन", "sone ka bhav", "सोने का भाव", "gold rate", "गोल्ड रेट", "petrol price", "पेट्रोल का भाव", "dollar rate", "डॉलर का रेट", "sensex", "सेंसेक्स", "nifty", "निफ्टी")) {
-            val out = Brain.quickText("Current value for this request (use live web data, mention the source and that prices change): \"$raw\". Answer in one or two short Hinglish spoken sentences.", 250, 9000L, false)
+            val out = Brain.quickText("Current value for this request (use live web data, mention the source and that prices change): \"$raw\". Answer in one or two short Hinglish spoken sentences.", 250, search = true)
                 ?: return "भाव नहीं मिल पाया, इंटरनेट देखो।"
             return spoken(out, 400)
         }

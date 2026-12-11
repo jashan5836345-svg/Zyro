@@ -48,7 +48,7 @@ object Genie {
                     val r = Brain.quickText(
                         "Today is $today. Using current web results, write a clear world briefing report: top 8 developments across world politics, economy, technology and AI, science, and India. " +
                             "For each: a short heading and 2 sentences on what happened and why it matters. Write in simple Hinglish (Hindi in Devanagari, English words in English). Plain text, no markdown symbols.",
-                        1800, 14000L, false
+                        1800, search = true
                     )
                     if (r.isNullOrBlank()) { a.announce("रिपोर्ट नहीं बन पाई, इंटरनेट देखो।"); return@Thread }
                     shareText(ctx, hands, "Zyro world report - $today", r)
@@ -57,7 +57,7 @@ object Genie {
                     val r = Brain.quickText(
                         "Today is $today. From current web results, give the 6 most important things happening in the world right now (politics, economy, tech and AI, science, India). " +
                             "Each as one short spoken Hinglish sentence. No markdown, no numbering symbols.",
-                        420, 10000L, false
+                        420, search = true
                     )
                     a.announce(r ?: "खबरें नहीं मिल पाईं, इंटरनेट देखो।")
                 }
@@ -74,6 +74,7 @@ object Genie {
             Thread {
                 val a = Assistant.get(ctx)
                 try {
+                    // let the AI turn the Hindi request into a rich English picture prompt
                     val en = Brain.quickText("Turn this request into one vivid English image-generation prompt (max 40 words). Output only the prompt: $prompt", 90) ?: prompt
                     val url = "https://image.pollinations.ai/prompt/" + Uri.encode(en) + "?width=1024&height=1024&nologo=true&seed=" + (System.currentTimeMillis() % 100000)
                     val c = URL(url).openConnection() as HttpURLConnection
@@ -107,6 +108,7 @@ object Genie {
 
     private fun fever(ctx: Context, t: String, raw: String): String? {
         if (!has(t, "bukhar", "बुखार", "fever", "temperature", "तापमान", "टेम्परेचर")) return null
+        // reading: "101", "101.5", or Celsius "38.5"
         val num = Regex("(\\d{2,3}(?:\\.\\d)?)").find(raw.replace(",", "."))?.groupValues?.get(1)?.toDoubleOrNull()
         val wantsLog = has(t, "record", "रिकॉर्ड", "history", "हिस्ट्री", "pichhle", "पिछले", "kitna raha", "कितना रहा")
         if (num != null && !wantsLog) {

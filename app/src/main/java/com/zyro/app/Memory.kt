@@ -38,7 +38,7 @@ object Memory {
                 "Reply strict JSON: {\"facts\":[\"short fact in the user's own words\"],\"outdated\":[]}",
             260, 25000, true
         ) ?: run {
-            if (Brain.lastFail.contains("429")) learnPauseUntil = System.currentTimeMillis() + 3 * 60_000L
+            if (Brain.lastFail == 429) learnPauseUntil = System.currentTimeMillis() + 3 * 60_000L
             return
         }
         try {

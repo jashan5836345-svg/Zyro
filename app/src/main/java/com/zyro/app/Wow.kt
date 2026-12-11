@@ -79,7 +79,7 @@ object Wow {
                         val r = Brain.quickText(
                             "The user said (voice): \"$instr\". The text on their clipboard is below. Do exactly what they asked with that text " +
                                 "(translate, rewrite, fix, shorten, explain...). Output ONLY the resulting text.\n\n$body",
-                            1500, 12000L, false
+                            1500, search = false
                         )
                         if (r.isNullOrBlank()) {
                             say(ctx, "नहीं हो पाया।")

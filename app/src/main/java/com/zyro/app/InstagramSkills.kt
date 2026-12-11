@@ -189,6 +189,7 @@ object InstagramSkills {
         )
     )
 
+    // Precomputed inverted index: normalized keyword -> matching SkillEntry indices
     private val keywordIndex: Map<String, IntArray> = buildKeywordIndex(FLOWS)
 
     private fun buildKeywordIndex(flows: List<SkillEntry>): Map<String, IntArray> {
@@ -208,9 +209,9 @@ object InstagramSkills {
 
     private fun normalize(raw: String): String {
         return raw.lowercase()
-            .replace("\u2019", "'")
+            .replace("’", "'")
             .replace(Regex("[\\u0964\\u0965]"), " ")
-            .replace(Regex("[^a-z0-9\\u0900-\\u097F@#\\s']"), " ")
+            .replace(Regex("[^\\p{L}\\p{Nd}@#\\s']"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
     }
@@ -230,6 +231,9 @@ object InstagramSkills {
         return false
     }
 
+    /**
+     * Returns compact, prioritized Instagram guidance for the given user task/intent.
+     */
     fun forTask(
         job: String,
         maxFlows: Int = 3,
@@ -252,6 +256,7 @@ object InstagramSkills {
             }
         }
 
+        // Fallback scan if no exact index key matched directly
         if (candidateIndices.isEmpty()) {
             FLOWS.indices.forEach { candidateIndices.add(it) }
         }
@@ -288,6 +293,7 @@ object InstagramSkills {
                 sb.append(item.entry.content).append('\n')
             }
         } else {
+            // Default to general navigation + fixes if intent is vague
             sb.append(FLOWS[1].content).append('\n')
             sb.append(FLOWS.last().content).append('\n')
         }
