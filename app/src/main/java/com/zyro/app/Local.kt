@@ -61,6 +61,9 @@ object Local {
         if (t.isEmpty()) return null
         val words = t.split(" ")
 
+        // ----- instant Jarvis fast-route (apps, YouTube/Google search) -----
+        TurboRoute.tryFastCommand(hands, raw)?.let { return it }
+
         fun any(vararg w: String) = w.any { t.contains(strip(it)) }
         fun word(vararg w: String) = w.any { x -> words.contains(strip(x)) }
 

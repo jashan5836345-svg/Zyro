@@ -1,9 +1,7 @@
 package com.zyro.app
 
 import android.content.Context
-import android.os.Environment
 import java.io.BufferedReader
-import java.io.File
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
@@ -12,6 +10,13 @@ import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject
 
+/**
+ * AutonomousSkills.kt
+ * High-level autonomous capabilities for Zyro:
+ * 1. Clip-to-Reel Pipeline (source clips -> install/open editor -> 9:16 viral edit -> export)
+ * 2. World News & Briefing Skill (fetch/summarize headlines + optional share)
+ * 3. Independent Social Media Routine (trends/feed check + safe confirmation before post/DM)
+ */
 object AutonomousSkills {
 
     private var lastBriefing: String = ""
@@ -21,15 +26,6 @@ object AutonomousSkills {
         if (lastBriefing.isNotEmpty() && System.currentTimeMillis() - lastBriefingAt > 30 * 60_000L) {
             lastBriefing = ""
         }
-    }
-
-    fun isVideoEditCommand(lowerCommand: String): Boolean {
-        return listOf(
-            "video edit", "edit video", "ye wali video edit", "yeh wali video edit",
-            "clip to reel", "make reel", "reel banao", "video banao", "edit karo", "video edit karo"
-        ).any { lowerCommand.contains(it) } ||
-            (listOf("video", "वीडियो", "clip", "clips", "reel", "reels", "रील", "रील्स").any { lowerCommand.contains(it) } &&
-                listOf("edit", "एडिट", "trim", "cut", "caption", "captions", "banao", "बनाओ").any { lowerCommand.contains(it) })
     }
 
     fun isNewsBriefingCommand(lowerCommand: String): Boolean {
@@ -44,9 +40,8 @@ object AutonomousSkills {
     }
 
     fun isAutonomousSkillCommand(lowerCommand: String): Boolean {
-        val clipOrReel = isVideoEditCommand(lowerCommand) ||
-            listOf("clip", "clips", "reel", "reels", "highlight", "highlights", "edit", "एडिट", "रील", "रील्स")
-                .any { lowerCommand.contains(it) }
+        val clipOrReel = listOf("clip", "clips", "reel", "reels", "highlight", "highlights", "edit", "एडिट", "रील", "रील्स")
+            .any { lowerCommand.contains(it) }
         val socialRoutine = listOf("instagram", "insta", "x (twitter)", "twitter", "threads", "social", "इंस्टाग्राम", "रील्स")
             .any { lowerCommand.contains(it) } &&
             listOf("trend", "trending", "viral", "routine", "feed", "post", "dm", "reply", "कंटेंट", "ट्रेंड", "वायरल")
@@ -56,63 +51,6 @@ object AutonomousSkills {
             listOf("post", "share", "reel", "instagram", "whatsapp", "telegram", "भेज", "शेयर")
                 .any { lowerCommand.contains(it) }
         return clipOrReel || socialRoutine || newsToSocial
-    }
-
-    fun findLocalVideoClips(maxItems: Int = 8): List<String> {
-        val dirs = listOfNotNull(
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES),
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-            File(Environment.getExternalStorageDirectory(), "DCIM/Camera"),
-            File(Environment.getExternalStorageDirectory(), "DCIM")
-        )
-        val exts = setOf("mp4", "mkv", "mov", "webm", "3gp", "avi")
-        val found = ArrayList<File>()
-        for (dir in dirs) {
-            if (!dir.exists() || !dir.isDirectory) continue
-            val files = dir.listFiles() ?: continue
-            for (f in files) {
-                if (f.isFile && f.length() > 50_000L) {
-                    val ext = f.extension.lowercase(Locale.ROOT)
-                    if (ext in exts) found.add(f)
-                }
-            }
-        }
-        return found.sortedByDescending { it.lastModified() }
-            .take(maxItems)
-            .map { "${it.name} (${it.length() / (1024 * 1024).coerceAtLeast(1)}MB)" }
-    }
-
-    fun prepareZeroStepBrief(job: String, ctx: Context): String {
-        val clips = findLocalVideoClips()
-        val editor = PlaybookRunner.resolveInstalledEditor(ctx)
-        val plan = PlaybookRunner.planFromCommand(job, context = ctx)
-        val geminiDirection = if (Prefs.hasGemini && isVideoEditCommand(job.lowercase(Locale.ROOT))) {
-            Brain.quickText(
-                "Task: \"$job\". Local clips found: ${if (clips.isEmpty()) "none" else clips.joinToString(", ")}. " +
-                    "Installed editor: ${editor?.second ?: "none"}. " +
-                    "Write a concise 4-line zero-step execution plan: clip sourcing if needed, editor choice, pacing/cuts/captions, and export check. Plain text only.",
-                180
-            )?.trim().orEmpty()
-        } else {
-            ""
-        }
-
-        return buildString {
-            append("ZERO-STEP AUTONOMOUS MODE: Do not ask the user step-by-step; figure out missing clips/apps and execute end-to-end.\n")
-            if (editor != null) append("Detected video editor: ${editor.second} (${editor.first}).\n")
-            else append("No video editor pre-detected; check/install a video editor via Play Store if editing requires it.\n")
-            if (clips.isNotEmpty()) {
-                append("Recent local video clips: ").append(clips.joinToString("; ")).append(".\n")
-            } else {
-                append("No local video clips found in standard folders; source clips via YouTube/browser/app if extra clips are needed.\n")
-            }
-            if (plan is PlaybookRunner.ExecutionPlan.UiSteps) {
-                append("Roadmap (${plan.appName} / ${plan.taskKey}): ").append(plan.steps.joinToString(" -> ")).append(".\n")
-            }
-            if (geminiDirection.isNotBlank()) {
-                append("Gemini execution plan:\n").append(geminiDirection).append('\n')
-            }
-        }.trim()
     }
 
     fun runNewsBriefing(ctx: Context, rawCommand: String): String {
@@ -145,17 +83,15 @@ object AutonomousSkills {
         val q = job.lowercase(Locale.ROOT)
         val sb = StringBuilder()
 
-        val wantsClipToReel = isVideoEditCommand(q) ||
-            listOf("clip", "clips", "reel", "reels", "highlight", "highlights", "edit", "एडिट", "रील", "रील्स")
-                .any { q.contains(it) }
+        val wantsClipToReel = listOf("clip", "clips", "reel", "reels", "highlight", "highlights", "edit", "एडिट", "रील", "रील्स")
+            .any { q.contains(it) }
         if (wantsClipToReel) {
             sb.append("### Skill: Autonomous Clip-to-Reel Pipeline\n")
-            sb.append("- Act autonomously without asking step-by-step instructions unless a critical choice is truly blocked.\n")
-            sb.append("- Step 1 (Source): Check Gallery/Movies/Downloads for target/source clips; if missing or insufficient, search YouTube/Browser or check apps to source needed clips.\n")
-            sb.append("- Step 2 (Editor): Open an installed video editor (VN `com.frontrow.vlog`, CapCut `com.lemon.lvoverseas`, InShot `com.camerasideas.instashot`, or YouCut). If none is installed, open Play Store (`com.android.vending`) and install one.\n")
-            sb.append("- Step 3 (Fast Edit): Start new project, load media, trim/cut dead air, keep strong opening hook, add captions/transitions cleanly, and format for target aspect ratio (9:16 for reels).\n")
-            sb.append("- Step 4 (Export & Verify): Export to device storage and confirm output before posting/sharing.\n")
-            sb.append("- Always ask user confirmation before final posting/publishing/sending externally.\n")
+            sb.append("- Step 1 (Source): If clips are not in Gallery/Files, search YouTube/Browser for matching clips or check existing media.\n")
+            sb.append("- Step 2 (Editor): Use an installed video editor (CapCut `com.lemon.lvoverseas`, VN `com.frontrow.vlog`, InShot `com.camerasideas.instashot`, or YouCut). If missing, open Play Store (`com.android.vending`), search, and install it.\n")
+            sb.append("- Step 3 (Viral Edit): Set 9:16 vertical aspect ratio, hook viewer in first 1-3 seconds, trim dead air, add crisp captions/cuts, and keep pacing tight for Instagram Reels.\n")
+            sb.append("- Step 4 (Export & Verify): Export video to device storage and verify it appears in Gallery/Files before opening Instagram/posting.\n")
+            sb.append("- Always ask user confirmation before final posting/publishing.\n")
         }
 
         val wantsSocialRoutine = listOf("instagram", "insta", "reel", "reels", "trend", "trending", "viral", "post", "dm", "social", "इंस्टाग्राम")

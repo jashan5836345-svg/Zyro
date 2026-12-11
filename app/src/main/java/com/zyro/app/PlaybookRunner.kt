@@ -6,6 +6,12 @@ import android.net.Uri
 import java.net.URLEncoder
 import java.util.Locale
 
+/**
+ * PlaybookRunner.kt
+ * User ke command, Layer 2 context memory, Layer 3 learned workflows, Layer 4 self-healing
+ * hints, aur Layer 5 goal/safety context ko samajhkar sabse tez execution plan banata hai
+ * (DirectIntent, UiSteps, ya FallbackLaunch).
+ */
 object PlaybookRunner {
 
     sealed class ExecutionPlan {
@@ -39,38 +45,8 @@ object PlaybookRunner {
         context: Context? = null
     ): ExecutionPlan {
         val lower = rawCommand.lowercase(Locale.ROOT)
-
-        if (AutonomousSkills.isVideoEditCommand(lower)) {
-            val editor = resolveInstalledEditor(context)
-            val steps = listOf(
-                "Step 1 (Source): Check Gallery/Movies/Downloads for target/source clips; if missing, search YouTube/Browser for needed clips",
-                if (editor != null) "Step 2 (Editor): Launch installed video editor (${editor.second}) directly"
-                else "Step 2 (Editor): Open Play Store and install a fast video editor (VN, CapCut, InShot, or YouCut)",
-                "Step 3 (Fast Edit): Start new project, load media, trim dead air, keep strong opening hook, add captions/cuts cleanly, and format for 9:16 reels",
-                "Step 4 (Export & Verify): Export to device storage and confirm output before any posting or sharing"
-            )
-            val landmarks = listOf("New Project", "Gallery", "Media", "Timeline", "Trim", "Split", "Text", "Export")
-            val hint = if (context != null) {
-                GoalAndSafetyMemory.buildGoalAndSafetyContext(rawCommand, editor?.first ?: "com.frontrow.vlog", context)
-                    .replace("\n", " ; ")
-            } else {
-                ""
-            }
-            return ExecutionPlan.UiSteps(
-                appName = editor?.second ?: "Video Editor",
-                packageName = editor?.first ?: "com.frontrow.vlog",
-                taskKey = "edit_video_autonomous",
-                steps = steps,
-                uiLandmarks = landmarks,
-                safetyWarning = if (hint.isBlank()) {
-                    "Never publish/post/send externally without confirmation"
-                } else {
-                    "$hint ; Never publish/post/send externally without confirmation"
-                }
-            )
-        }
-
-        val guide = AppPlaybook.detectAppFromCommand(rawCommand) ?: resolvePreferredGuide(lower, context)
+        val detectedGuide = AppPlaybook.detectAppFromCommand(rawCommand)
+        val guide = detectedGuide ?: resolvePreferredGuide(lower, context)
             ?: return ExecutionPlan.FallbackLaunch(
                 packageName = "",
                 reason = "No matching app found in AppPlaybook, AppContextMemory, or WorkflowMemory for command: $rawCommand"
@@ -80,11 +56,14 @@ object PlaybookRunner {
             "com.whatsapp" -> {
                 val cleanTarget = phoneOrUser?.filter { it.isDigit() }
                 if (!cleanTarget.isNullOrEmpty()) {
-                    val encoded = targetQuery?.let { "?text=" + URLEncoder.encode(it, "UTF-8") } ?: ""
+                    val encoded = targetQuery?.let {
+                        "?text=" + URLEncoder.encode(it, "UTF-8")
+                    } ?: ""
+                    val uri = Uri.parse("https://wa.me/$cleanTarget$encoded")
                     return ExecutionPlan.DirectIntent(
                         appName = guide.name,
                         packageName = guide.packageName,
-                        intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$cleanTarget$encoded")).apply {
+                        intent = Intent(Intent.ACTION_VIEW, uri).apply {
                             setPackage(guide.packageName)
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         },
@@ -96,10 +75,11 @@ object PlaybookRunner {
             "com.google.android.apps.maps" -> {
                 val dest = destination ?: targetQuery ?: extractAfterKeyword(lower, listOf("to ", "for ", "navigate ", "par ", "pe "))
                 if (!dest.isNullOrBlank()) {
+                    val uri = Uri.parse("google.navigation:q=${Uri.encode(dest.trim())}")
                     return ExecutionPlan.DirectIntent(
                         appName = guide.name,
                         packageName = guide.packageName,
-                        intent = Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=${Uri.encode(dest.trim())}")).apply {
+                        intent = Intent(Intent.ACTION_VIEW, uri).apply {
                             setPackage(guide.packageName)
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         },
@@ -111,10 +91,11 @@ object PlaybookRunner {
             "com.google.android.dialer" -> {
                 val number = phoneOrUser?.filter { it.isDigit() || it == '+' }
                 if (!number.isNullOrBlank()) {
+                    val uri = Uri.parse("tel:$number")
                     return ExecutionPlan.DirectIntent(
                         appName = guide.name,
                         packageName = guide.packageName,
-                        intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$number")).apply {
+                        intent = Intent(Intent.ACTION_DIAL, uri).apply {
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         },
                         summary = "Direct dialer for $number"
@@ -125,10 +106,11 @@ object PlaybookRunner {
             "com.spotify.music" -> {
                 val q = targetQuery ?: extractAfterKeyword(lower, listOf("play ", "song ", "search ", "chalao ", "chala "))
                 if (!q.isNullOrBlank()) {
+                    val uri = Uri.parse("spotify:search:${Uri.encode(q.trim())}")
                     return ExecutionPlan.DirectIntent(
                         appName = guide.name,
                         packageName = guide.packageName,
-                        intent = Intent(Intent.ACTION_VIEW, Uri.parse("spotify:search:${Uri.encode(q.trim())}")).apply {
+                        intent = Intent(Intent.ACTION_VIEW, uri).apply {
                             setPackage(guide.packageName)
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         },
@@ -140,10 +122,11 @@ object PlaybookRunner {
             "com.google.android.youtube" -> {
                 val q = targetQuery ?: extractAfterKeyword(lower, listOf("play ", "watch ", "search ", "chalao ", "chala "))
                 if (!q.isNullOrBlank()) {
+                    val uri = Uri.parse("https://www.youtube.com/results?search_query=${Uri.encode(q.trim())}")
                     return ExecutionPlan.DirectIntent(
                         appName = guide.name,
                         packageName = guide.packageName,
-                        intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=${Uri.encode(q.trim())}")).apply {
+                        intent = Intent(Intent.ACTION_VIEW, uri).apply {
                             setPackage(guide.packageName)
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         },
@@ -194,22 +177,6 @@ object PlaybookRunner {
         )
     }
 
-    internal fun resolveInstalledEditor(context: Context?): Pair<String, String>? {
-        val ctx = context ?: return null
-        val candidates = listOf(
-            "com.frontrow.vlog" to "VN",
-            "com.lemon.lvoverseas" to "CapCut",
-            "com.camerasideas.instashot" to "InShot",
-            "com.xinmei365.video" to "VivaVideo",
-            "com.nexstreaming.app.kinemasterfree" to "KineMaster",
-            "com.ryzenrise.youcut" to "YouCut"
-        )
-        for ((pkg, label) in candidates) {
-            if (ctx.packageManager.getLaunchIntentForPackage(pkg) != null) return pkg to label
-        }
-        return null
-    }
-
     fun launchApp(context: Context, packageName: String, command: String = ""): Boolean {
         val launchIntent = context.packageManager.getLaunchIntentForPackage(packageName)
         if (launchIntent == null) {
@@ -225,8 +192,6 @@ object PlaybookRunner {
             }
             return false
         }
-        val resolvedName = AppPlaybook.detectAppFromCommand(command)?.name
-            ?: packageName.substringAfterLast('.')
         launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(launchIntent)
         SelfHealingMemory.markHealed(packageName, command, "launch_app", context)
@@ -240,7 +205,6 @@ object PlaybookRunner {
             AppContextMemory.recordTaskOutcome(
                 command = command,
                 packageName = packageName,
-                appName = resolvedName,
                 success = true,
                 note = "launched via PlaybookRunner",
                 ctx = context
@@ -279,10 +243,14 @@ object PlaybookRunner {
 
     private fun findGuideForPreferredApp(packageName: String, appName: String): AppPlaybook.AppGuide? {
         if (appName.isNotBlank()) {
-            AppPlaybook.detectAppFromCommand(appName)?.let { return it }
+            val byName = AppPlaybook.detectAppFromCommand(appName)
+            if (byName != null) return byName
         }
         val pkgTail = packageName.substringAfterLast('.').lowercase(Locale.ROOT)
-        return if (pkgTail.isNotBlank() && pkgTail.length >= 3) AppPlaybook.detectAppFromCommand(pkgTail) else null
+        if (pkgTail.isNotBlank() && pkgTail.length >= 3) {
+            return AppPlaybook.detectAppFromCommand(pkgTail)
+        }
+        return null
     }
 
     private fun inferTaskKey(lower: String, guide: AppPlaybook.AppGuide): String {
@@ -311,8 +279,11 @@ object PlaybookRunner {
             "toggle_bluetooth" to listOf("bluetooth"),
             "set_alarm" to listOf("alarm", "wake")
         )
+
         for ((candidateKey, words) in keywordMap) {
-            if (guide.workflows.containsKey(candidateKey) && words.any { lower.contains(it) }) return candidateKey
+            if (guide.workflows.containsKey(candidateKey) && words.any { lower.contains(it) }) {
+                return candidateKey
+            }
         }
         return guide.workflows.keys.firstOrNull() ?: "default"
     }

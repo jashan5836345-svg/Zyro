@@ -78,7 +78,7 @@ object AppAtlas {
         ),
         Entry(
             name = "Zepto",
-            pkg = "com.zeptoconeuro.app",
+            pkg = "com.zepto.app",
             aliases = listOf("zepto", "ज़ेप्टो"),
             hint = "Search item and add to cart; confirm before checkout."
         ),
@@ -111,24 +111,6 @@ object AppAtlas {
             pkg = "com.rapido.passenger",
             aliases = listOf("rapido", "रैपिडो", "bike taxi"),
             hint = "Enter drop location; confirm ride only when asked."
-        ),
-        Entry(
-            name = "VN Video Editor",
-            pkg = "com.frontrow.vlog",
-            aliases = listOf("vn", "vn editor", "वीएन"),
-            hint = "New Project -> select clips -> trim/cut/captions/9:16 -> Export."
-        ),
-        Entry(
-            name = "CapCut",
-            pkg = "com.lemon.lvoverseas",
-            aliases = listOf("capcut", "कैपकट"),
-            hint = "New project -> add clips -> edit/trim/captions -> Export."
-        ),
-        Entry(
-            name = "InShot",
-            pkg = "com.camerasideas.instashot",
-            aliases = listOf("inshot", "इनशॉट"),
-            hint = "Video -> New -> select clips -> canvas 9:16 -> trim/save."
         ),
         Entry(
             name = "Settings",

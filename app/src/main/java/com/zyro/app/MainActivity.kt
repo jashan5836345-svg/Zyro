@@ -29,14 +29,13 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        assistant = Assistant.get(this)
         AppPlaybook.warmUp()
-        AutonomousSkills.warmUp(this)
+        Agent.warmUp(this)
         AppContextMemory.warmUp(this)
         WorkflowMemory.warmUp(this)
         SelfHealingMemory.warmUp(this)
         GoalAndSafetyMemory.warmUp(this)
-
+        assistant = Assistant.get(this)
         val bg = Color.rgb(2, 11, 18)
         window.statusBarColor = bg
         window.navigationBarColor = bg
@@ -66,6 +65,7 @@ class MainActivity : Activity() {
         root.addView(liveBtn, FrameLayout.LayoutParams(dp(96), dp(96), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(56) })
 
         setContentView(root)
+        // first run: guide the user through permissions once (people who already set everything up are not bothered)
         if (!Prefs.setupDone) {
             if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED && Prefs.geminiKeysRaw.isNotBlank()) Prefs.setupDone = true
             else try { startActivity(Intent(this, SetupActivity::class.java)) } catch (_: Exception) { }

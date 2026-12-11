@@ -61,8 +61,8 @@ object Mission {
     fun handle(ctx: Context, hands: Hands, t: String, raw: String): String? {
         appCtx = ctx.applicationContext
         lastHands = hands
-        val tn = strip(t)
-        listOf("mission", "मिशन", "mishan").firstOrNull { tn.contains(strip(it)) } ?: return null
+        val tn = t
+        val key = listOf("mission", "मिशन", "mishan").firstOrNull { tn.contains(strip(it)) } ?: return null
         fun any(vararg w: String) = w.any { tn.contains(strip(it)) }
 
         if (any("report", "रिपोर्ट", "rapat", "nateeja", "नतीजा", "result")) {
@@ -81,6 +81,7 @@ object Mission {
         if (!Prefs.hasGemini) return "मिशन के लिए Gemini key चाहिए।"
         if (hands.service == null) return "मिशन के लिए Accessibility में Zyro चालू करो।"
 
+        // the goal = the sentence without the word "mission"
         var goal = raw.trim()
         val i = listOf("mission", "मिशन", "mishan").map { goal.lowercase().indexOf(it) }.filter { it >= 0 }.minOrNull()
         if (i != null) {
@@ -92,29 +93,25 @@ object Mission {
         val plan = makePlan(goal) ?: return "प्लान नहीं बन पाया, इंटरनेट या Gemini key देखो।"
         pending = plan
         pendingAt = System.currentTimeMillis()
-        GoalAndSafetyMemory.setActiveGoal(goalText = goal, targetPackage = "", status = "in_progress", ctx = ctx)
-        try { Assistant.get(ctx).note("🎯 मिशन: ${plan.goal}") } catch (_: Exception) { }
-        plan.steps.forEachIndexed { n, s -> try { Assistant.get(ctx).note("  ${n + 1}. $s") } catch (_: Exception) { } }
+        try { Assistant.get(ctx).note("🎯 मिशन: ${plan.goal}") } catch (e: Exception) { }
+        plan.steps.forEachIndexed { n, s -> try { Assistant.get(ctx).note("  ${n + 1}. $s") } catch (e: Exception) { } }
         return "${plan.steps.size} स्टेप का प्लान बनाया: ${plan.summary} शुरू करूँ?"
     }
 
     private fun makePlan(goal: String): Plan? {
         val prompt = "तुम एक Android फ़ोन-एजेंट के प्लानर हो। यूज़र का लक्ष्य: \"$goal\"\n" +
             "इसे 2 से 5 छोटे, अलग-अलग स्टेप में तोड़ो। हर स्टेप ऐसा काम हो जो फ़ोन-एजेंट एक या दो ऐप में खुद कर सके, पूरे वाक्य में, ऐप का नाम लेकर " +
-            "(जैसे \"Chrome में ... खोजकर टॉप 3 नतीजे और दाम नोट करो\", \"Google Maps में ... की दूरी देखो\")। पिछले स्टेप का नतीजा अगले स्टेप को दिया जाएगा।\n" +
+            "(जैसे \"Chrome में ... खोजकर टॉप 3 नतीजे और दाम नोट करो\", \"Google Maps में ... की दूरी देखो\"). पिछले स्टेप का नतीजा अगले स्टेप को दिया जाएगा।\n" +
             "नियम: पैसे देना, ऑर्डर/बुकिंग कन्फ़र्म करना, मैसेज भेजना, कुछ डिलीट करना, बैंक/UPI ऐप खोलना कभी स्टेप न बनाओ। इनकी जगह " +
             "\"सिर्फ़ तैयार करो और कन्फ़र्म करने से पहले रुक जाओ\" वाला स्टेप लिखो।\n" +
             "सिर्फ़ JSON दो: {\"summary\":\"एक छोटा हिंदी वाक्य जो प्लान बताए\",\"steps\":[\"...\",\"...\"]}"
         val out = Brain.quickJson(prompt, 700, 25000) ?: return null
         return try {
-            val startIdx = out.indexOf('{')
-            val endIdx = out.lastIndexOf('}')
-            if (startIdx < 0 || endIdx <= startIdx) return null
-            val j = JSONObject(out.substring(startIdx, endIdx + 1))
+            val j = JSONObject(out.substring(out.indexOf('{'), out.lastIndexOf('}') + 1))
             val a = j.getJSONArray("steps")
             val steps = (0 until minOf(a.length(), 5)).map { a.getString(it).trim() }.filter { it.length > 5 }
             if (steps.isEmpty()) null else Plan(goal, steps, j.optString("summary", "").ifBlank { "" })
-        } catch (_: Exception) { null }
+        } catch (e: Exception) { null }
     }
 
     private fun notif(ctx: Context, title: String, text: String, ongoing: Boolean) {
@@ -127,7 +124,7 @@ object Mission {
                 .setStyle(Notification.BigTextStyle().bigText(text))
                 .setOngoing(ongoing).setOnlyAlertOnce(true).build()
             nm.notify(NOTIF_ID, n)
-        } catch (_: Exception) { }
+        } catch (e: Exception) { }
     }
 
     private fun run(ctx: Context, hands: Hands, plan: Plan) {
@@ -147,17 +144,7 @@ object Mission {
                     var waited = 0
                     while (Agent.running && !cancelled && waited < 7 * 60_000) { Thread.sleep(500); waited += 500 }
                     if (cancelled || Agent.wasCancelled) { cancelled = true; Agent.cancel(); break }
-                    val stepResult = Agent.lastSay.ifBlank { "हो गया।" }
-                    results.add(stepResult)
-                    val guide = AppPlaybook.detectAppFromCommand(step)
-                    AppContextMemory.recordTaskOutcome(
-                        command = step,
-                        packageName = guide?.packageName ?: "",
-                        appName = guide?.name ?: "",
-                        success = true,
-                        note = stepResult.take(120),
-                        ctx = ctx
-                    )
+                    results.add(Agent.lastSay.ifBlank { "हो गया।" })
                 }
             } catch (e: Exception) {
                 results.add("दिक्कत: ${e.message}")
@@ -185,9 +172,8 @@ object Mission {
             else -> "मिशन पूरा। " + results.joinToString(" ") { it.take(120) }
         }
         sp(ctx).edit().putString("report", text).apply()
-        GoalAndSafetyMemory.completeActiveGoal(success = !stopped && done > 0, ctx = ctx)
         active = false; cancelled = false
         notif(ctx, if (stopped) "Zyro मिशन रुका" else "Zyro मिशन पूरा", text, false)
-        try { Assistant.get(ctx).announce(text) } catch (_: Exception) { }
+        try { Assistant.get(ctx).announce(text) } catch (e: Exception) { }
     }
 }

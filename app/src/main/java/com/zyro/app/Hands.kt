@@ -42,6 +42,7 @@ class Hands(private val app: Context) {
         "The Accessibility service is off, so I can't see or control the screen. " +
             "Ask the user to turn Zyro on in Accessibility settings."
 
+    /** Starts a screen of this app even while Zyro is in the background (uses the accessibility service). */
     fun openActivity(intent: Intent) = launch(intent)
 
     private fun launch(intent: Intent) {
@@ -57,11 +58,8 @@ class Hands(private val app: Context) {
         val sb = StringBuilder("App: ${root.packageName}\n")
         var count = 0
 
-        fun walk(n: AccessibilityNodeInfo, depth: Int, isRoot: Boolean) {
-            if (count >= 120 || depth > 30) {
-                if (!isRoot) try { n.recycle() } catch (_: Exception) { }
-                return
-            }
+        fun walk(n: AccessibilityNodeInfo, depth: Int) {
+            if (count >= 120 || depth > 30) return
             val label = if (n.isPassword) {
                 "(password field)"
             } else {
@@ -86,12 +84,11 @@ class Hands(private val app: Context) {
             }
             for (i in 0 until n.childCount) {
                 val c = n.getChild(i) ?: continue
-                walk(c, depth + 1, false)
+                walk(c, depth + 1)
             }
-            if (!isRoot) try { n.recycle() } catch (_: Exception) { }
         }
 
-        walk(root, 0, true)
+        walk(root, 0)
         if (count == 0) sb.append("(nothing readable on screen – it may be a game or video. Try tap with coordinates.)\n")
         if (count >= 120) sb.append("(list cut off – scroll for more)\n")
         sb.append("Coordinates are x,y in pixels of the screen centre of each item.")
@@ -138,38 +135,44 @@ class Hands(private val app: Context) {
             moveTo(x1.toFloat(), y1.toFloat())
             lineTo(x2.toFloat(), y2.toFloat())
         }
-        return gesture(p, durationMs.toLong().coerceIn(100L, 2000L))
+        return gesture(p, durationMs.toLong().coerceIn(120L, 2000L))
     }
 
     private fun gesture(path: Path, durationMs: Long): String {
         val svc = service ?: return needService
-        val g = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0L, durationMs))
-            .build()
-        val latch = CountDownLatch(1)
-        val ok = AtomicBoolean(false)
-        val sent = svc.dispatchGesture(g, object : AccessibilityService.GestureResultCallback() {
-            override fun onCompleted(gestureDescription: GestureDescription?) {
-                ok.set(true)
-                latch.countDown()
-            }
+        val dur = durationMs.coerceIn(120L, 2000L)
+        repeat(2) { attempt ->
+            val g = GestureDescription.Builder()
+                .addStroke(GestureDescription.StrokeDescription(path, 0L, dur))
+                .build()
+            val latch = CountDownLatch(1)
+            val ok = AtomicBoolean(false)
+            val sent = svc.dispatchGesture(g, object : AccessibilityService.GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) {
+                    ok.set(true)
+                    latch.countDown()
+                }
 
-            override fun onCancelled(gestureDescription: GestureDescription?) {
-                latch.countDown()
-            }
-        }, null)
-        if (!sent) return "The gesture could not be sent."
-        latch.await(3, TimeUnit.SECONDS)
-        return if (ok.get()) "Done." else "The gesture was cancelled."
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    latch.countDown()
+                }
+            }, null)
+            if (!sent) return "The gesture could not be sent."
+            latch.await(3, TimeUnit.SECONDS)
+            if (ok.get()) return "Done."
+            if (attempt == 0) Thread.sleep(150)
+        }
+        return "The gesture was cancelled."
     }
 
     // ---------- Typing and scrolling ----------
 
+    /** Replaces the text in the focused box (or the first text box on screen). */
     fun typeText(text: String): String {
         val svc = service ?: return needService
         val root = svc.rootInActiveWindow ?: return "The screen can't be read right now."
         var field = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-        if (field == null || !field.isEditable) {
+        if (field == null) {
             field = findFirst(root) { it.isEditable && it.isVisibleToUser }
             field?.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
         }
@@ -184,9 +187,40 @@ class Hands(private val app: Context) {
     fun scroll(down: Boolean): String {
         val svc = service ?: return needService
         val root = svc.rootInActiveWindow ?: return "The screen can't be read right now."
-        val node = findFirst(root) { it.isScrollable } ?: return "Nothing scrollable on this screen."
-        val action = if (down) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
-        return if (node.performAction(action)) "Scrolled." else "Couldn't scroll (maybe already at the end)."
+        val target = findBestScrollable(root)
+        if (target != null) {
+            val action = if (down) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+            if (target.performAction(action)) return "Scrolled."
+        }
+        val dm = ctx.resources.displayMetrics
+        val cx = dm.widthPixels / 2
+        val y1 = if (down) (dm.heightPixels * 0.76f).toInt() else (dm.heightPixels * 0.26f).toInt()
+        val y2 = if (down) (dm.heightPixels * 0.26f).toInt() else (dm.heightPixels * 0.76f).toInt()
+        val sRes = swipe(cx, y1, cx, y2, 320)
+        return if (sRes == "Done.") "Scrolled." else sRes
+    }
+
+    private fun findBestScrollable(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        var best: AccessibilityNodeInfo? = null
+        var bestArea = 0
+        fun walk(n: AccessibilityNodeInfo, depth: Int) {
+            if (depth > 30) return
+            if (n.isScrollable && n.isVisibleToUser) {
+                val r = Rect()
+                n.getBoundsInScreen(r)
+                val area = r.width() * r.height()
+                if (r.height() > r.width() * 0.6f && area > bestArea) {
+                    bestArea = area
+                    best = n
+                }
+            }
+            for (i in 0 until n.childCount) {
+                val c = n.getChild(i) ?: continue
+                walk(c, depth + 1)
+            }
+        }
+        walk(root, 0)
+        return best ?: findFirst(root) { it.isScrollable && it.isVisibleToUser }
     }
 
     fun press(button: String): String {
@@ -224,6 +258,7 @@ class Hands(private val app: Context) {
             .replace("\u093C", "")
             .replace(Regex("[\\s\\-_.]+"), "")
 
+    /** Spoken names (also Hindi spellings the speech recogniser produces) -> real app names. */
     private val appAliases: Map<String, List<String>> = mapOf(
         "यूट्यूब" to listOf("youtube"), "यूटयूब" to listOf("youtube"), "यूटूब" to listOf("youtube"), "यट्यूब" to listOf("youtube"),
         "व्हाट्सएप" to listOf("whatsapp"), "व्हाट्सऐप" to listOf("whatsapp"), "वाट्सएप" to listOf("whatsapp"),
@@ -290,7 +325,6 @@ class Hands(private val app: Context) {
                 return "Opened Files."
             }
         }
-        val atlasPkg = AppAtlas.resolvePackage(name)
         val wanted = ((appAliases[q] ?: appAliases.entries.firstOrNull { squash(it.key) == q }?.value ?: emptyList()) + name.trim())
             .map { squash(it) }.filter { it.isNotEmpty() }.distinct()
         val pm = ctx.packageManager
@@ -298,8 +332,7 @@ class Hands(private val app: Context) {
         val apps = pm.queryIntentActivities(launcher, 0)
         fun label(i: ResolveInfo) = squash(i.loadLabel(pm).toString())
         val match: ResolveInfo? =
-            (if (atlasPkg != null) apps.firstOrNull { it.activityInfo.packageName == atlasPkg } else null)
-                ?: wanted.firstNotNullOfOrNull { w -> apps.firstOrNull { label(it) == w } }
+            wanted.firstNotNullOfOrNull { w -> apps.firstOrNull { label(it) == w } }
                 ?: wanted.firstNotNullOfOrNull { w -> apps.filter { w.length >= 3 && label(it).contains(w) }.minByOrNull { label(it).length } }
                 ?: wanted.firstNotNullOfOrNull { w -> apps.firstOrNull { w.length >= 4 && squash(it.activityInfo.packageName).contains(w) } }
                 ?: wanted.filter { it.length >= 5 }.firstNotNullOfOrNull { w -> apps.filter { editDistance(label(it), w) <= (if (w.length >= 8) 2 else 1) }.minByOrNull { editDistance(label(it), w) } }
@@ -345,6 +378,7 @@ class Hands(private val app: Context) {
         }
     }
 
+    /** level: 0-100, or relative change via delta (e.g. +20 / -20). */
     fun brightness(level: Int?, delta: Int = 0): String {
         return try {
             if (!Settings.System.canWrite(ctx)) {
@@ -478,7 +512,7 @@ class Hands(private val app: Context) {
                     if (s > bestScore) { bestScore = s; bestName = it.getString(0); bestNum = num }
                 }
             }
-        } catch (_: Exception) { }
+        } catch (e: Exception) { }
         if (bestName != null && bestNum != null) return Pair(bestName!!, bestNum!!)
         try {
             val want = phon(name)
@@ -507,7 +541,7 @@ class Hands(private val app: Context) {
                 }
                 if (pn != null && pnum != null) return Pair(pn!!, pnum!!)
             }
-        } catch (_: Exception) { }
+        } catch (e: Exception) { }
         val cur = ctx.contentResolver.query(
             ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
             arrayOf(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER),
@@ -528,7 +562,7 @@ class Hands(private val app: Context) {
         return try {
             launch(Intent(if (granted) Intent.ACTION_CALL else Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(n))))
             if (granted) "Calling now." else "Dialer opened with the number. The user must press call."
-        } catch (_: Exception) {
+        } catch (e: Exception) {
             "Couldn't start the call."
         }
     }
@@ -549,7 +583,7 @@ class Hands(private val app: Context) {
                 "sms", "smsto", "mailto", "whatsapp" -> "Opened the draft. Nothing is sent until the user presses send."
                 else -> "Opened."
             }
-        } catch (_: ActivityNotFoundException) {
+        } catch (e: ActivityNotFoundException) {
             "No app on this phone can open that."
         }
     }
@@ -570,7 +604,7 @@ class Hands(private val app: Context) {
         return try {
             launch(i)
             String.format(Locale.ENGLISH, "Alarm set for %02d:%02d.", hour, minute)
-        } catch (_: ActivityNotFoundException) {
+        } catch (e: ActivityNotFoundException) {
             "No clock app found."
         }
     }
@@ -585,7 +619,7 @@ class Hands(private val app: Context) {
         return try {
             launch(i)
             "Timer started for $seconds seconds."
-        } catch (_: ActivityNotFoundException) {
+        } catch (e: ActivityNotFoundException) {
             "No clock app found."
         }
     }

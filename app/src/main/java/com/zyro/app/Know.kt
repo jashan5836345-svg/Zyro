@@ -8,7 +8,6 @@ object Know {
 
     private fun has(t: String, vararg w: String) = w.any { t.contains(it) }
 
-    /** Words people use for things in apps (so "reel", "short", "status" mean something to the agent). */
     private val WORDS = listOf(
         listOf("reel", "रील", "reels", "short", "शॉर्ट") to "Reel/Short = a short vertical full-screen video. Instagram: Reels tab (bottom bar, film icon). YouTube: Shorts tab (bottom bar). Swipe UP (scroll_down) = next reel. Right-side icons: heart=like, speech bubble=comments, paper plane=share/send, ⋮=more, music note=audio.",
         listOf("story", "स्टोरी") to "Story = a photo/video that disappears after 24 h. Instagram: round profile pictures in a row at the top of Home; tap one to watch, tap right edge for the next.",
@@ -23,7 +22,6 @@ object Know {
         listOf("comment", "कमेंट") to "Comment = speech-bubble icon; the box says 'Add a comment…'; tap the arrow/Post to send (only if the user asked).",
     )
 
-    /** How-to knowledge keyed by what the user wants to do. */
     private val HOWTO = listOf(
         listOf("download", "डाउनलोड", "save video", "वीडियो सेव") to
             "DOWNLOADING VIDEOS: YouTube: HOW TO DOWNLOAD (checked on a real phone): there is NO Download button in the row under the video (that row is: channel photo, Subscribe, Like, Dislike, Share, a sparkle icon, and a ⋯ More button). Route A, on the open video page: tap the ⋯ (More / three dots) button at the right end of that row; a sheet opens with Save, Thanks, Download, Report; tap Download. Route B, in search results, a channel page or a list: tap the ⋮ (More options) at the right of the video's title; the menu shows Play next in queue, Save to Watch later, Save to playlist, Download video, Share, Remix, Report; tap 'Download video'. Route B is faster, use it when you are on a list. Then a 'Download quality' dialog appears: choose 'Medium (360p)' (the free maximum) or 'Low (144p)'; the 720p/1080p options are YouTube Premium only, never pick them; then tap the Download button at the bottom of the dialog. If the user asked 360p pick Medium (360p). It is done when the dialog closes and a download starts; downloaded videos are listed in You tab > Downloads. Shorts cannot be downloaded (their ⋯ menu has only Description, Captions, Quality, Not interested, Don't recommend, Report): tell the user honestly. Live streams and some videos do not allow it. Do not open downloader websites or apps (unsafe). Instagram: on a public reel tap the paper-plane (Share), then look for Download in the sheet; if it is missing the reel cannot be saved. Facebook: ⋮ > Save video (saves inside Facebook). WhatsApp: media goes to Gallery when auto-download is on; for a status use the download/save icon if shown. Telegram: tap the video then ⋮ > Save to Gallery.",
@@ -91,7 +89,6 @@ object Know {
         listOf("mute", "म्यूट", "block", "ब्लॉक", "clear", "export", "report", "disappearing", "theme") to "WA CHAT OPTIONS: inside the chat ⋮: Mute notifications, Disappearing messages, Chat theme, Search, Media links and docs, View contact; ⋮ > More: Report, Block, Clear chat, Export chat, Add shortcut, Add to list. Block/Clear/Report only when the user clearly asked and confirmed.",
         listOf("verify", "email", "two-step", "security") to "WA SECURITY: Settings page cards 'Verify with email' and 'Add extra security (two-step verification)': Add email / Set up. Never type a PIN or code that the user did not give."
     )
-    /** Step-by-step YouTube procedures, seen on the owner's phone. Only the ones that match the task are used. */
     private val YT_FLOWS = listOf(
         listOf("like", "लाइक") to "YT LIKE: on the video page tap the thumbs-up in the row under the title (it turns dark/filled). In Shorts: the thumbs-up on the right edge. Tap once only; tapping again removes the like.",
         listOf("subscribe", "सब्सक्राइब") to "YT SUBSCRIBE: the black 'Subscribe' button next to the channel name (video page, Shorts bottom-left, channel page). It then reads 'Subscribed'. For the bell: tap 'Subscribed' to open Notifications: All, Personalized, None, Unsubscribe. Do not tap Unsubscribe unless asked.",
@@ -105,10 +102,8 @@ object Know {
         listOf("upload", "अपलोड", "create", "banao", "बनाओ", "post", "go live") to "YT CREATE: the + in the middle of the bottom bar opens the camera with Video / Short / Live / Post at the bottom. Short: 'Add sound' on top, the round red record button, 'Add' (bottom left) opens the Gallery to pick a clip (tick it, Next, Done/trim), then Text/Trim/Filters/Captions/Voiceover, Next, 'Add details' (title, Visibility Public, Location, Audience, Allow remixing, Comments), then the black 'Upload Short' button. NEVER press Upload Short or Delete unless the user clearly told you to upload or delete that video. Saved drafts: 'Save draft'. To cancel an upload: Your videos > the video > Cancel upload > Delete.",
     )
 
-    /** Extra, compact phone-use skills that apply to every task. */
     private const val CORE = "PHONE SKILLS: (1) Prefer the app's search box over scrolling. (2) A bottom bar of 4-5 icons = the app's main sections; the top-right icons are usually search/notifications/menu. (3) ⋮ or ⋯ = More options; ≡ = menu; ← or < = back; ✕ = close. (4) A bottom sheet or dialog must be dealt with before anything behind it works. (5) Loading spinner = use wait, do not tap. (6) If an element is not in the list, it may need a scroll or a swipe; rows of buttons can scroll sideways. (7) Be fast: one decisive action per step, no repeating something that did nothing."
 
-    /** Returns the knowledge that fits this task and this app, or an empty string. */
     fun forTask(job: String, pkg: String): String {
         val t = job.lowercase()
         val sb = StringBuilder()

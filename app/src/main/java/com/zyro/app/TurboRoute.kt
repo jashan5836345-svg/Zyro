@@ -5,6 +5,11 @@ import android.net.Uri
 import java.net.URLEncoder
 import java.util.Locale
 
+/**
+ * Fast command shortcut layer for Zyro.
+ * Executes direct app launches, YouTube/Google searches, and quick screen clicks
+ * without waiting on multi-step planner loops when intent is clear.
+ */
 object TurboRoute {
 
     private val OPEN_VERBS = setOf(
@@ -30,13 +35,10 @@ object TurboRoute {
             .trim()
         if (clean.isBlank()) return null
 
-        if (AutonomousSkills.isNewsBriefingCommand(clean)) {
-            return AutonomousSkills.runNewsBriefing(hands.appContext, raw)
-        }
-
         val tokens = clean.split(" ")
         if (tokens.size > 10) return null
 
+        // 1. Fast YouTube search/play shortcut
         val hasYt = tokens.any { it in setOf("youtube", "yt", "यूट्यूब", "यूटूब") }
         val hasSearch = tokens.any { it in SEARCH_VERBS }
         if (hasYt && hasSearch) {
@@ -46,55 +48,72 @@ object TurboRoute {
                     it !in FILLERS &&
                     it !in setOf("video", "वीडियो", "song", "गाना", "shorts", "शॉर्ट्स")
             }.joinToString(" ").trim()
-            if (query.isNotEmpty()) return openYouTubeSearch(hands, query)
+            if (query.isNotEmpty()) {
+                return openYouTubeSearch(hands, query)
+            }
         }
 
+        // 2. Fast Google search shortcut
         val hasGoogle = tokens.any { it in setOf("google", "गूगल") }
         if (hasGoogle && hasSearch) {
             val query = tokens.filter {
                 it !in setOf("google", "गूगल") && it !in SEARCH_VERBS && it !in FILLERS
             }.joinToString(" ").trim()
-            if (query.isNotEmpty()) return openGoogleSearch(hands, query)
+            if (query.isNotEmpty()) {
+                return openGoogleSearch(hands, query)
+            }
         }
 
+        // 3. Fast direct app open
         val hasOpen = tokens.any { it in OPEN_VERBS }
         if (hasOpen && tokens.size <= 5) {
             val appName = tokens.filter { it !in OPEN_VERBS && it !in FILLERS }.joinToString(" ").trim()
             val entry = AppAtlas.findEntry(appName)
-            if (entry != null) return launchPackage(hands, entry.pkg, entry.name)
+            if (entry != null) {
+                return launchPackage(hands, entry.pkg, entry.name)
+            }
         }
 
         return null
     }
 
-    private fun launchPackage(hands: Hands, pkg: String, displayName: String): String = try {
-        val intent = hands.appContext.packageManager.getLaunchIntentForPackage(pkg)
-        if (intent != null) {
-            hands.openActivity(intent)
-            "$displayName खोल दिया।"
-        } else {
+    private fun launchPackage(hands: Hands, pkg: String, displayName: String): String {
+        return try {
+            val pm = hands.appContext.packageManager
+            val intent = pm.getLaunchIntentForPackage(pkg)
+            if (intent != null) {
+                hands.openActivity(intent)
+                "$displayName खोल दिया।"
+            } else {
+                hands.openApp(displayName)
+            }
+        } catch (_: Exception) {
             hands.openApp(displayName)
         }
-    } catch (_: Exception) {
-        hands.openApp(displayName)
     }
 
-    private fun openYouTubeSearch(hands: Hands, query: String): String = try {
-        val encoded = URLEncoder.encode(query, "UTF-8")
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=$encoded")).apply {
-            setPackage("com.google.android.youtube")
+    private fun openYouTubeSearch(hands: Hands, query: String): String {
+        return try {
+            val encoded = URLEncoder.encode(query, "UTF-8")
+            val uri = Uri.parse("https://www.youtube.com/results?search_query=$encoded")
+            val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                setPackage("com.google.android.youtube")
+            }
+            hands.openActivity(intent)
+            "YouTube पर $query खोल दिया।"
+        } catch (_: Exception) {
+            openGoogleSearch(hands, "$query youtube")
         }
-        hands.openActivity(intent)
-        "YouTube पर $query खोल दिया।"
-    } catch (_: Exception) {
-        openGoogleSearch(hands, "$query youtube")
     }
 
-    private fun openGoogleSearch(hands: Hands, query: String): String = try {
-        val encoded = URLEncoder.encode(query, "UTF-8")
-        hands.openActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=$encoded")))
-        "$query सर्च खोल दिया।"
-    } catch (e: Exception) {
-        "सर्च नहीं खुल पाया: ${e.message}"
+    private fun openGoogleSearch(hands: Hands, query: String): String {
+        return try {
+            val encoded = URLEncoder.encode(query, "UTF-8")
+            val uri = Uri.parse("https://www.google.com/search?q=$encoded")
+            hands.openActivity(Intent(Intent.ACTION_VIEW, uri))
+            "$query सर्च खोल दिया।"
+        } catch (e: Exception) {
+            "सर्च नहीं खुल पाया: ${e.message}"
+        }
     }
 }

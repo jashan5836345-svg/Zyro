@@ -26,10 +26,6 @@ class Assistant private constructor(private val app: Context) {
         fun get(ctx: Context): Assistant {
             val a = ctx.applicationContext
             Prefs.init(a)
-            AppContextMemory.init(a)
-            WorkflowMemory.init(a)
-            SelfHealingMemory.init(a)
-            GoalAndSafetyMemory.init(a)
             Tv.init(a)
             Extras.init(a)
             Comms.init(a)
@@ -42,14 +38,12 @@ class Assistant private constructor(private val app: Context) {
             Life.init(a)
             Stark.init(a)
             Agent.init(a)
-            Mission.init(a)
-            AppPlaybook.warmUp()
-            AutonomousSkills.warmUp(a)
             Live.init(a)
             Genius.init(a)
             return inst ?: synchronized(this) { inst ?: Assistant(a).also { inst = it } }
         }
 
+        /** Saying one of these switches Zyro off completely. */
         private val OFF_PHRASES = listOf(
             "stop listening", "listening band", "sunna band", "सुनना बंद", "सुनना बन्द",
             "बंद हो जाओ", "बंद हो जा", "good night", "गुड नाइट", "turn off micro", "micro band", "माइक्रो बंद"
@@ -57,7 +51,6 @@ class Assistant private constructor(private val app: Context) {
     }
 
     val hands = Hands(app)
-    private val brain = Brain(hands)
     val voice = Voice(app)
     private val main = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
@@ -70,21 +63,25 @@ class Assistant private constructor(private val app: Context) {
     @Volatile var active = false
         private set
 
+    /** How loud you are right now (0..1) - the orb on the home screen moves with it. */
     @Volatile var level = 0f
 
+    /** What Zyro is doing now: one of OrbView.IDLE / LISTEN / THINK / SPEAK. */
     @Volatile var mode = OrbView.IDLE
         private set
 
     val transcript = StringBuilder()
-    var onChange: (() -> Unit)? = null
+    var onChange: (() -> Unit)? = null // called on the main thread
     var status = "Ready"
         private set
 
+    /** Live mode / agent put their lines into the same transcript. */
     fun note(line: String) {
         Doctor.soft(app, line)
         main.post { log(line) }
     }
 
+    /** Everything shown in the transcript, for the Copy log button. */
     fun logText(): String {
         val crash = CrashLog.last(app)
         return transcript.toString() + if (crash.isNotBlank()) "\n\n===== LAST CRASH =====\n" + crash else ""
@@ -94,6 +91,7 @@ class Assistant private constructor(private val app: Context) {
     private var liveMood = -1
     private var liveMoodAt = 0L
 
+    /** While live: the orb listens when you talk and speaks when Zyro talks. */
     fun liveLevel(l: Float, m: Int) {
         level = l.coerceIn(0f, 1f)
         val now = System.currentTimeMillis()
@@ -104,6 +102,7 @@ class Assistant private constructor(private val app: Context) {
         }
     }
 
+    /** Live voice mode owns the microphone while it runs; the normal listener steps aside. */
     fun setLive(on: Boolean) {
         main.post {
             liveActive = on
@@ -121,6 +120,11 @@ class Assistant private constructor(private val app: Context) {
         }
     }
 
+    private fun cleanSpeech(raw: String): String {
+        val stripped = Emotion.strip(raw)
+        return Brain.sanitizeSpokenText(stripped)
+    }
+
     private fun log(line: String) {
         if (line.startsWith("${Prefs.friendName}: ")) Safety.lastSpoken = line.removePrefix("${Prefs.friendName}: ")
         transcript.append(line).append("\n\n")
@@ -133,6 +137,8 @@ class Assistant private constructor(private val app: Context) {
         mode = m
         onChange?.invoke()
     }
+
+    // ---------- Public controls ----------
 
     private val batteryReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(c: Context?, i: Intent?) {
@@ -164,7 +170,7 @@ class Assistant private constructor(private val app: Context) {
             main.postDelayed({
                 if (ringHandled || !active) return@postDelayed
                 ringHandled = true
-                if (try { Busy.onRing(app, lastRingNumber) } catch (_: Exception) { false }) return@postDelayed
+                if (try { Busy.onRing(app, lastRingNumber) } catch (e: Exception) { false }) return@postDelayed
                 val msg = Comms.incomingCallText(lastRingNumber) ?: return@postDelayed
                 generation++
                 recognizer?.cancel()
@@ -179,13 +185,13 @@ class Assistant private constructor(private val app: Context) {
     private val habitTick = object : Runnable {
         override fun run() {
             if (!active) return
-            try { Pro.tick() } catch (_: Exception) { }
-            try { Plus.tick() } catch (_: Exception) { }
-            try { Safety.tick() } catch (_: Exception) { }
-            try { Life.tick() } catch (_: Exception) { }
-            try { Stark.tick() } catch (_: Exception) { }
-            try { Nudge.tick(app) } catch (_: Exception) { }
-            try { Cal.tick(app) } catch (_: Exception) { }
+            try { Pro.tick() } catch (e: Exception) { }
+            try { Plus.tick() } catch (e: Exception) { }
+            try { Safety.tick() } catch (e: Exception) { }
+            try { Life.tick() } catch (e: Exception) { }
+            try { Stark.tick() } catch (e: Exception) { }
+            try { Nudge.tick(app) } catch (e: Exception) { }
+            try { Cal.tick(app) } catch (e: Exception) { }
             if (mode == OrbView.LISTEN) {
                 val q = Comms.habitOffer()
                 if (q != null) {
@@ -203,6 +209,7 @@ class Assistant private constructor(private val app: Context) {
 
     private val announceQueue = java.util.concurrent.ConcurrentLinkedQueue<String>()
 
+    /** Queues a sentence (for example a new message) to be spoken as soon as Zyro is idle. */
     fun announce(text: String) {
         if (liveActive && Live.say(text)) return
         if (!active) return
@@ -239,7 +246,7 @@ class Assistant private constructor(private val app: Context) {
             listen()
             return
         }
-        val g = try { Jarvis.greeting(app) } catch (_: Exception) { null }
+        val g = try { Jarvis.greeting(app) } catch (e: Exception) { null }
         if (g == null) {
             listen()
             return
@@ -256,13 +263,15 @@ class Assistant private constructor(private val app: Context) {
                 try {
                     app.registerReceiver(batteryReceiver, android.content.IntentFilter(Intent.ACTION_BATTERY_LOW))
                     batteryRegistered = true
-                } catch (_: Exception) { }
+                } catch (e: Exception) {
+                }
             }
             if (!phoneRegistered) {
                 try {
                     app.registerReceiver(phoneReceiver, android.content.IntentFilter(android.telephony.TelephonyManager.ACTION_PHONE_STATE_CHANGED))
                     phoneRegistered = true
-                } catch (_: Exception) { }
+                } catch (e: Exception) {
+                }
             }
             main.postDelayed(habitTick, 60_000)
             Gestures.onFaceDown = { faceDownNotes.clear() }
@@ -290,11 +299,11 @@ class Assistant private constructor(private val app: Context) {
     fun stopConversation() {
         main.post {
             if (batteryRegistered) {
-                try { app.unregisterReceiver(batteryReceiver) } catch (_: Exception) { }
+                try { app.unregisterReceiver(batteryReceiver) } catch (e: Exception) { }
                 batteryRegistered = false
             }
             if (phoneRegistered) {
-                try { app.unregisterReceiver(phoneReceiver) } catch (_: Exception) { }
+                try { app.unregisterReceiver(phoneReceiver) } catch (e: Exception) { }
                 phoneRegistered = false
             }
             main.removeCallbacks(habitTick)
@@ -303,6 +312,7 @@ class Assistant private constructor(private val app: Context) {
             AirControl.stop()
             Live.stop()
             Agent.cancel()
+            Brain.clearHistory()
             Pro.stop(app)
             Pro.translateLang = null
             Pro.capKind = null
@@ -323,6 +333,8 @@ class Assistant private constructor(private val app: Context) {
             ListenService.stop(app)
         }
     }
+
+    // ---------- Listening ----------
 
     private fun listen() {
         if (!active || liveActive || Prefs.liveOnly) return
@@ -362,6 +374,34 @@ class Assistant private constructor(private val app: Context) {
     private var speechStart = 0L
     private var rmsSum = 0f
     private var rmsCount = 0
+    private var savedVol = -1
+
+    /** Two claps: shout "I am here" loudly so the phone can be found. */
+    private fun foundMe() {
+        if (!active) return
+        generation++
+        recognizer?.cancel()
+        try {
+            val am = app.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+            savedVol = am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
+            am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC), 0)
+        } catch (e: Exception) {
+        }
+        val line = if (Prefs.jarvisMode) "मैं यहाँ हूँ सर! मैं यहाँ हूँ सर! मैं यहाँ हूँ सर!" else "मैं यहाँ हूँ! मैं यहाँ हूँ! मैं यहाँ हूँ!"
+        log("${Prefs.friendName}: $line")
+        state("Speaking…", OrbView.SPEAK)
+        voice.speak(line) {
+            try {
+                if (savedVol >= 0) {
+                    val am = app.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+                    am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, savedVol, 0)
+                }
+            } catch (e: Exception) {
+            }
+            savedVol = -1
+            if (active) listen() else state("Ready", OrbView.IDLE)
+        }
+    }
 
     private val faceDownNotes = ArrayList<String>()
 
@@ -415,6 +455,7 @@ class Assistant private constructor(private val app: Context) {
         override fun onEvent(eventType: Int, params: Bundle?) {}
     }
 
+    /** Words that count as saying the wake word "Hey Zyro" (speech recognisers spell it many ways). */
     private fun wakeWords(): List<String> {
         val base = mutableListOf(
             "zyro", "ziro", "zairo", "jairo", "zero", "ज़ाइरो", "जाइरो", "ज़ायरो", "जायरो", "ज़ीरो", "जीरो", "ज़ाइरा", "sayro", "sairo", "zayro", "jyro", "jiro", "zyra", "सायरो", "जायरो")
@@ -428,7 +469,7 @@ class Assistant private constructor(private val app: Context) {
         val gen = ++generation
         state("Thinking…", OrbView.THINK)
         Thread {
-            val r = try { Pro.translate(text) } catch (_: Exception) { null }
+            val r = try { Pro.translate(text) } catch (e: Exception) { null }
             main.post {
                 if (gen != generation) return@post
                 if (r == null) {
@@ -453,7 +494,7 @@ class Assistant private constructor(private val app: Context) {
         val gen = ++generation
         state("Thinking…", OrbView.THINK)
         Thread {
-            val r = try { Pro.finishCapture() } catch (_: Exception) { "सेव नहीं कर पाया।" }
+            val r = try { Pro.finishCapture() } catch (e: Exception) { "सेव नहीं कर पाया।" }
             main.post {
                 if (gen != generation) return@post
                 log("${Prefs.friendName}: $r")
@@ -514,7 +555,7 @@ class Assistant private constructor(private val app: Context) {
             if (rest.isBlank()) {
                 awakeUntil = System.currentTimeMillis() + 25_000
                 log("You: $text")
-                val yes = "हाँ, बोलो।"
+                val yes = if (Prefs.jarvisMode) "जी सर, बोलिए।" else "हाँ, बोलो।"
                 log("${Prefs.friendName}: $yes")
                 state("Speaking…", OrbView.SPEAK)
                 voice.speak(yes) { if (active) listen() }
@@ -526,79 +567,117 @@ class Assistant private constructor(private val app: Context) {
         log("You: $text")
         val lower = text.lowercase(Locale.getDefault())
         if (text.length < 30 && OFF_PHRASES.any { lower.contains(it) }) {
-            val bye = "ठीक है, बाय! जब मन करे, फिर बुला लेना।"
+            val bye = if (Prefs.jarvisMode) "ठीक है सर, जब भी ज़रूरत हो आवाज़ दीजिएगा।" else "ठीक है, बाय! जब मन करे, फिर बुला लेना।"
             log("${Prefs.friendName}: $bye")
             state("Speaking…", OrbView.SPEAK)
             voice.speak(bye) { stopConversation() }
             return
         }
-        val words = text.split(Regex("\\s+")).filter { it.isNotBlank() }
-        val pendingMission = Mission.handlePending(text, words)
-        if (pendingMission != null) {
-            log("${Prefs.friendName}: $pendingMission")
-            state("Speaking…", OrbView.SPEAK)
-            speakThenListen(pendingMission)
-            return
-        }
-        val missionReply = Mission.handle(app, hands, Local.strip(lower), text)
-        if (missionReply != null) {
-            log("${Prefs.friendName}: $missionReply")
-            state("Speaking…", OrbView.SPEAK)
-            speakThenListen(missionReply)
-            return
-        }
-        if (AutonomousSkills.isNewsBriefingCommand(lower)) {
-            state("Thinking…", OrbView.THINK)
-            Thread {
-                val briefing = try {
-                    AutonomousSkills.runNewsBriefing(app, text)
-                } catch (_: Exception) {
-                    "अभी ताज़ा खबरें fetch नहीं हो पाईं, थोड़ा बाद फिर से पूछें।"
-                }
-                main.post {
-                    log("${Prefs.friendName}: $briefing")
-                    state("Speaking…", OrbView.SPEAK)
-                    speakThenListen(briefing)
-                }
-            }.start()
-            return
-        }
         think(text)
     }
+
+    // ---------- Playbook Bridge ----------
+
+    private val handsBridge by lazy {
+        HandsBridge(
+            executeStep = { step, landmarks, pkg ->
+                try {
+                    val prompt = "Execute this UI step in $pkg: $step (Landmarks: ${landmarks.joinToString(", ")})"
+                    Brain.reply(hands, prompt, prompt.split(Regex("\\s+")), prompt).isNotBlank()
+                } catch (_: Exception) {
+                    false
+                }
+            },
+            pauseForUser = { reason ->
+                main.post {
+                    log("${Prefs.friendName}: $reason")
+                    state("Speaking…", OrbView.SPEAK)
+                    speakThenListen(reason)
+                }
+            }
+        )
+    }
+
+    private fun runPlaybookFast(text: String): String? {
+        return try {
+            val plan = PlaybookRunner.planFromCommand(text)
+            when (plan) {
+                is PlaybookRunner.ExecutionPlan.DirectIntent -> {
+                    if (handsBridge.executePlan(app, plan)) {
+                        "ठीक है, ${plan.appName} खोल दिया है।"
+                    } else null
+                }
+                is PlaybookRunner.ExecutionPlan.UiSteps -> {
+                    val low = text.lowercase(Locale.getDefault())
+                    val isSimpleOpen = low.startsWith("open ") || low.endsWith(" kholo") || low.endsWith(" खोलो") || low.endsWith(" open")
+                    if (isSimpleOpen && PlaybookRunner.launchApp(app, plan.packageName)) {
+                        "ठीक है, ${plan.appName} खोल दिया है।"
+                    } else {
+                        null
+                    }
+                }
+                is PlaybookRunner.ExecutionPlan.FallbackLaunch -> null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    // ---------- Thinking and speaking ----------
 
     private fun think(text: String) {
         val gen = ++generation
         state("Thinking…", OrbView.THINK)
         val t0 = android.os.SystemClock.uptimeMillis()
         Thread {
-            try { Soul.observe(text) } catch (_: Exception) { }
+            try { Soul.observe(text) } catch (e: Exception) { }
             var usedAi = false
             val reply = try {
-                if (Smart.persona != null && !Smart.modeCommand(text)) {
+                val pendingAgent = Agent.handlePending(text, text.trim().split(Regex("\\s+")).filter { it.isNotBlank() })
+                if (pendingAgent != null) {
+                    pendingAgent
+                } else if (Smart.persona != null && !Smart.modeCommand(text)) {
                     usedAi = true
-                    brain.reply(Smart.wrap(text))
+                    val wrapped = Smart.wrap(text)
+                    Brain.reply(hands, wrapped, wrapped.split(Regex("\\s+")), wrapped)
                 } else {
-                    Extras.chain(hands, text) { if (!Net.online(app)) Net.OFFLINE_MSG else { usedAi = true; brain.reply(it) } }
-                        ?: Local.handle(hands, text)?.also { Habit.record(text) }
-                        ?: run { if (!Net.online(app)) Net.OFFLINE_MSG else { usedAi = true; brain.reply(text) } }
+                    Extras.chain(hands, text) {
+                        if (!Net.online(app)) Net.OFFLINE_MSG else {
+                            usedAi = true
+                            val ctx = AppPlaybook.buildContextForCommand(it)
+                            val enriched = if (ctx.isNotBlank()) "$it\n\n[APP PLAYBOOK]\n$ctx" else it
+                            Brain.reply(hands, enriched, it.split(Regex("\\s+")), enriched)
+                        }
+                    } ?: Local.handle(hands, text)?.also { Habit.record(text) }
+                        ?: runPlaybookFast(text)?.also { Habit.record(text) }
+                        ?: run {
+                            if (!Net.online(app)) Net.OFFLINE_MSG else {
+                                usedAi = true
+                                val ctx = AppPlaybook.buildContextForCommand(text)
+                                val enriched = if (ctx.isNotBlank()) "$text\n\n[APP PLAYBOOK]\n$ctx" else text
+                                Brain.reply(hands, enriched, text.split(Regex("\\s+")), enriched)
+                            }
+                        }
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
                 "सॉरी, कुछ गड़बड़ हो गई।"
             }
-            if (usedAi) Thread { try { Memory.learn() } catch (_: Exception) { } }.start()
+            if (usedAi) Thread { try { Memory.learn() } catch (e: Exception) { } }.start()
             val took = android.os.SystemClock.uptimeMillis() - t0
             main.post {
                 if (gen != generation) return@post
                 log("⏱ ${took} ms (" + (if (usedAi) "AI" else "instant") + ")")
-                if (reply.isNotBlank()) log("${Prefs.friendName}: ${Emotion.strip(reply)}")
+                val spoken = cleanSpeech(reply)
+                if (spoken.isNotBlank()) log("${Prefs.friendName}: $spoken")
                 state("Speaking…", OrbView.SPEAK)
-                speakThenListen(reply)
+                speakThenListen(spoken)
             }
         }.start()
     }
 
     private fun speakThenListen(reply: String) {
-        if (reply.isBlank()) {
+        val spoken = cleanSpeech(reply)
+        if (spoken.isBlank()) {
             awakeUntil = System.currentTimeMillis() + 25_000
             if (active) listen() else state("Ready", OrbView.IDLE)
             return
@@ -610,7 +689,7 @@ class Assistant private constructor(private val app: Context) {
             return
         }
         val my = generation
-        voice.speak(reply) {
+        voice.speak(spoken) {
             stopBarge()
             awakeUntil = System.currentTimeMillis() + 25_000
             if (active) listen() else state("Ready", OrbView.IDLE)
@@ -618,6 +697,7 @@ class Assistant private constructor(private val app: Context) {
         startBarge(my)
     }
 
+    /** Called by the camera screen when a photo is ready. */
     fun describePhoto(jpegBase64: String) {
         main.post {
             if (!active) return@post
@@ -631,13 +711,35 @@ class Assistant private constructor(private val app: Context) {
             Pro.docMode = false
             val cam = Plus.camPrompt
             Plus.camPrompt = null
-            val reply = try {
-                if (doc) Pro.docReply(brain.describeImage(jpegBase64, Pro.DOC_PROMPT))
-                else if (cam != null) brain.describeImage(jpegBase64, cam)
-                else brain.describeImage(jpegBase64)
-            } catch (_: Exception) {
+            val prompt = when {
+                doc -> Pro.DOC_PROMPT
+                cam != null -> cam
+                else -> "इस फोटो में क्या है? हिंदी (थोड़ी English मिलाकर) में 3 से 4 छोटे वाक्यों में बताओ।"
+            }
+            val rawReply = try {
+                Brain.quickJson(
+                    prompt = "$prompt\nReturn JSON: {\"answer\":\"...\"}",
+                    maxTokens = 400,
+                    maxTotalMs = 12000L,
+                    preferFast = false,
+                    imageBase64 = jpegBase64
+                )?.let { rawJson ->
+                    try {
+                        val s = rawJson.indexOf('{')
+                        val e = rawJson.lastIndexOf('}')
+                        if (s >= 0 && e > s) {
+                            org.json.JSONObject(rawJson.substring(s, e + 1)).optString("answer", rawJson)
+                        } else {
+                            rawJson
+                        }
+                    } catch (_: Exception) {
+                        rawJson
+                    }
+                } ?: "फोटो नहीं देख पाया।"
+            } catch (e: Exception) {
                 "फोटो नहीं देख पाया।"
             }
+            val reply = if (doc) Pro.docReply(rawReply) else Brain.sanitizeSpokenText(rawReply)
             main.post {
                 if (gen != generation) return@post
                 log("${Prefs.friendName}: $reply")
@@ -647,6 +749,8 @@ class Assistant private constructor(private val app: Context) {
             }
         }.start()
     }
+
+    // ---------- Interrupting while Zyro speaks ----------
 
     private val STOP_WORDS = setOf("रुको", "रुक", "ruko", "ruk", "चुप", "chup", "stop", "बस", "bas", "ठहरो", "thehro", "रुकिए")
 
@@ -689,7 +793,8 @@ class Assistant private constructor(private val app: Context) {
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                     putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, app.packageName)
                 })
-            } catch (_: Exception) { }
+            } catch (e: Exception) {
+            }
         }
     }
 
@@ -703,9 +808,12 @@ class Assistant private constructor(private val app: Context) {
         try {
             bargeRec?.cancel()
             bargeRec?.destroy()
-        } catch (_: Exception) { }
+        } catch (e: Exception) {
+        }
         bargeRec = null
     }
+
+    // ---------- Keep the CPU awake while listening ----------
 
     private fun acquireWake() {
         try {
@@ -714,13 +822,15 @@ class Assistant private constructor(private val app: Context) {
             wl.setReferenceCounted(false)
             wl.acquire()
             wakeLock = wl
-        } catch (_: Exception) { }
+        } catch (e: Exception) {
+        }
     }
 
     private fun releaseWake() {
         try {
             wakeLock?.let { if (it.isHeld) it.release() }
-        } catch (_: Exception) { }
+        } catch (e: Exception) {
+        }
         wakeLock = null
     }
 }
