@@ -3,6 +3,7 @@ package com.zyro.app
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 import java.io.BufferedReader
@@ -473,8 +474,8 @@ object Agent {
         val e = URLEncoder.encode(q, "UTF-8")
         val sp = if (latest) "&sp=CAISAhAB" else "&sp=EgIQAQ%253D%253D"
         try {
-            val i = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://www.youtube.com/results?search_query=$e$sp"))
-            i.addFlags(android.content.Intent.ACTION_ACTIVITY_NEW_TASK)
+            val i = Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://www.youtube.com/results?search_query=$e$sp"))
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             i.setPackage("com.google.android.youtube")
             ctx.startActivity(i)
         } catch (_: Exception) {
@@ -559,7 +560,7 @@ object Agent {
     ): JSONObject? {
         val key = Prefs.apiKey.trim()
         if (key.isEmpty()) return null
-        val guidance = AppPlaybook.buildContextForCommand("$job $pkg")
+        val guidance = AppPlaybook.buildContextForCommand("$job$pkg")
         val habits = getHabits(ctx)
         val hist = if (actionHistory.isEmpty()) "none" else actionHistory.joinToString(" -> ")
 
