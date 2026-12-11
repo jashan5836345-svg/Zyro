@@ -8,9 +8,8 @@ import java.util.Locale
 
 /**
  * PlaybookRunner.kt
- * User ke command, Layer 2 context memory, Layer 3 learned workflows, Layer 4 self-healing
- * hints, aur Layer 5 goal/safety context ko samajhkar sabse tez execution plan banata hai
- * (DirectIntent, UiSteps, ya FallbackLaunch).
+ * File 2 of 3: User ke command ko samajhkar sabse tez execution plan banata hai
+ * (ya toh seedha Deep-Link Intent ya phir AppPlaybook ke UI steps).
  */
 object PlaybookRunner {
 
@@ -41,16 +40,15 @@ object PlaybookRunner {
         rawCommand: String,
         targetQuery: String? = null,
         phoneOrUser: String? = null,
-        destination: String? = null,
-        context: Context? = null
+        destination: String? = null
     ): ExecutionPlan {
-        val lower = rawCommand.lowercase(Locale.ROOT)
-        val detectedGuide = AppPlaybook.detectAppFromCommand(rawCommand)
-        val guide = detectedGuide ?: resolvePreferredGuide(lower, context)
+        val guide = AppPlaybook.detectAppFromCommand(rawCommand)
             ?: return ExecutionPlan.FallbackLaunch(
                 packageName = "",
-                reason = "No matching app found in AppPlaybook, AppContextMemory, or WorkflowMemory for command: $rawCommand"
+                reason = "No matching app found in AppPlaybook for command: $rawCommand"
             )
+
+        val lower = rawCommand.lowercase(Locale.ROOT)
 
         when (guide.packageName) {
             "com.whatsapp" -> {
@@ -73,7 +71,7 @@ object PlaybookRunner {
             }
 
             "com.google.android.apps.maps" -> {
-                val dest = destination ?: targetQuery ?: extractAfterKeyword(lower, listOf("to ", "for ", "navigate ", "par ", "pe "))
+                val dest = destination ?: targetQuery ?: extractAfterKeyword(lower, listOf("to ", "for ", "navigate "))
                 if (!dest.isNullOrBlank()) {
                     val uri = Uri.parse("google.navigation:q=${Uri.encode(dest.trim())}")
                     return ExecutionPlan.DirectIntent(
@@ -104,7 +102,7 @@ object PlaybookRunner {
             }
 
             "com.spotify.music" -> {
-                val q = targetQuery ?: extractAfterKeyword(lower, listOf("play ", "song ", "search ", "chalao ", "chala "))
+                val q = targetQuery ?: extractAfterKeyword(lower, listOf("play ", "song ", "search "))
                 if (!q.isNullOrBlank()) {
                     val uri = Uri.parse("spotify:search:${Uri.encode(q.trim())}")
                     return ExecutionPlan.DirectIntent(
@@ -120,7 +118,7 @@ object PlaybookRunner {
             }
 
             "com.google.android.youtube" -> {
-                val q = targetQuery ?: extractAfterKeyword(lower, listOf("play ", "watch ", "search ", "chalao ", "chala "))
+                val q = targetQuery ?: extractAfterKeyword(lower, listOf("play ", "watch ", "search "))
                 if (!q.isNullOrBlank()) {
                     val uri = Uri.parse("https://www.youtube.com/results?search_query=${Uri.encode(q.trim())}")
                     return ExecutionPlan.DirectIntent(
@@ -137,120 +135,25 @@ object PlaybookRunner {
         }
 
         val taskKey = inferTaskKey(lower, guide)
-        val playbookSteps = guide.workflows[taskKey]
+        val steps = guide.workflows[taskKey]
             ?: guide.workflows.values.firstOrNull()
             ?: listOf("Open ${guide.name} (${guide.packageName}) and perform requested action")
-
-        val learned = WorkflowMemory.findMatchingWorkflow(rawCommand, guide.packageName, context)
-        val combinedSteps = if (learned != null && learned.steps.isNotEmpty()) {
-            (learned.steps.map { "[Learned] $it" } + playbookSteps).distinct()
-        } else {
-            playbookSteps
-        }
-
-        val healingRule = SelfHealingMemory.suggestRecovery(guide.packageName, guide.uiLandmarks.joinToString(" | "), context)
-        val layer5Hint = if (context != null) {
-            GoalAndSafetyMemory.buildGoalAndSafetyContext(rawCommand, guide.packageName, context)
-        } else {
-            ""
-        }
-
-        val combinedWarning = buildString {
-            if (guide.warnings.isNotBlank()) append(guide.warnings.trim())
-            if (healingRule != null) {
-                if (isNotEmpty()) append(" | ")
-                append("Healing hint: ${healingRule.recoveryAction} (${healingRule.issueType})")
-            }
-            if (layer5Hint.isNotBlank()) {
-                if (isNotEmpty()) append(" | ")
-                append(layer5Hint.replace("\n", " ; "))
-            }
-        }
 
         return ExecutionPlan.UiSteps(
             appName = guide.name,
             packageName = guide.packageName,
             taskKey = taskKey,
-            steps = combinedSteps,
+            steps = steps,
             uiLandmarks = guide.uiLandmarks,
-            safetyWarning = combinedWarning
+            safetyWarning = guide.warnings
         )
     }
 
-    fun launchApp(context: Context, packageName: String, command: String = ""): Boolean {
-        val launchIntent = context.packageManager.getLaunchIntentForPackage(packageName)
-        if (launchIntent == null) {
-            if (command.isNotBlank()) {
-                SelfHealingMemory.recordFriction(
-                    packageName = packageName,
-                    screenText = command,
-                    issueType = "launch_intent_missing",
-                    recoveryAction = "open_app_via_launcher_or_search",
-                    healed = false,
-                    ctx = context
-                )
-            }
-            return false
-        }
+    fun launchApp(context: Context, packageName: String): Boolean {
+        val launchIntent = context.packageManager.getLaunchIntentForPackage(packageName) ?: return false
         launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(launchIntent)
-        SelfHealingMemory.markHealed(packageName, command, "launch_app", context)
-        if (command.isNotBlank()) {
-            GoalAndSafetyMemory.setActiveGoal(
-                goalText = command,
-                targetPackage = packageName,
-                status = "in_progress",
-                ctx = context
-            )
-            AppContextMemory.recordTaskOutcome(
-                command = command,
-                packageName = packageName,
-                success = true,
-                note = "launched via PlaybookRunner",
-                ctx = context
-            )
-            WorkflowMemory.recordWorkflow(
-                command = command,
-                packageName = packageName,
-                steps = listOf("launch_app($packageName)"),
-                success = true,
-                ctx = context
-            )
-        }
         return true
-    }
-
-    private fun resolvePreferredGuide(lower: String, context: Context?): AppPlaybook.AppGuide? {
-        val categoryHints = listOf(
-            "Food" to listOf("food", "khana", "eat", "biryani", "pizza", "burger", "order"),
-            "Grocery" to listOf("grocery", "sabzi", "milk", "vegetables"),
-            "Ride" to listOf("cab", "auto", "bike", "ride", "drop", "pickup"),
-            "Music" to listOf("song", "music", "gaana", "playlist"),
-            "Video" to listOf("video", "watch", "shorts", "movie"),
-            "Maps" to listOf("navigate", "directions", "map", "rasta")
-        )
-        for ((category, keywords) in categoryHints) {
-            if (keywords.any { lower.contains(it) }) {
-                val pref = AppContextMemory.getPreferredAppForCategory(category, context)
-                if (pref != null && pref.packageName.isNotBlank()) {
-                    val byPkg = findGuideForPreferredApp(pref.packageName, pref.appName)
-                    if (byPkg != null) return byPkg
-                }
-            }
-        }
-        return null
-    }
-
-    private fun findGuideForPreferredApp(packageName: String, appName: String): AppPlaybook.AppGuide? {
-        if (appName.isNotBlank()) {
-            val byName = AppPlaybook.detectAppFromCommand(appName)
-            if (byName != null) return byName
-        }
-        val pkgTail = packageName.substringAfterLast('.').lowercase(Locale.ROOT)
-        if (pkgTail.isNotBlank() && pkgTail.length >= 3) {
-            return AppPlaybook.detectAppFromCommand(pkgTail)
-        }
-        return null
     }
 
     private fun inferTaskKey(lower: String, guide: AppPlaybook.AppGuide): String {
