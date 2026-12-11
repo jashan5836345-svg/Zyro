@@ -1,7 +1,9 @@
 package com.zyro.app
 
 import android.content.Context
+import android.os.Environment
 import java.io.BufferedReader
+import java.io.File
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
@@ -22,7 +24,12 @@ object AutonomousSkills {
     }
 
     fun isVideoEditCommand(lowerCommand: String): Boolean {
-        return false
+        return listOf(
+            "video edit", "edit video", "ye wali video edit", "yeh wali video edit",
+            "clip to reel", "make reel", "reel banao", "video banao", "edit karo", "video edit karo"
+        ).any { lowerCommand.contains(it) } ||
+            (listOf("video", "वीडियो", "clip", "clips", "reel", "reels", "रील", "रील्स").any { lowerCommand.contains(it) } &&
+                listOf("edit", "एडिट", "trim", "cut", "caption", "captions", "banao", "बनाओ").any { lowerCommand.contains(it) })
     }
 
     fun isNewsBriefingCommand(lowerCommand: String): Boolean {
@@ -37,6 +44,9 @@ object AutonomousSkills {
     }
 
     fun isAutonomousSkillCommand(lowerCommand: String): Boolean {
+        val clipOrReel = isVideoEditCommand(lowerCommand) ||
+            listOf("clip", "clips", "reel", "reels", "highlight", "highlights", "edit", "एडिट", "रील", "रील्स")
+                .any { lowerCommand.contains(it) }
         val socialRoutine = listOf("instagram", "insta", "x (twitter)", "twitter", "threads", "social", "इंस्टाग्राम", "रील्स")
             .any { lowerCommand.contains(it) } &&
             listOf("trend", "trending", "viral", "routine", "feed", "post", "dm", "reply", "कंटेंट", "ट्रेंड", "वायरल")
@@ -45,16 +55,62 @@ object AutonomousSkills {
             .any { lowerCommand.contains(it) } &&
             listOf("post", "share", "reel", "instagram", "whatsapp", "telegram", "भेज", "शेयर")
                 .any { lowerCommand.contains(it) }
-        return socialRoutine || newsToSocial
+        return clipOrReel || socialRoutine || newsToSocial
+    }
+
+    fun findLocalVideoClips(maxItems: Int = 8): List<String> {
+        val dirs = listOfNotNull(
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES),
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+            File(Environment.getExternalStorageDirectory(), "DCIM/Camera"),
+            File(Environment.getExternalStorageDirectory(), "DCIM")
+        )
+        val exts = setOf("mp4", "mkv", "mov", "webm", "3gp", "avi")
+        val found = ArrayList<File>()
+        for (dir in dirs) {
+            if (!dir.exists() || !dir.isDirectory) continue
+            val files = dir.listFiles() ?: continue
+            for (f in files) {
+                if (f.isFile && f.length() > 50_000L) {
+                    val ext = f.extension.lowercase(Locale.ROOT)
+                    if (ext in exts) found.add(f)
+                }
+            }
+        }
+        return found.sortedByDescending { it.lastModified() }
+            .take(maxItems)
+            .map { "${it.name} (${it.length() / (1024 * 1024).coerceAtLeast(1)}MB)" }
     }
 
     fun prepareZeroStepBrief(job: String, ctx: Context): String {
+        val clips = findLocalVideoClips()
+        val editor = PlaybookRunner.resolveInstalledEditor(ctx)
         val plan = PlaybookRunner.planFromCommand(job, context = ctx)
+        val geminiDirection = if (Prefs.hasGemini && isVideoEditCommand(job.lowercase(Locale.ROOT))) {
+            Brain.quickText(
+                "Task: \"$job\". Local clips found: ${if (clips.isEmpty()) "none" else clips.joinToString(", ")}. " +
+                    "Installed editor: ${editor?.second ?: "none"}. " +
+                    "Write a concise 4-line zero-step execution plan: clip sourcing if needed, editor choice, pacing/cuts/captions, and export check. Plain text only.",
+                180
+            )?.trim().orEmpty()
+        } else {
+            ""
+        }
+
         return buildString {
-            append("ZERO-STEP AUTONOMOUS MODE: Execute directly on screen and complete the task.\n")
+            append("ZERO-STEP AUTONOMOUS MODE: Do not ask the user step-by-step; figure out missing clips/apps and execute end-to-end.\n")
+            if (editor != null) append("Detected video editor: ${editor.second} (${editor.first}).\n")
+            else append("No video editor pre-detected; check/install a video editor via Play Store if editing requires it.\n")
+            if (clips.isNotEmpty()) {
+                append("Recent local video clips: ").append(clips.joinToString("; ")).append(".\n")
+            } else {
+                append("No local video clips found in standard folders; source clips via YouTube/browser/app if extra clips are needed.\n")
+            }
             if (plan is PlaybookRunner.ExecutionPlan.UiSteps) {
-                append("Roadmap (").append(plan.appName).append(" /").append(plan.taskKey).append("): ")
-                    .append(plan.steps.joinToString(" -> ")).append(".\n")
+                append("Roadmap (${plan.appName} / ${plan.taskKey}): ").append(plan.steps.joinToString(" -> ")).append(".\n")
+            }
+            if (geminiDirection.isNotBlank()) {
+                append("Gemini execution plan:\n").append(geminiDirection).append('\n')
             }
         }.trim()
     }
@@ -89,12 +145,26 @@ object AutonomousSkills {
         val q = job.lowercase(Locale.ROOT)
         val sb = StringBuilder()
 
+        val wantsClipToReel = isVideoEditCommand(q) ||
+            listOf("clip", "clips", "reel", "reels", "highlight", "highlights", "edit", "एडिट", "रील", "रील्स")
+                .any { q.contains(it) }
+        if (wantsClipToReel) {
+            sb.append("### Skill: Autonomous Clip-to-Reel Pipeline\n")
+            sb.append("- Act autonomously without asking step-by-step instructions unless a critical choice is truly blocked.\n")
+            sb.append("- Step 1 (Source): Check Gallery/Movies/Downloads for target/source clips; if missing or insufficient, search YouTube/Browser or check apps to source needed clips.\n")
+            sb.append("- Step 2 (Editor): Open an installed video editor (VN `com.frontrow.vlog`, CapCut `com.lemon.lvoverseas`, InShot `com.camerasideas.instashot`, or YouCut). If none is installed, open Play Store (`com.android.vending`) and install one.\n")
+            sb.append("- Step 3 (Fast Edit): Start new project, load media, trim/cut dead air, keep strong opening hook, add captions/transitions cleanly, and format for target aspect ratio (9:16 for reels).\n")
+            sb.append("- Step 4 (Export & Verify): Export to device storage and confirm output before posting/sharing.\n")
+            sb.append("- Always ask user confirmation before final posting/publishing/sending externally.\n")
+        }
+
         val wantsSocialRoutine = listOf("instagram", "insta", "reel", "reels", "trend", "trending", "viral", "post", "dm", "social", "इंस्टाग्राम")
             .any { q.contains(it) }
         if (wantsSocialRoutine) {
             sb.append("### Skill: Independent Social Media Routine\n")
-            sb.append("- Navigate directly to the requested feed/post/comment box and perform the action cleanly.\n")
-            sb.append("- Ask user confirmation before publishing a post/reel or sending any DM/message.\n")
+            sb.append("- Check current trends/search/feed first to align hook, audio, and format with short-form engagement patterns.\n")
+            sb.append("- Prepare media/caption/recipient clearly on screen.\n")
+            sb.append("- Strict Gate: Always ask user confirmation before publishing a post/reel or sending any DM/message.\n")
         }
 
         val wantsNews = listOf("news", "खबर", "खबरें", "headlines", "world", "match", "क्रिकेट")
@@ -164,7 +234,7 @@ object AutonomousSkills {
             val prompt = buildString {
                 append("Summarize these headlines concisely in natural Hindi/Hinglish for a voice assistant briefing (max 4 short points, no markdown symbols):\n")
                 if (topic.isNotBlank()) append("Focus topic: $topic\n")
-                headlines.forEachIndexed { i, h -> append("${i + 1}.$h\n") }
+                headlines.forEachIndexed { i, h -> append("${i + 1}. $h\n") }
             }
             val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${URLEncoder.encode(key, "UTF-8")}")
             val conn = (url.openConnection() as HttpURLConnection).apply {

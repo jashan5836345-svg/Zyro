@@ -36,7 +36,6 @@ class Brain(private val hands: Hands) {
         msgs.put(msg("user", userText))
 
         var finalText = ""
-        var toolsRan = false
         try {
             for (step in 0 until MAX_STEPS) {
                 val resp = call(msgs)
@@ -50,7 +49,6 @@ class Brain(private val hands: Hands) {
                     when (b.optString("type")) {
                         "text" -> text.append(b.optString("text"))
                         "tool_use" -> {
-                            toolsRan = true
                             val out = runTool(b.optString("name"), b.optJSONObject("input") ?: JSONObject())
                             results.put(
                                 JSONObject()
@@ -63,7 +61,7 @@ class Brain(private val hands: Hands) {
                 }
                 if (results.length() > 0) {
                     msgs.put(JSONObject().put("role", "user").put("content", results))
-                    Thread.sleep(700)
+                    Thread.sleep(700) // let the screen settle after an action
                     if (step == MAX_STEPS - 1) finalText = text.toString().trim()
                 } else {
                     finalText = text.toString().trim()
@@ -83,13 +81,11 @@ class Brain(private val hands: Hands) {
             return "सॉरी, कुछ गड़बड़ हो गई।"
         }
 
-        if (finalText.isBlank()) finalText = if (toolsRan) "हो गया।" else ""
-        if (finalText.isNotBlank()) {
-            val updated = hist.toMutableList()
-            updated.add("user" to userText)
-            updated.add("assistant" to finalText)
-            Memory.saveHistory(updated)
-        }
+        if (finalText.isBlank()) finalText = "हो गया।"
+        val updated = hist.toMutableList()
+        updated.add("user" to userText)
+        updated.add("assistant" to finalText)
+        Memory.saveHistory(updated)
         return finalText
     }
 
@@ -107,7 +103,6 @@ class Brain(private val hands: Hands) {
         contents.put(gMsg("user", userText))
 
         var finalText = ""
-        var toolsRan = false
         try {
             for (step in 0 until MAX_STEPS) {
                 val resp = callGemini(contents)
@@ -117,7 +112,7 @@ class Brain(private val hands: Hands) {
                     finalText = "मुझे इसका जवाब नहीं मिला, एक बार फिर से बोलो।"
                     break
                 }
-                contents.put(content)
+                contents.put(content) // keep exactly as received (Gemini needs its own notes back)
 
                 val text = StringBuilder()
                 val results = JSONArray()
@@ -125,7 +120,6 @@ class Brain(private val hands: Hands) {
                     val part = parts.getJSONObject(i)
                     val fc = part.optJSONObject("functionCall")
                     if (fc != null) {
-                        toolsRan = true
                         val name = fc.optString("name")
                         val out = runTool(name, fc.optJSONObject("args") ?: JSONObject())
                         results.put(
@@ -140,7 +134,7 @@ class Brain(private val hands: Hands) {
                 }
                 if (results.length() > 0) {
                     contents.put(JSONObject().put("role", "user").put("parts", results))
-                    Thread.sleep(700)
+                    Thread.sleep(700) // let the screen settle after an action
                     if (step == MAX_STEPS - 1) finalText = text.toString().trim()
                 } else {
                     finalText = text.toString().trim()
@@ -155,11 +149,12 @@ class Brain(private val hands: Hands) {
             return "सॉरी, कुछ गड़बड़ हो गई।"
         }
 
-        if (finalText.isBlank()) finalText = if (toolsRan) "हो गया।" else ""
-        if (finalText.isNotBlank()) saveTurn(hist, userText, finalText)
+        if (finalText.isBlank()) finalText = "हो गया।"
+        saveTurn(hist, userText, finalText)
         return finalText
     }
 
+    /** Sends a photo to Gemini and returns a short spoken description. */
     fun describeImage(jpegBase64: String, prompt: String = "इस फोटो में क्या है? हिंदी (थोड़ी English मिलाकर) में 2-3 छोटे वाक्यों में बताओ, जैसे दोस्त को बता रहे हो।"): String {
         if (!Prefs.hasGemini) return "फोटो देखने के लिए Gemini key चाहिए।"
         val parts = JSONArray()
@@ -183,7 +178,7 @@ class Brain(private val hands: Hands) {
                     if (ps != null) for (i in 0 until ps.length()) sb.append(ps.optJSONObject(i)?.optString("text", "") ?: "")
                     val out = sb.toString().trim()
                     return if (out.isNotEmpty()) out else "फोटो से मुझे कुछ समझ नहीं आया।"
-                } catch (_: Exception) { continue }
+                } catch (e: Exception) { continue }
             }
             if (!(code == 0 || code == 429 || code == 404 || code >= 500)) break
         }
@@ -196,11 +191,13 @@ class Brain(private val hands: Hands) {
             .put("contents", contents)
             .put("tools", geminiTools())
             .put("generationConfig", JSONObject().put("maxOutputTokens", 2048))
+        // If one model is busy / missing, quietly try the next one.
         val models = (listOf(Prefs.geminiModel) + GEMINI_FALLBACKS).distinct()
         var last: ApiError? = null
         for (model in models) {
             val sendBody = JSONObject(body.toString())
             if (model.contains("2.5")) {
+                // thinking off = much faster answers
                 sendBody.getJSONObject("generationConfig").put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
             }
             val (code, text) = Prefs.gpost(model, sendBody.toString(), 20000, 60000)
@@ -213,6 +210,7 @@ class Brain(private val hands: Hands) {
         throw last ?: ApiError(0, "no answer")
     }
 
+    /** Same tools as for Claude, written the way Gemini wants them. */
     private fun geminiTools(): JSONArray {
         val decls = JSONArray()
         val ts = tools()
@@ -252,6 +250,8 @@ class Brain(private val hands: Hands) {
     }
 
     // ---------- Free brain (no API key) ----------
+    // A plain chat endpoint has no native tool calling, so tools use a simple text protocol:
+    // the AI writes one line  ACTION: {"tool":"open_app","name":"YouTube"}  and we answer RESULT: ...
 
     private fun replyFree(userText: String, hist: List<Pair<String, String>>): String {
         val msgs = JSONArray()
@@ -260,7 +260,6 @@ class Brain(private val hands: Hands) {
         msgs.put(msg("user", userText))
 
         var finalText = ""
-        var toolsRan = false
         try {
             for (step in 0 until MAX_STEPS) {
                 val text = callFree(msgs)
@@ -271,7 +270,6 @@ class Brain(private val hands: Hands) {
                         .joinToString(" ").trim()
                     break
                 }
-                toolsRan = true
                 val out = runTool(action.optString("tool"), action)
                 msgs.put(msg("user", "RESULT: $out"))
                 Thread.sleep(700)
@@ -287,11 +285,12 @@ class Brain(private val hands: Hands) {
             return "सॉरी, कुछ गड़बड़ हो गई। एक बार फिर बोलो।"
         }
 
-        if (finalText.isBlank()) finalText = if (toolsRan) "हो गया।" else ""
-        if (finalText.isNotBlank()) saveTurn(hist, userText, finalText)
+        if (finalText.isBlank()) finalText = "हो गया।"
+        saveTurn(hist, userText, finalText)
         return finalText
     }
 
+    /** Finds an ACTION {...} line even when the AI wraps it in code fences or extra words. */
     private fun parseAction(text: String): JSONObject? {
         val clean = text.replace("```json", "").replace("```", "")
         val idx = clean.indexOf("ACTION:")
@@ -314,6 +313,7 @@ class Brain(private val hands: Hands) {
 
     private var lastFreeCall = 0L
 
+    /** The free service allows about one request every 3 seconds, so we space calls out and retry. */
     private fun callFree(messages: JSONArray): String {
         var last: Exception? = null
         for (attempt in 0 until 4) {
@@ -350,13 +350,15 @@ class Brain(private val hands: Hands) {
             return try {
                 JSONObject(text).getJSONArray("choices").getJSONObject(0)
                     .getJSONObject("message").optString("content").trim()
-            } catch (_: Exception) {
-                text.trim()
+            } catch (e: org.json.JSONException) {
+                text.trim() // some free services answer with plain text
             }
         } finally {
             conn.disconnect()
         }
     }
+
+    // ---------- Network ----------
 
     private fun call(messages: JSONArray): JSONObject {
         val body = JSONObject()
@@ -384,6 +386,8 @@ class Brain(private val hands: Hands) {
             conn.disconnect()
         }
     }
+
+    // ---------- Personality ----------
 
     private fun systemPrompt(): String {
         val name = Prefs.friendName
@@ -440,6 +444,8 @@ $factsText
 Current date and time: $now (India).
 """.trimIndent()
     }
+
+    // ---------- Tools ----------
 
     private fun str(desc: String) = JSONObject().put("type", "string").put("description", desc)
     private fun num(desc: String) = JSONObject().put("type", "integer").put("description", desc)
@@ -522,12 +528,7 @@ Current date and time: $now (India).
             "web_search" -> hands.webSearch(a.optString("query"))
             "set_alarm" -> hands.setAlarm(a.optInt("hour", -1), a.optInt("minute", 0), a.optString("label"))
             "set_timer" -> hands.setTimer(a.optInt("seconds", 0), a.optString("label"))
-            "remember" -> {
-                val fact = a.optString("fact")
-                val m = Regex("""(?i)\buser(?:'s| is)? name(?:\s+is)?\s+([a-zA-Z\u0900-\u097F]{2,20})""").find(fact)
-                if (m != null) Memory.setUserName(m.groupValues[1]) else Memory.addFact(fact)
-                "Remembered."
-            }
+            "remember" -> { Memory.addFact(a.optString("fact")); "Remembered." }
             "forget" -> "Forgot ${Memory.forget(a.optString("match"))} item(s)."
             else -> "Unknown tool."
         }
@@ -536,6 +537,7 @@ Current date and time: $now (India).
     }
 
     companion object {
+        /** One plain question to Gemini, no tools. Returns null when there is no key or no answer. */
         fun quickText(prompt: String, maxTokens: Int = 200, search: Boolean = false): String? {
             if (!Prefs.hasGemini) return null
             if (!search && Groq.ready) Groq.chat(prompt, maxTokens, 12000, false)?.let { return it }
@@ -555,11 +557,15 @@ Current date and time: $now (India).
                             sb.toString()
                         }
                     if (!out.isNullOrBlank()) return out
-                } catch (_: Exception) { }
+                } catch (e: Exception) {
+                    // try next model
+                }
             }
             return null
         }
 
+        /** Like quickText but asks Gemini for strict JSON (used by the phone agent). */
+        /** Like describeImage but looks at several photos together. Used by the scan screen. */
         fun describeImages(images: List<String>, prompt: String): String {
             val parts = JSONArray().put(JSONObject().put("text", prompt))
             for (im in images) parts.put(JSONObject().put("inlineData", JSONObject().put("mimeType", "image/jpeg").put("data", im)))
@@ -574,30 +580,33 @@ Current date and time: $now (India).
                 lastCode = code
                 if (code in 200..299) {
                     try {
-                        val ps = JSONObject(text).optJSONArray("candidates")?.optJSONObject(0)
-                            ?.optJSONObject("content")?.optJSONArray("parts")
+                        val ps = JSONObject(text).optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
                         val sb = StringBuilder()
                         if (ps != null) for (i in 0 until ps.length()) sb.append(ps.optJSONObject(i)?.optString("text", "") ?: "")
                         val out = sb.toString().trim()
                         return if (out.isNotEmpty()) out else "फोटो से मुझे कुछ समझ नहीं आया।"
-                    } catch (_: Exception) { continue }
+                    } catch (e: Exception) { continue }
                 }
                 if (!(code == 0 || code == 429 || code == 404 || code >= 500)) break
             }
             return "फोटो नहीं देख पाया (error $lastCode)। थोड़ी देर बाद फिर कोशिश करो।"
         }
 
+        /** HTTP code of the last failed quickJson/quickText attempt (0 = no network, -1 = no key, 429 = limit). */
         @Volatile var lastFail = 0
 
         fun quickJson(prompt: String, maxTokens: Int = 500, timeoutMs: Int = 25000, lite: Boolean = false, imageB64: String? = null): String? {
             if (!Prefs.hasGemini) { lastFail = -1; return null }
             lastFail = 0
+            // text-only questions go to the very fast Groq first; Gemini is the safety net
             if (imageB64 == null && Groq.ready) {
                 Groq.chat(prompt, maxTokens, minOf(timeoutMs, 15000), true)?.let { return it }
             }
             if (Prefs.geminiKeysRaw.isBlank() && !Prefs.viaProxy) { lastFail = if (Groq.lastFail != 0) Groq.lastFail else -1; return null }
             val order = if (lite) listOf("gemini-2.5-flash-lite", "gemini-2.5-flash") else listOf("gemini-2.5-flash", "gemini-2.5-flash-lite")
+            // each model has its own free-limit bucket, so extra models = more headroom
             val startedAt = System.currentTimeMillis()
+            // a request must not hang for minutes: after ~35 s of trying models, give up on Gemini
             for (model in order + listOf("gemini-flash-latest", "gemini-flash-lite-latest")) {
                 if (System.currentTimeMillis() - startedAt > (if (imageB64 != null) 24000 else 35000)) break
                 try {
@@ -617,8 +626,10 @@ Current date and time: $now (India).
                             sb.toString()
                         }
                     if (!out.isNullOrBlank()) { lastFail = 0; return out }
-                } catch (_: Exception) { }
+                } catch (e: Exception) {
+                }
             }
+            // the picture could not be sent (limit or slow net): still answer from the screen text with the fast text AI
             if (imageB64 != null && Groq.ready) {
                 Groq.chat(prompt + "\n(The screenshot is not available this time; decide from the screen text above.)", maxTokens, 12000, true)?.let { lastFail = 0; return it }
             }

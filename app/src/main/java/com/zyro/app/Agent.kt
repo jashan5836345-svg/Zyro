@@ -45,7 +45,7 @@ object Agent {
     private val APPS = listOf(
         "zomato", "swiggy", "blinkit", "zepto", "instamart", "amazon", "flipkart", "myntra", "meesho", "uber", "ola", "rapido",
         "irctc", "makemytrip", "redbus", "bookmyshow", "youtube", "instagram", "spotify", "maps", "netflix", "hotstar", "jiohotstar", "jio hotstar", "gmail", "prime video", "sonyliv", "zee5", "whatsapp", "telegram",
-        "vn", "capcut", "inshot", "youcut", "kinemaster", "video maker", "वीडियो मेकर",
+        "vn", "capcut", "inshot", "youcut", "kinemaster",
         "जोमैटो", "ज़ोमैटो", "स्विगी", "ब्लिंकिट", "ज़ेप्टो", "अमेज़न", "अमेजन", "फ्लिपकार्ट", "मिंत्रा", "उबर", "ओला", "रैपिडो"
     )
     private val ACTS = listOf(
@@ -166,10 +166,8 @@ object Agent {
 
     private fun say(text: String) {
         val c = appCtx ?: return
-        val clean = text.trim()
-        if (clean.isEmpty()) return
-        lastSay = clean
-        Assistant.get(c).announce(clean)
+        lastSay = text
+        Assistant.get(c).announce(text)
     }
 
     private fun observe(hands: Hands): Triple<String, List<El>, String>? {
@@ -753,8 +751,7 @@ object Agent {
         var lastAction = ""
         val seen = HashMap<String, Int>()
         var visionUsed = false
-        var apiMisses = 0
-        val maxSteps = if (AutonomousSkills.isAutonomousSkillCommand(jl)) 42 else 36
+        val maxSteps = if (AutonomousSkills.isAutonomousSkillCommand(jl) || AutonomousSkills.isVideoEditCommand(jl)) 42 else 36
 
         var step = 1
         while (step <= maxSteps) {
@@ -841,18 +838,10 @@ object Agent {
 
             val raw = askGemini(ctx, prompt)
             if (raw == null) {
-                apiMisses++
-                history.add("Step $step: temporary model timeout/empty response")
-                if (apiMisses >= 5) {
-                    GoalAndSafetyMemory.completeActiveGoal(success = false, ctx = ctx)
-                    say("जवाब नहीं मिल पाया, काम रोक रहा हूँ।")
-                    return
-                }
-                Thread.sleep(1000)
-                step++
-                continue
+                GoalAndSafetyMemory.completeActiveGoal(success = false, ctx = ctx)
+                say("जवाब नहीं मिल पाया, काम रोक रहा हूँ।")
+                return
             }
-            apiMisses = 0
             val obj = parseJson(raw)
             if (obj == null) {
                 history.add("Step $step: bad output")
@@ -1033,6 +1022,39 @@ object Agent {
     }
 
     private fun openSmart(hands: Hands, name: String): String {
+        val c = appCtx ?: return hands.openApp(name)
+        val nl = low(name).trim()
+        val alias = when {
+            nl.contains("youtube") || nl.contains("यूट्यूब") -> "com.google.android.youtube"
+            nl.contains("whatsapp") || nl.contains("व्हाट्सएप") || nl.contains("व्हाट्सऐप") -> "com.whatsapp"
+            nl.contains("instagram") || nl.contains("इंस्टाग्राम") || nl == "insta" -> "com.instagram.android"
+            nl.contains("spotify") || nl.contains("स्पोटिफाई") -> "com.spotify.music"
+            nl.contains("maps") || nl.contains("मैप") -> "com.google.android.apps.maps"
+            nl.contains("gmail") || nl.contains("जीमेल") -> "com.google.android.gm"
+            nl.contains("chrome") || nl.contains("क्रोम") -> "com.android.chrome"
+            nl.contains("zomato") || nl.contains("ज़ोमैटो") || nl.contains("जोमैटो") -> "com.application.zomato"
+            nl.contains("swiggy") || nl.contains("स्विगी") -> "in.swiggy.android"
+            nl.contains("blinkit") || nl.contains("ब्लिंकिट") -> "com.grofers.customerapp"
+            nl.contains("zepto") || nl.contains("ज़ेप्टो") -> "com.zepto.app"
+            nl.contains("amazon") || nl.contains("अमेज़न") || nl.contains("अमेजन") -> "in.amazon.mShop.android.shopping"
+            nl.contains("flipkart") || nl.contains("फ्लिपकार्ट") -> "com.flipkart.android"
+            nl.contains("netflix") || nl.contains("नेटफ्लिक्स") -> "com.netflix.mediaclient"
+            nl.contains("telegram") || nl.contains("टेलीग्राम") -> "org.telegram.messenger"
+            nl.contains("vn") -> "com.frontrow.vlog"
+            nl.contains("capcut") -> "com.lemon.lvoverseas"
+            nl.contains("inshot") -> "com.camerasideas.instashot"
+            nl.contains("youcut") -> "com.camerasideas.trimmer"
+            else -> null
+        }
+        val pm = c.packageManager
+        if (alias != null) {
+            val intent = pm.getLaunchIntentForPackage(alias)
+            if (intent != null) {
+                intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                c.startActivity(intent)
+                return "Opened $name"
+            }
+        }
         return hands.openApp(name)
     }
 
@@ -1054,12 +1076,12 @@ object Agent {
     private fun askGemini(ctx: Context, prompt: String): String? {
         val key = Prefs.apiKey.trim()
         if (key.isEmpty()) return null
-        val direct = try {
+        return try {
             val url = java.net.URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${java.net.URLEncoder.encode(key, "UTF-8")}")
             val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 10_000
-                readTimeout = 25_000
+                readTimeout = 20_000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
             }
@@ -1068,29 +1090,23 @@ object Agent {
                 put("generationConfig", JSONObject().apply {
                     put("temperature", 0.2)
                     put("responseMimeType", "application/json")
+                    put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
                 })
             }
             val raw = try {
                 conn.outputStream.use { os -> os.write(body.toString().toByteArray(Charsets.UTF_8)) }
-                if (conn.responseCode !in 200..299) null
-                else conn.inputStream.use { ins -> java.io.BufferedReader(java.io.InputStreamReader(ins, "UTF-8")).use { it.readText() } }
+                if (conn.responseCode !in 200..299) return null
+                conn.inputStream.use { ins -> java.io.BufferedReader(java.io.InputStreamReader(ins, "UTF-8")).use { it.readText() } }
             } finally {
                 conn.disconnect()
             }
-            raw?.let {
-                JSONObject(it)
-                    .optJSONArray("candidates")
-                    ?.optJSONObject(0)
-                    ?.optJSONObject("content")
-                    ?.optJSONArray("parts")
-                    ?.optJSONObject(0)
-                    ?.optString("text")
-                    ?.trim()
-            }
-        } catch (_: Exception) { null }
-        if (!direct.isNullOrEmpty()) return direct
-        return try {
-            Brain.quickJson(prompt, 400, 20000, false)?.trim()?.takeIf { it.isNotEmpty() }
+            JSONObject(raw)
+                .optJSONArray("candidates")
+                ?.optJSONObject(0)
+                ?.optJSONObject("content")
+                ?.optJSONArray("parts")
+                ?.optJSONObject(0)
+                ?.optString("text")
         } catch (_: Exception) { null }
     }
 

@@ -17,27 +17,17 @@ object Memory {
         Prefs.facts = JSONArray(list).toString()
     }
 
-    fun setUserName(name: String) {
-        val clean = name.trim().trim('.', ',', '।', '!')
-        if (clean.length < 2 || clean.equals("dora", ignoreCase = true) || clean.equals("zyro", ignoreCase = true)) return
-        Prefs.userName = clean
-        val cleanedList = facts().filterNot {
-            val low = it.lowercase()
-            low.contains("dora") && (low.contains("name") || low.contains("call") || low.contains("naam") || low.contains("bulana") || low.contains("kehlana"))
-        }
-        saveFacts(cleanedList)
-        addFact("User's name is $clean")
-    }
-
     private var turns = 0
     @Volatile private var learnPauseUntil = 0L
 
     /** Every few turns, quietly pull lasting facts about the user out of the recent chat. */
     fun learn(force: Boolean = false) {
         if ((!force && ++turns % 4 != 0) || !Prefs.hasGemini) return
+        // do not spend the free Gemini quota on this when it is already tight (the agent and Live need it more)
         if (!force && System.currentTimeMillis() < learnPauseUntil) return
         val h = history().takeLast(8)
         if (h.isEmpty()) return
+        // small talk like "haan", "theek hai", "ok" holds nothing worth remembering
         if (!force && h.filter { it.first == "user" }.sumOf { it.second.length } < 40) return
         val chat = h.joinToString("\n") { (r, t) -> (if (r == "assistant") "Zyro: " else "User: ") + t.take(300) }
         val known = facts().takeLast(60).joinToString("; ")
@@ -84,10 +74,10 @@ object Memory {
     fun addFact(fact: String) {
         val clean = fact.trim().take(300)
         if (clean.isEmpty()) return
-        val low = clean.lowercase()
-        if (low.contains("dora") && (low.contains("name") || low.contains("call") || low.contains("naam") || low.contains("bulana") || low.contains("kehlana"))) return
         val list = facts().toMutableList()
         if (list.any { it.equals(clean, ignoreCase = true) }) return
+        // a near-copy ("Jashan ko chai pasand hai" vs "Jashan ko chai bahut pasand hai") is not stored twice;
+        // if the new one is longer it replaces the older shorter wording
         val nt = tokens(clean)
         for (i in list.indices) {
             val ot = tokens(list[i])
@@ -112,6 +102,11 @@ object Memory {
         "for", "you", "your", "with", "that", "this", "user", "jashan"
     )
 
+    /**
+     * Picks at most [max] facts for the prompt: the newest few always, then the older ones that share
+     * words with [query]. With 150 saved facts this keeps older but relevant facts (project, phone,
+     * family) in reach and keeps the prompt short, so replies start sooner.
+     */
     fun recall(query: String, max: Int = 30): List<String> {
         val all = facts()
         if (all.size <= max) return all
@@ -120,7 +115,7 @@ object Memory {
         val newest = minOf(10, max)
         for (i in all.size - newest until all.size) keep.add(i)
         if (qt.isNotEmpty()) {
-            val scored = ArrayList<Pair<Int, Int>>()
+            val scored = ArrayList<Pair<Int, Int>>() // index to score
             for (i in 0 until all.size - newest) {
                 val score = tokens(all[i]).count { it in qt }
                 if (score > 0) scored.add(i to score)
@@ -131,11 +126,13 @@ object Memory {
                 keep.add(i)
             }
         }
+        // fill any remaining room with the next newest facts
         var j = all.size - newest - 1
         while (keep.size < max && j >= 0) { keep.add(j); j-- }
         return keep.sorted().map { all[it] }
     }
 
+    /** Removes every remembered fact containing [match]. Returns how many were removed. */
     fun forget(match: String): Int {
         val m = match.trim().lowercase()
         if (m.isEmpty()) return 0
@@ -150,6 +147,7 @@ object Memory {
         Prefs.history = "[]"
     }
 
+    /** (role, text) pairs, role is "user" or "assistant". */
     fun history(): MutableList<Pair<String, String>> {
         val arr = try { JSONArray(Prefs.history) } catch (e: Exception) { JSONArray() }
         val out = ArrayList<Pair<String, String>>()

@@ -356,7 +356,7 @@ class Assistant private constructor(private val app: Context) {
     private fun relisten(delayMs: Long) {
         if (!active) return
         state("Listening…", OrbView.LISTEN)
-        main.postDelayed({ if (active && !liveActive) listen() }, delayMs)
+        main.postDelayed({ if (active) listen() }, delayMs)
     }
 
     private var speechStart = 0L
@@ -463,15 +463,6 @@ class Assistant private constructor(private val app: Context) {
         }.start()
     }
 
-    private fun captureNameIfStated(raw: String) {
-        val m = Regex("""(?i)\b(?:mera naam|my name is|naam hai)\s+([a-zA-Z\u0900-\u097F]{2,20})""").find(raw.trim())
-            ?: Regex("""मेरा नाम\s+([a-zA-Z\u0900-\u097F]{2,20})""").find(raw.trim())
-        val name = m?.groupValues?.getOrNull(1)?.trim()?.trim('.', ',', '।', '!') ?: return
-        if (name.equals("dora", ignoreCase = true) || name.equals("zyro", ignoreCase = true)) return
-        Prefs.userName = name
-        try { Memory.addFact("User's name is $name") } catch (_: Exception) { }
-    }
-
     private fun heard(heardText: String) {
         if (Pro.translateLang != null) {
             awakeUntil = System.currentTimeMillis() + 60_000
@@ -533,7 +524,6 @@ class Assistant private constructor(private val app: Context) {
         }
         awakeUntil = System.currentTimeMillis() + 25_000
         log("You: $text")
-        captureNameIfStated(text)
         val lower = text.lowercase(Locale.getDefault())
         if (text.length < 30 && OFF_PHRASES.any { lower.contains(it) }) {
             val bye = "ठीक है, बाय! जब मन करे, फिर बुला लेना।"

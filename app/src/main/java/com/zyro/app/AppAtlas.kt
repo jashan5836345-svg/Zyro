@@ -131,24 +131,6 @@ object AppAtlas {
             hint = "Video -> New -> select clips -> canvas 9:16 -> trim/save."
         ),
         Entry(
-            name = "YouCut",
-            pkg = "com.ryzenrise.youcut",
-            aliases = listOf("youcut", "यूकट"),
-            hint = "New Project -> pick clips -> trim/split/text/ratio 9:16 -> Save."
-        ),
-        Entry(
-            name = "KineMaster",
-            pkg = "com.nexstreaming.app.kinemasterfree",
-            aliases = listOf("kinemaster", "काइनमास्टर"),
-            hint = "Create New -> aspect ratio 9:16 -> select media -> edit/export."
-        ),
-        Entry(
-            name = "Video Editor",
-            pkg = "com.frontrow.vlog",
-            aliases = listOf("video maker", "वीडियो मेकर", "video editor", "वीडियो एडिटर"),
-            hint = "Open installed editor -> New Project -> load clips -> trim/hook/captions/9:16 -> Export."
-        ),
-        Entry(
             name = "Settings",
             pkg = "com.android.settings",
             aliases = listOf("settings", "setting", "सेटिंग", "सेटिंग्स"),

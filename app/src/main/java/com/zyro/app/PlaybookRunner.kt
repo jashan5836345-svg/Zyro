@@ -39,6 +39,37 @@ object PlaybookRunner {
         context: Context? = null
     ): ExecutionPlan {
         val lower = rawCommand.lowercase(Locale.ROOT)
+
+        if (AutonomousSkills.isVideoEditCommand(lower)) {
+            val editor = resolveInstalledEditor(context)
+            val steps = listOf(
+                "Step 1 (Source): Check Gallery/Movies/Downloads for target/source clips; if missing, search YouTube/Browser for needed clips",
+                if (editor != null) "Step 2 (Editor): Launch installed video editor (${editor.second}) directly"
+                else "Step 2 (Editor): Open Play Store and install a fast video editor (VN, CapCut, InShot, or YouCut)",
+                "Step 3 (Fast Edit): Start new project, load media, trim dead air, keep strong opening hook, add captions/cuts cleanly, and format for 9:16 reels",
+                "Step 4 (Export & Verify): Export to device storage and confirm output before any posting or sharing"
+            )
+            val landmarks = listOf("New Project", "Gallery", "Media", "Timeline", "Trim", "Split", "Text", "Export")
+            val hint = if (context != null) {
+                GoalAndSafetyMemory.buildGoalAndSafetyContext(rawCommand, editor?.first ?: "com.frontrow.vlog", context)
+                    .replace("\n", " ; ")
+            } else {
+                ""
+            }
+            return ExecutionPlan.UiSteps(
+                appName = editor?.second ?: "Video Editor",
+                packageName = editor?.first ?: "com.frontrow.vlog",
+                taskKey = "edit_video_autonomous",
+                steps = steps,
+                uiLandmarks = landmarks,
+                safetyWarning = if (hint.isBlank()) {
+                    "Never publish/post/send externally without confirmation"
+                } else {
+                    "$hint ; Never publish/post/send externally without confirmation"
+                }
+            )
+        }
+
         val guide = AppPlaybook.detectAppFromCommand(rawCommand) ?: resolvePreferredGuide(lower, context)
             ?: return ExecutionPlan.FallbackLaunch(
                 packageName = "",
@@ -161,6 +192,22 @@ object PlaybookRunner {
             uiLandmarks = guide.uiLandmarks,
             safetyWarning = combinedWarning
         )
+    }
+
+    internal fun resolveInstalledEditor(context: Context?): Pair<String, String>? {
+        val ctx = context ?: return null
+        val candidates = listOf(
+            "com.frontrow.vlog" to "VN",
+            "com.lemon.lvoverseas" to "CapCut",
+            "com.camerasideas.instashot" to "InShot",
+            "com.xinmei365.video" to "VivaVideo",
+            "com.nexstreaming.app.kinemasterfree" to "KineMaster",
+            "com.ryzenrise.youcut" to "YouCut"
+        )
+        for ((pkg, label) in candidates) {
+            if (ctx.packageManager.getLaunchIntentForPackage(pkg) != null) return pkg to label
+        }
+        return null
     }
 
     fun launchApp(context: Context, packageName: String, command: String = ""): Boolean {

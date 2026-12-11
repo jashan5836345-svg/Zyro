@@ -235,6 +235,7 @@ object Local {
         }
     }
 
+    /** What is left of the sentence after removing command words - e.g. the app name or search text. */
     private fun extractQuery(
         t: String,
         extraPhrases: Array<String>,
@@ -268,6 +269,7 @@ object Local {
                 }
             }
             if (h < 0) {
+                // forms like "7am" / "7pm"
                 val glued = Regex("(\\d{1,2})\\s?(am|pm)").find(t)
                 if (glued != null) h = glued.groupValues[1].toInt()
             }
@@ -280,6 +282,7 @@ object Local {
             pm && hour < 12 -> hour += 12
             am && hour == 12 -> hour = 0
             !am && !pm && hour in 1..12 -> {
+                // no hint: pick whichever of AM / PM comes next
                 val now = Calendar.getInstance()
                 val nowMin = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)
                 val c1 = (hour % 12) * 60 + m
@@ -304,13 +307,8 @@ object Local {
     }
 
     private fun isOk(result: String): Boolean {
-        val clean = result.trim()
-        if (clean.isEmpty()) return false
-        val bad = listOf(
-            "Couldn't", "No ", "The ", "Invalid", "That ", "Nothing", "Error", "Unknown", "Ask ",
-            "Failed", "Not found", "Permission", "Accessibility"
-        )
-        return bad.none { clean.startsWith(it, ignoreCase = true) }
+        val bad = listOf("Couldn't", "No ", "The ", "Invalid", "That ", "Nothing", "Error", "Unknown", "Ask ")
+        return bad.none { result.startsWith(it) }
     }
 
     private fun fail(result: String): String = when {

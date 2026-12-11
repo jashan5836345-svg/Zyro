@@ -23,6 +23,11 @@ import org.json.JSONObject
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
+/**
+ * Live voice mode: a real streamed conversation with Gemini Live.
+ * The mic is streamed continuously, the answer is played as it arrives and
+ * you can interrupt at any time. Gemini can also run phone commands and the phone agent.
+ */
 object Live {
 
     private var appCtx: Context? = null
@@ -51,26 +56,22 @@ object Live {
     @Volatile private var watchFired = false
     @Volatile private var sharing = false
     private val client: OkHttpClient by lazy {
-        OkHttpClient.Builder().readTimeout(0, TimeUnit.MILLISECONDS).pingInterval(15, TimeUnit.SECONDS).build()
+        OkHttpClient.Builder().readTimeout(0, TimeUnit.MILLISECONDS).pingInterval(20, TimeUnit.SECONDS).build()
     }
 
     fun init(ctx: Context) {
         appCtx = ctx.applicationContext
     }
 
+    /** The speech recogniser writes things like "<!-- Silence -->" or "No speech." for quiet moments; they are not words. */
     private fun noise(t: String): String {
-        val x = t.replace(Regex("<!--.*?-->|<no speech>|\\{pause\\}|<noise>|<silence>", RegexOption.IGNORE_CASE), "")
-        val bare = x.trim().trim('.', '!', '?', ',').lowercase()
-        if (bare.isEmpty() || bare == "no speech" || bare == "silence" || bare == "no speech detected") return ""
+        var x = t.replace(Regex("<!--.*?-->|<no speech>|\\{pause\\}|<noise>|<silence>", RegexOption.IGNORE_CASE), "")
+        val bare = x.trim().trim('.', '!', '?').lowercase()
+        if (bare == "no speech" || bare == "silence" || bare == "no speech detected") return ""
         return x
     }
 
-    private fun isStrayFragment(s: String): Boolean {
-        val clean = s.trim().lowercase()
-        if (clean.length <= 2) return true
-        return clean in setOf("a", "sa", "en", "s", "ja", "la", "ah", "mhm", "beko", "aero", "cartilla", "barab")
-    }
-
+    /** True when the user is telling Zyro to stop what it is doing ("ruko", "isko band karo", "stop"). */
     private fun wantsStop(x: String): Boolean {
         val l = x.lowercase()
         return listOf("ruko", "ruk ja", "rok do", "rok ", "stop", "cancel", "band kar", "band ", "chhod do", "बंद", "रुको", "रुक ", "रोक", "छोड़ दो").any { l.contains(it) }
@@ -82,6 +83,7 @@ object Live {
         val ctx = appCtx ?: return null
         fun any(vararg w: String) = w.any { t.contains(s(it)) }
         if (any("live model", "लाइव मॉडल")) {
+            // "live model gemini-3.8-live"
             val m = Regex("""gemini[\w.\-]+""").find(raw.lowercase())?.value
             if (m != null) {
                 Prefs.liveModel = m
@@ -107,6 +109,8 @@ object Live {
         return null
     }
 
+    // ------------------------------------------------------------------ start / stop
+
     fun start(ctx: Context, h: Hands, delayMs: Long = 2200L): String {
         if (active) return "लाइव मोड पहले से चालू है।"
         if (!Net.online(ctx)) return "नेट नहीं है, इसलिए लाइव मोड नहीं चल सकता। नेट आने पर फिर बोलना। तब तक कॉल, अलार्म, टाइमर, ऐप खोलना जैसे काम नॉर्मल मोड में कर सकता हूँ।"
@@ -124,6 +128,7 @@ object Live {
         startedAt = System.currentTimeMillis()
         lastActivity = startedAt
         Thread {
+            // let the spoken "ok" finish first, then take over the microphone
             if (delayMs > 0) Thread.sleep(delayMs)
             if (active && my == gen) {
                 Assistant.get(ctx).setLive(true)
@@ -133,6 +138,8 @@ object Live {
         }.start()
         return "ठीक है, लाइव मोड चालू करता हूँ।"
     }
+
+    // ---- screen co-pilot: the voice AI sees the phone screen, one picture a second
 
     private fun wantsStopWatch(x: String): Boolean {
         val l = Local.strip(x.lowercase(java.util.Locale.ROOT))
@@ -159,6 +166,7 @@ object Live {
         return walk(root, 0)
     }
 
+    /** Sends a picture of the screen to the live voice AI once a second (never while a password field is showing). */
     private fun shareScreen(seconds: Int): String {
         val c = appCtx ?: return "स्क्रीन देखना अभी शुरू नहीं हो पाया।"
         if (!active || !ready) return "पहले लाइव मोड चालू करो, फिर बोलो मेरी स्क्रीन देखो।"
@@ -186,6 +194,7 @@ object Live {
         return "ठीक है, अब मैं तुम्हारी स्क्रीन देख रहा हूँ, $seconds सेकंड तक। बंद करना हो तो बोलो स्क्रीन देखना बंद करो।"
     }
 
+    /** "Claude ke saath upgrade discuss karo" is handled right here, so it never depends on the voice AI deciding to call a tool (it used to make up a story instead). */
     private fun startDev(raw: String) {
         val c = appCtx ?: return
         val h = hands ?: return
@@ -211,6 +220,7 @@ object Live {
         if (Prefs.liveOnly && !restarting) ListenService.stop(c)
     }
 
+    /** Starts a fresh live session without any break or announcement (the memory carries the thread over). */
     private fun softRestart() {
         val c = appCtx ?: return
         val h = hands ?: return
@@ -219,14 +229,15 @@ object Live {
         stop()
         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
             restarting = false
-            start(c, h, 400L)
-        }, 1200)
+            start(c, h, 0L)
+        }, 800)
     }
 
-    @Volatile private var noCompress = false
+    @Volatile private var noCompress = false // true = retry without the long-session setting
     @Volatile private var restarting = false
     private val reconnects = ArrayList<Long>()
 
+    /** A dropped connection (wifi / mobile data switch) is repaired by itself, up to 3 times in 2 minutes. */
     private fun reconnectOk(): Boolean {
         val now = System.currentTimeMillis()
         reconnects.removeAll { now - it > 120_000L }
@@ -234,9 +245,11 @@ object Live {
         reconnects.add(now)
         return true
     }
-    @Volatile private var plain = false
+    @Volatile private var plain = false // true = retry without the optional voice setting
 
     private fun models(): List<String> = listOf(Prefs.liveModel, "gemini-3.1-flash-live-preview").distinct()
+
+    // ------------------------------------------------------------------ socket
 
     private fun openSocket(my: Int) {
         val model = models().getOrNull(modelTry) ?: run {
@@ -306,6 +319,7 @@ object Live {
         })
     }
 
+    /** Lets a background job (GitHub, Teach, reports...) speak through the live voice. */
     fun say(text: String): Boolean {
         val s = ws ?: return false
         if (!active || !ready || text.isBlank()) return false
@@ -402,6 +416,7 @@ object Live {
             .put("inputAudioTranscription", JSONObject())
             .put("outputAudioTranscription", JSONObject())
             .also { s ->
+                // long chats never hit the session length limit: old turns are folded away automatically
                 if (!noCompress) s.put("contextWindowCompression", JSONObject().put("slidingWindow", JSONObject()))
             })
     }
@@ -411,6 +426,8 @@ object Live {
             .put("type", "OBJECT")
             .put("properties", JSONObject().put(param, JSONObject().put("type", "STRING").put("description", pdesc)))
             .put("required", JSONArray().put(param)))
+
+    // ------------------------------------------------------------------ incoming
 
     private fun onServer(my: Int, socket: WebSocket, text: String) {
         val j = try { JSONObject(text) } catch (e: Exception) { return }
@@ -433,29 +450,17 @@ object Live {
                     }
                 }
             }
-            sc.optJSONObject("inputTranscription")?.optString("text")?.let { x0 ->
-                val it = noise(x0)
-                if (it.isNotEmpty()) {
-                    inText.append(it)
-                    lastActivity = System.currentTimeMillis()
-                    if (Agent.running && wantsStop(inText.toString())) Agent.cancel()
-                    if (!devFired && Dev.matches(inText.toString())) { devFired = true; startDev(inText.toString()) }
-                    if (!watchFired && wantsWatch(inText.toString())) { watchFired = true; val r = shareScreen(120); appCtx?.let { c -> Assistant.get(c).note("👁 $r") } }
-                    if (sharing && wantsStopWatch(inText.toString())) sharing = false
-                }
-            }
-            sc.optJSONObject("outputTranscription")?.optString("text")?.let { x0 ->
-                val it = noise(x0)
-                if (it.isNotEmpty()) outText.append(it)
-            }
+            sc.optJSONObject("inputTranscription")?.optString("text")?.let { x0 -> val it = noise(x0); if (it.isNotEmpty()) { inText.append(it); lastActivity = System.currentTimeMillis(); if (Agent.running && wantsStop(inText.toString())) Agent.cancel(); if (!devFired && Dev.matches(inText.toString())) { devFired = true; startDev(inText.toString()) }; if (!watchFired && wantsWatch(inText.toString())) { watchFired = true; val r = shareScreen(120); appCtx?.let { c -> Assistant.get(c).note("👁 $r") } }; if (sharing && wantsStopWatch(inText.toString())) sharing = false } }
+            sc.optJSONObject("outputTranscription")?.optString("text")?.let { x0 -> val it = noise(x0); if (it.isNotEmpty()) outText.append(it) }
             if (sc.optBoolean("turnComplete", false)) {
                 val c = appCtx
                 if (c != null) {
                     val u = inText.toString().trim()
                     val m = outText.toString().trim()
-                    if (u.isNotEmpty() && !isStrayFragment(u)) Assistant.get(c).note("You: $u")
+                    if (u.isNotEmpty()) Assistant.get(c).note("You: $u")
                     if (m.isNotEmpty()) Assistant.get(c).note("${Prefs.friendName}: $m")
-                    if (u.length > 3 && !isStrayFragment(u) && m.isNotEmpty()) {
+                    if (u.length > 3 && m.isNotEmpty()) {
+                        // Live learns too: keep the chat and pull lasting facts out of it, off the audio thread
                         Thread { try { Soul.observe(u); Memory.addTurn(u, m); Memory.learn() } catch (e: Exception) {} }.start()
                     }
                 }
@@ -504,7 +509,7 @@ object Live {
                     val c = appCtx
                     val task = args.optString("task")
                     if (!VoicePrint.allowed()) "BLOCKED: the voice did not match the owner. Do not do it. Say in one short friendly line that this does not sound like the owner's voice, so you will not do it."
-                    else if (inText.toString().trim().let { it.isNotEmpty() && isStrayFragment(it) }) "BLOCKED: stray noise fragment, not a job."
+                    else if (inText.toString().trim().let { it.isNotEmpty() && it.split(Regex("\\s+")).size < 3 }) "BLOCKED: the user only said a few words (a greeting, your name or something mis-heard), not a job. Do not start any task. Stay quiet or ask once what they want."
                     else if (h == null || c == null || task.isBlank()) "no task"
                     else {
                         val r = Agent.start(c, h, task)
@@ -548,6 +553,8 @@ object Live {
         try { socket.send(resp.toString()) } catch (e: Exception) {}
     }
 
+    // ------------------------------------------------------------------ audio
+
     private fun startAudio(my: Int, socket: WebSocket) {
         val c = appCtx ?: return
         try {
@@ -584,6 +591,7 @@ object Live {
             t.play()
             r.startRecording()
 
+            // mic -> server
             Thread {
                 val buf = ByteArray(1280)
                 val vpCarry = VoicePrint.Carry()
@@ -591,6 +599,10 @@ object Live {
                     val n = r.read(buf, 0, buf.size)
                     if (n <= 0) continue
                     if (System.currentTimeMillis() - lastPlay > 400) appCtx?.let { Assistant.get(it).liveLevel(rms(buf, n) / 4500f, OrbView.LISTEN) }
+                    // without echo cancellation, stay half-duplex so the model does not hear itself
+                    // the speaker is right next to the mic, so even with echo cancellation Zyro can hear its own voice
+                    // and answer it ("Ji sir..." forever). While it speaks (and ~0.8 s after, the buffer is still playing)
+                    // only a really loud voice (the user talking over it) gets through.
                     val playing = playQ.isNotEmpty() || System.currentTimeMillis() - lastPlay < (if (hasAec) 800 else 600)
                     if (playing && rms(buf, n) < (if (hasAec) 6500 else 99999)) continue
                     try { VoicePrint.feed(buf, n, vpCarry) } catch (e: Exception) { }
@@ -601,6 +613,7 @@ object Live {
                 }
             }.start()
 
+            // server -> speaker
             Thread {
                 while (active && my == gen) {
                     val chunk = playQ.poll(200, TimeUnit.MILLISECONDS) ?: continue
@@ -611,6 +624,7 @@ object Live {
                 }
             }.start()
 
+            // watchdog: 14 min hard limit, 3 min silence
             Thread {
                 while (active && my == gen) {
                     Thread.sleep(5000)
