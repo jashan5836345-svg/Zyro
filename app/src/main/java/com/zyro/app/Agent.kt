@@ -745,40 +745,16 @@ object Agent {
                 return
             }
         }
-        val isVideoEdit = AutonomousSkills.isVideoEditCommand(jl)
-        val sourceReport = if (isVideoEdit) {
-            val rep = AutonomousSkills.inspectClipSource(job)
-            if (!rep.hasUsableClips) {
-                val srcAction = AutonomousSkills.sourceMissingClips(ctx, job)
-                try { Assistant.get(ctx).note("⚙ step 1 source: $srcAction") } catch (_: Exception) {}
-                Thread.sleep(900)
-            }
-            rep
-        } else null
-        var editorLaunchedInStep2 = false
-        if (isVideoEdit && sourceReport?.hasUsableClips == true) {
-            val step2Msg = PlaybookRunner.launchStep2Editor(ctx, job)
-            editorLaunchedInStep2 = step2Msg.startsWith("Launched")
-            try { Assistant.get(ctx).note("⚙ step 2 editor: $step2Msg") } catch (_: Exception) {}
-            Thread.sleep(1100)
-        }
         val zeroStepBrief = AutonomousSkills.prepareZeroStepBrief(job, ctx)
         fastPlan(ctx, job)
         val history = ArrayList<String>()
-        if (sourceReport != null) {
-            history.add("Step 1 (Source): ${sourceReport.summary}")
-        }
-        if (editorLaunchedInStep2) {
-            val ed = AutonomousSkills.resolveEditorTarget(ctx, job)
-            history.add("Step 2 (Editor): opened ${ed.label} (${ed.packageName})")
-        }
         var lastSig = ""
         var same = 0
         var lastAction = ""
         val seen = HashMap<String, Int>()
         var visionUsed = false
         var apiMisses = 0
-        val maxSteps = if (AutonomousSkills.isAutonomousSkillCommand(jl) || isVideoEdit) 42 else 36
+        val maxSteps = if (AutonomousSkills.isAutonomousSkillCommand(jl)) 42 else 36
 
         var step = 1
         while (step <= maxSteps) {
@@ -1057,51 +1033,6 @@ object Agent {
     }
 
     private fun openSmart(hands: Hands, name: String): String {
-        val c = appCtx ?: return hands.openApp(name)
-        val nl = low(name).trim()
-        val alias = when {
-            nl.contains("youtube") || nl.contains("यूट्यूब") -> "com.google.android.youtube"
-            nl.contains("whatsapp") || nl.contains("व्हाट्सएप") || nl.contains("व्हाट्सऐप") -> "com.whatsapp"
-            nl.contains("instagram") || nl.contains("इंस्टाग्राम") || nl == "insta" -> "com.instagram.android"
-            nl.contains("spotify") || nl.contains("स्पोटिफाई") -> "com.spotify.music"
-            nl.contains("maps") || nl.contains("मैप") -> "com.google.android.apps.maps"
-            nl.contains("gmail") || nl.contains("जीमेल") -> "com.google.android.gm"
-            nl.contains("chrome") || nl.contains("क्रोम") -> "com.android.chrome"
-            nl.contains("zomato") || nl.contains("ज़ोमैटो") || nl.contains("जोमैटो") -> "com.application.zomato"
-            nl.contains("swiggy") || nl.contains("स्विगी") -> "in.swiggy.android"
-            nl.contains("blinkit") || nl.contains("ब्लिंकिट") -> "com.grofers.customerapp"
-            nl.contains("zepto") || nl.contains("ज़ेप्टो") -> "com.zeptoconeuro.app"
-            nl.contains("amazon") || nl.contains("अमेज़न") || nl.contains("अमेजन") -> "in.amazon.mShop.android.shopping"
-            nl.contains("flipkart") || nl.contains("फ्लिपकार्ट") -> "com.flipkart.android"
-            nl.contains("netflix") || nl.contains("नेटफ्लिक्स") -> "com.netflix.mediaclient"
-            nl.contains("telegram") || nl.contains("टेलीग्राम") -> "org.telegram.messenger"
-            nl.contains("vn") || nl.contains("वीएन") -> "com.frontrow.vlog"
-            nl.contains("capcut") || nl.contains("कैपकट") -> "com.lemon.lvoverseas"
-            nl.contains("inshot") || nl.contains("इनशॉट") -> "com.camerasideas.instashot"
-            nl.contains("youcut") || nl.contains("यूकट") -> "com.ryzenrise.youcut"
-            nl.contains("kinemaster") || nl.contains("काइनमास्टर") -> "com.nexstreaming.app.kinemasterfree"
-            else -> null
-        }
-        val pm = c.packageManager
-        if (alias != null) {
-            val intent = pm.getLaunchIntentForPackage(alias)
-            if (intent != null) {
-                intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                c.startActivity(intent)
-                return "Opened $name"
-            }
-        }
-        if (nl.contains("video maker") || nl.contains("वीडियो मेकर") || nl.contains("video editor") || nl.contains("वीडियो एडिटर")) {
-            val resolved = PlaybookRunner.resolveInstalledEditor(c, name)
-            if (resolved != null) {
-                val intent = pm.getLaunchIntentForPackage(resolved.first)
-                if (intent != null) {
-                    intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                    c.startActivity(intent)
-                    return "Opened ${resolved.first}"
-                }
-            }
-        }
         return hands.openApp(name)
     }
 
