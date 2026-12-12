@@ -350,9 +350,9 @@ object Agent {
     }
 
     private fun risky(label: String): Boolean {
-        val l = low(label)
+        val l: String = low(label)
         if (l.isEmpty()) return false
-        return RISKY.any { l.contains(it) }
+        return RISKY.any { item: String -> l.contains(item) }
     }
 
     private fun confirm(question: String): Boolean {
@@ -361,7 +361,7 @@ object Agent {
         say(question)
         val end = System.currentTimeMillis() + 45_000
         while (answer == null && !cancelled && System.currentTimeMillis() < end) Thread.sleep(250)
-        val a = answer == true
+        val a: Boolean = answer == true
         awaiting = null
         answer = null
         return a
@@ -683,8 +683,8 @@ object Agent {
     }
 
     private fun runSingleAction(ctx: Context, hands: Hands, els: List<El>, cmd: JSONObject): String? {
-        val action = low(cmd.optString("action", ""))
-        val reason = cmd.optString("reason", "")
+        val action: String = low(cmd.optString("action", ""))
+        val reason: String = cmd.optString("reason", "")
         when (action) {
             "done" -> {
                 val mem = cmd.optString("remember", "").trim()
@@ -742,7 +742,8 @@ object Agent {
                     say("पासवर्ड फील्ड पर मैं अपने आप टैप नहीं करूँगा।")
                     return "DONE"
                 }
-                if (risky(el.label) || risky(reason)) {
+                val isRiskyTap: Boolean = risky(el.label) || risky(reason)
+                if (isRiskyTap) {
                     val ok: Boolean = confirm("\"${el.label.ifBlank { reason }}\" पर क्लिक करूँ?")
                     if (!ok) {
                         say("ठीक है, रोक दिया।")
@@ -763,7 +764,8 @@ object Agent {
                     say("पासवर्ड फील्ड में मैं टाइप नहीं करूँगा।")
                     return "DONE"
                 }
-                if (risky(text) || risky(reason)) {
+                val isRiskyInput: Boolean = risky(text) || risky(reason)
+                if (isRiskyInput) {
                     val ok: Boolean = confirm("क्या मैं \"$text\" लिख दूँ?")
                     if (!ok) {
                         say("ठीक है, रोक दिया।")
