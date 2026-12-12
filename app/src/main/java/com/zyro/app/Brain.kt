@@ -400,6 +400,3 @@ object Brain {
         }
     }
 }
-```[cite: 8]
-
-Ab aap batayein—kya ab aap in updates ko build/test karna chahenge, ya kisi aur file mein sudhar karna hai?
