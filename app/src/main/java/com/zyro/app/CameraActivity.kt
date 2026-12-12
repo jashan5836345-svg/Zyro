@@ -42,7 +42,9 @@ class CameraActivity : Activity() {
             val b64 = try { encode(f) } catch (e: Exception) { null }
             if (b64 != null) {
                 Scan.begin(b64)
-                try { startActivity(Intent(this, ScanActivity::class.java)) } catch (e: Exception) {
+                try {
+                    startActivity(Intent(this, ScanActivity::class.java))
+                } catch (e: Exception) {
                     Assistant.get(applicationContext).describePhoto(b64)
                 }
             }
@@ -70,8 +72,8 @@ class CameraActivity : Activity() {
         // keep small print readable: up to 2048 px on the long side, good quality
         val big = maxOf(bmp.width, bmp.height)
         if (big > 2048) {
-            val f = 2048f / big
-            bmp = Bitmap.createScaledBitmap(bmp, (bmp.width * f).toInt(), (bmp.height * f).toInt(), true)
+            val scale = 2048f / big
+            bmp = Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt(), (bmp.height * scale).toInt(), true)
         }
         val out = ByteArrayOutputStream()
         bmp.compress(Bitmap.CompressFormat.JPEG, 88, out)
