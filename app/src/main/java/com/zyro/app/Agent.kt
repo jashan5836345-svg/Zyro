@@ -352,7 +352,14 @@ object Agent {
     private fun risky(label: String): Boolean {
         val l: String = low(label)
         if (l.isEmpty()) return false
-        return RISKY.any { item: String -> l.contains(item) }
+        var matched = false
+        for (item in RISKY) {
+            if (l.contains(item)) {
+                matched = true
+                break
+            }
+        }
+        return matched
     }
 
     private fun confirm(question: String): Boolean {
@@ -742,10 +749,10 @@ object Agent {
                     say("पासवर्ड फील्ड पर मैं अपने आप टैप नहीं करूँगा।")
                     return "DONE"
                 }
-                val isRiskyTap: Boolean = risky(el.label) || risky(reason)
-                if (isRiskyTap) {
+                val needsConfirmTap: Boolean = risky(el.label) || risky(reason)
+                if (needsConfirmTap == true) {
                     val ok: Boolean = confirm("\"${el.label.ifBlank { reason }}\" पर क्लिक करूँ?")
-                    if (!ok) {
+                    if (ok == false) {
                         say("ठीक है, रोक दिया।")
                         return "DONE"
                     }
@@ -764,10 +771,10 @@ object Agent {
                     say("पासवर्ड फील्ड में मैं टाइप नहीं करूँगा।")
                     return "DONE"
                 }
-                val isRiskyInput: Boolean = risky(text) || risky(reason)
-                if (isRiskyInput) {
+                val needsConfirmInput: Boolean = risky(text) || risky(reason)
+                if (needsConfirmInput == true) {
                     val ok: Boolean = confirm("क्या मैं \"$text\" लिख दूँ?")
-                    if (!ok) {
+                    if (ok == false) {
                         say("ठीक है, रोक दिया।")
                         return "DONE"
                     }
