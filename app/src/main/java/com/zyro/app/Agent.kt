@@ -188,6 +188,7 @@ object Agent {
             try {
                 loop(ctx, hands, job)
             } catch (e: Exception) {
+                AppContextMemory.recordTaskOutcome(job, success = false, note = e.message ?: "exception", ctx = ctx)
                 say("काम के बीच में दिक्कत आ गई: ${e.message}")
             } finally {
                 running = false
@@ -436,7 +437,7 @@ object Agent {
             if (!el.node.isFocused) {
                 el.node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
                 hands.tap(el.r.centerX(), el.r.centerY())
-                Thread.sleep(140)
+                Thread.sleep(160)
             }
             val args = Bundle().apply {
                 putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
@@ -575,12 +576,23 @@ object Agent {
         val key = Prefs.apiKey.trim()
         if (key.isEmpty()) return null
         val guidance = AppPlaybook.buildContextForCommand("$job $pkg")
+        val atlasHint = AppAtlas.hintFor("$job $pkg")
+        val memCtx = AppContextMemory.buildMemoryContext(job, pkg, ctx)
+        val skillCtx = AutonomousSkills.buildSkillContext(job, pkg, ctx)
         val habits = getHabits(ctx)
         val hist = if (actionHistory.isEmpty()) "none" else actionHistory.joinToString(" -> ")
+
+        val extraContext = listOfNotNull(
+            guidance.takeIf { it.isNotBlank() },
+            atlasHint.takeIf { it.isNotBlank() }?.let { "APP ATLAS HINT: $it" },
+            memCtx.takeIf { it.isNotBlank() },
+            skillCtx.takeIf { it.isNotBlank() }
+        ).joinToString("\n")
 
         val systemPrompt = """
 You are Jarvis, an ultra-fast, autonomous Android screen agent inside Zyro.
 Return ONLY one valid JSON object containing a short `plan` and a `steps` array of 1 to 3 consecutive actions that can execute without waiting for a screen reload.
+Do not repeat an identical tap/scroll that already failed to change the screen; try a different visible element, scroll direction, or fail clearly if the target control is unavailable.
 
 JSON format:
 {
@@ -597,7 +609,7 @@ JSON format:
     {"action":"fail","say":"<hindi/hinglish reason>"}
   ]
 }
-$guidance
+$extraContext
 """.trimIndent()
 
         val userPrompt = """
@@ -655,7 +667,7 @@ $screenText
         }
     }
 
-    private fun runSingleAction(ctx: Context, hands: Hands, els: List<El>, cmd: JSONObject): String? {
+    private fun runSingleAction(ctx: Context, hands: Hands, els: List<El>, cmd: JSONObject, pkg: String): String? {
         val action = low(cmd.optString("action", ""))
         val reason = cmd.optString("reason", "")
         when (action) {
@@ -663,11 +675,13 @@ $screenText
                 val mem = cmd.optString("remember", "").trim()
                 if (mem.isNotEmpty()) rememberHabit(ctx, mem)
                 val msg = cmd.optString("say", "काम पूरा हो गया।").ifBlank { "काम पूरा हो गया।" }
+                AppContextMemory.recordTaskOutcome(task, packageName = pkg, success = true, note = msg, ctx = ctx)
                 say(msg)
                 return "DONE"
             }
             "fail" -> {
                 val msg = cmd.optString("say", "यह काम पूरा नहीं हो पाया।").ifBlank { "यह काम पूरा नहीं हो पाया।" }
+                AppContextMemory.recordTaskOutcome(task, packageName = pkg, success = false, note = msg, ctx = ctx)
                 say(msg)
                 return "DONE"
             }
@@ -690,26 +704,27 @@ $screenText
             "press" -> {
                 val key = low(cmd.optString("key", "back"))
                 hands.press(key)
-                Thread.sleep(380)
+                Thread.sleep(420)
                 recordHistory("press($key)")
-                return "OK"
+                return "BREAK_BATCH"
             }
             "open_app" -> {
                 val app = cmd.optString("app", "").trim()
                 if (app.isEmpty()) return null
-                if (low(app) in BLOCKED_PKGS) {
+                val resolvedPkg = AppAtlas.resolvePackage(app) ?: app
+                if (low(resolvedPkg) in BLOCKED_PKGS || low(app) in BLOCKED_PKGS) {
                     say("सुरक्षा कारणों से इस ऐप पर काम नहीं कर सकता।")
                     return "DONE"
                 }
                 hands.openApp(app)
-                Thread.sleep(850)
+                Thread.sleep(950)
                 recordHistory("open($app)")
                 return "BREAK_BATCH"
             }
             "scroll" -> {
                 val dir = low(cmd.optString("dir", "down"))
                 scrollDir(hands, dir)
-                Thread.sleep(450)
+                Thread.sleep(500)
                 recordHistory("scroll($dir)")
                 return "BREAK_BATCH"
             }
@@ -728,7 +743,7 @@ $screenText
                     }
                 }
                 tapEl(hands, el)
-                Thread.sleep(400)
+                Thread.sleep(480)
                 recordHistory("tap(${el.label.ifBlank { "#$id" }.take(22)})")
                 return "OK"
             }
@@ -750,10 +765,10 @@ $screenText
                 }
                 typeIntoEl(hands, el, text)
                 if (submit) {
-                    Thread.sleep(160)
+                    Thread.sleep(180)
                     hands.press("enter")
                 }
-                Thread.sleep(420)
+                Thread.sleep(480)
                 recordHistory("input(\"$text\")")
                 return if (submit) "BREAK_BATCH" else "OK"
             }
@@ -782,7 +797,11 @@ $screenText
                 return
             }
 
-            if (tryReflexPopup(hands, els)) continue
+            if (tryReflexPopup(hands, els)) {
+                lastSignature = ""
+                sameScreenCount = 0
+                continue
+            }
 
             val sig = "$pkg|$screenText"
             if (sig == lastSignature) {
@@ -795,22 +814,14 @@ $screenText
 
             if (sameScreenCount == 2) {
                 scrollDir(hands, "down")
-                Thread.sleep(450)
-                recoveryHint = "Screen did not change after previous action; auto-scrolled down."
+                Thread.sleep(500)
+                recoveryHint = "Previous tap did not change the screen; scrolled down once. Pick a different visible button or input field."
                 continue
-            } else if (sameScreenCount == 4) {
-                hands.press("back")
-                Thread.sleep(450)
-                recoveryHint = "Still stuck on same screen; pressed Back."
-                continue
-            } else if (sameScreenCount >= 6) {
-                val okRetry = confirm("यह स्क्रीन बार-बार एक ही जगह रुक रही है, क्या मैं फिर से कोशिश करूँ?")
-                if (!okRetry) {
-                    say("ठीक है, रोक दिया।")
-                    return
-                }
-                sameScreenCount = 0
-                recoveryHint = "User asked to retry."
+            } else if (sameScreenCount >= 4) {
+                val msg = "यह स्क्रीन आगे नहीं बढ़ रही है, इसलिए मैंने काम यहीं रोक दिया है।"
+                AppContextMemory.recordTaskOutcome(job, packageName = pkg, success = false, note = "stuck on same screen", ctx = ctx)
+                say(msg)
+                return
             }
 
             val response = askGeminiPlan(ctx, job, pkg, screenText, step, recoveryHint)
@@ -822,9 +833,11 @@ $screenText
             planText = response.optString("plan", planText)
             val stepsArr = response.optJSONArray("steps")
             if (stepsArr == null || stepsArr.length() == 0) {
-                val status = runSingleAction(ctx, hands, els, response)
+                val status = runSingleAction(ctx, hands, els, response, pkg)
                 if (status == "DONE") return
-                if (status == null) sameScreenCount++
+                if (status == null) {
+                    recoveryHint = "Previous planned element ID was not found on screen; choose an exact visible ID from the list."
+                }
                 continue
             }
 
@@ -834,11 +847,11 @@ $screenText
                     return
                 }
                 val cmd = stepsArr.optJSONObject(i) ?: continue
-                val status = runSingleAction(ctx, hands, els, cmd)
+                val status = runSingleAction(ctx, hands, els, cmd, pkg)
                 if (status == "DONE") return
                 if (status == "BREAK_BATCH") break
                 if (status == null) {
-                    sameScreenCount++
+                    recoveryHint = "An element ID in the previous batch was invalid; choose exact visible IDs from the current screen."
                     break
                 }
             }
@@ -862,6 +875,7 @@ $screenText
         if (dlPlan != null) {
             val res = ytFastDownload(ctx, hands, dlPlan.first, dlPlan.second, dlPlan.third)
             if (res != null) {
+                AppContextMemory.recordTaskOutcome(job, packageName = "com.google.android.youtube", success = true, note = "ytFastDownload", ctx = ctx)
                 say(res)
                 return
             }
@@ -872,17 +886,19 @@ $screenText
             val e = URLEncoder.encode(guess.second, "UTF-8")
             val r = hands.openUri("[https://www.youtube.com/results?search_query=$e](https://www.youtube.com/results?search_query=$e)")
             if (r.startsWith("Opened") || r.isEmpty()) {
+                AppContextMemory.recordTaskOutcome(job, packageName = "com.google.android.youtube", success = true, note = "fastGuess youtube", ctx = ctx)
                 say("YouTube पर ${guess.second} ढूँढ दिया।")
                 return
             }
         }
         if (guess != null && guess.first == "google") {
+            AppContextMemory.recordTaskOutcome(job, packageName = "com.android.chrome", success = true, note = "fastGuess google", ctx = ctx)
             say(hands.webSearch(guess.second))
             return
         }
         if (guess != null && guess.first !in DEEP_APPS) {
             hands.openApp(guess.first)
-            Thread.sleep(650)
+            Thread.sleep(750)
         }
 
         runStepCycle(ctx, hands, job, 50)
