@@ -321,7 +321,7 @@ object Live {
         if (!active || !ready || text.isBlank()) return false
         val msg = JSONObject().put("clientContent", JSONObject()
             .put("turns", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text",
-                "[System notice: tell the user this now in one short natural sentence, in your own words, no tool call] $text")))))
+                "[System notice: deliver this background update cleanly in one short sentence, separate from any unrelated user topic; no tool call] $text")))))
             .put("turnComplete", true))
         return try { s.send(msg.toString()) } catch (e: Exception) { false }
     }
@@ -445,8 +445,25 @@ object Live {
                     }
                 }
             }
-            sc.optJSONObject("inputTranscription")?.optString("text")?.let { x0 -> val it = noise(x0); if (it.isNotEmpty()) { inText.append(it); lastActivity = System.currentTimeMillis(); if (Agent.running && wantsStop(inText.toString())) Agent.cancel(); if (!devFired && Dev.matches(inText.toString())) { devFired = true; startDev(inText.toString()) }; if (!watchFired && wantsWatch(inText.toString())) { watchFired = true; val r = shareScreen(120); appCtx?.let { c -> Assistant.get(c).note("👁 $r") } }; if (sharing && wantsStopWatch(inText.toString())) sharing = false } }
-            sc.optJSONObject("outputTranscription")?.optString("text")?.let { x0 -> val it = noise(x0); if (it.isNotEmpty()) outText.append(it) }
+            sc.optJSONObject("inputTranscription")?.optString("text")?.let { x0 ->
+                val it = noise(x0)
+                if (it.isNotEmpty()) {
+                    inText.append(it)
+                    lastActivity = System.currentTimeMillis()
+                    if (Agent.running && wantsStop(inText.toString())) Agent.cancel()
+                    if (!devFired && Dev.matches(inText.toString())) { devFired = true; startDev(inText.toString()) }
+                    if (!watchFired && wantsWatch(inText.toString())) {
+                        watchFired = true
+                        val r = shareScreen(120)
+                        appCtx?.let { c -> Assistant.get(c).note("👁 $r") }
+                    }
+                    if (sharing && wantsStopWatch(inText.toString())) sharing = false
+                }
+            }
+            sc.optJSONObject("outputTranscription")?.optString("text")?.let { x0 ->
+                val it = noise(x0)
+                if (it.isNotEmpty()) outText.append(it)
+            }
             if (sc.optBoolean("turnComplete", false)) {
                 val c = appCtx
                 if (c != null) {
@@ -491,11 +508,20 @@ object Live {
                     if (!VoicePrint.allowed() && !Local.strip(cmd).let { it.contains("voice") || it.contains(Local.strip("आवाज़")) }) "BLOCKED: the voice did not match the owner. Do not do it. Say in one short friendly line that this does not sound like the owner's voice, so you will not do it."
                     else if (h == null || cmd.isBlank()) "no command"
                     else {
-                        val r = Extras.chain(h, cmd) { Brain.reply(h, it, it.split(Regex("\\s+")), it) } ?: Local.handle(h, cmd)
-                        when {
-                            r == null -> "That was not a phone command."
-                            r.isBlank() -> "done"
-                            else -> r
+                        val pending = if (Agent.running) {
+                            val norm = Local.strip(cmd.lowercase(java.util.Locale.ROOT))
+                            val toks = norm.split(Regex("\\s+")).filter { it.isNotBlank() }
+                            Agent.handlePending(cmd, toks)
+                        } else null
+                        if (pending != null) {
+                            pending
+                        } else {
+                            val r = Extras.chain(h, cmd) { Brain.reply(h, it, it.split(Regex("\\s+")), it) } ?: Local.handle(h, cmd)
+                            when {
+                                r == null -> "That was not a phone command."
+                                r.isBlank() -> "done"
+                                else -> r
+                            }
                         }
                     }
                 }

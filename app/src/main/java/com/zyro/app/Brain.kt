@@ -1,13 +1,14 @@
 package com.zyro.app
 
 import android.util.Log
-import org.json.JSONArray
-import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
+import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * Gemini + Groq brain with up-to-date default models, safe fallback,
@@ -25,39 +26,49 @@ object Brain {
     var lastFail: String = ""
         private set
 
-    private fun resolveGeminiModel(): String {
-        return try {
-            val field = Prefs::class.java.declaredFields.firstOrNull {
-                it.name.contains("geminiModel", ignoreCase = true) || it.name.contains("model", ignoreCase = true)
-            }
-            if (field != null) {
-                field.isAccessible = true
-                val raw = (field.get(Prefs) as? String)?.trim().orEmpty()
-                if (raw.isNotBlank() && !raw.contains("1.5", ignoreCase = true) && !raw.contains("pro-vision", ignoreCase = true)) {
-                    raw
-                } else {
-                    DEFAULT_GEMINI_MODEL
+    private fun readPrefsStringProperty(vararg names: String): String {
+        for (name in names) {
+            try {
+                val getterName = "get" + name.replaceFirstChar { it.uppercaseChar() }
+                val method = Prefs::class.java.methods.firstOrNull {
+                    it.name.equals(getterName, ignoreCase = true) && it.parameterCount == 0
                 }
-            } else {
-                DEFAULT_GEMINI_MODEL
+                if (method != null) {
+                    val v = (method.invoke(Prefs) as? String)?.trim().orEmpty()
+                    if (v.isNotBlank()) return v
+                }
+            } catch (_: Exception) {
             }
-        } catch (_: Exception) {
+            try {
+                val field = Prefs::class.java.declaredFields.firstOrNull {
+                    it.name.equals(name, ignoreCase = true)
+                }
+                if (field != null) {
+                    field.isAccessible = true
+                    val v = (field.get(Prefs) as? String)?.trim().orEmpty()
+                    if (v.isNotBlank()) return v
+                }
+            } catch (_: Exception) {
+            }
+        }
+        return ""
+    }
+
+    private fun resolveGeminiModel(): String {
+        val raw = readPrefsStringProperty("geminiModel", "model", "defaultModel")
+        return if (
+            raw.isNotBlank() &&
+            !raw.contains("1.5", ignoreCase = true) &&
+            !raw.contains("pro-vision", ignoreCase = true)
+        ) {
+            raw
+        } else {
             DEFAULT_GEMINI_MODEL
         }
     }
 
     private fun resolveGroqKey(): String {
-        return try {
-            val field = Prefs::class.java.declaredFields.firstOrNull {
-                it.name.contains("groq", ignoreCase = true) && it.name.contains("key", ignoreCase = true)
-            }
-            if (field != null) {
-                field.isAccessible = true
-                (field.get(Prefs) as? String)?.trim().orEmpty()
-            } else ""
-        } catch (_: Exception) {
-            ""
-        }
+        return readPrefsStringProperty("groqKey", "groqApiKey", "groq")
     }
 
     private fun resolveGeminiKey(): String {
@@ -185,8 +196,38 @@ object Brain {
         preferFast: Boolean = false,
         imageBase64: String? = null
     ): String? {
+        val cleanPrompt = prompt.trim()
+        if (cleanPrompt.isBlank()) return null
+
+        lastFail = ""
+        val jsonSystemInstruction = "You are a concise assistant. Return ONLY valid JSON without markdown code fences."
+        val timeout = maxTotalMs.toInt().coerceIn(3000, 25000)
+
+        val geminiKey = resolveGeminiKey()
+        if (geminiKey.isNotBlank()) {
+            val model = if (preferFast) DEFAULT_GEMINI_MODEL else resolveGeminiModel()
+            val res = callGemini(
+                apiKey = geminiKey,
+                model = model,
+                systemInstruction = jsonSystemInstruction,
+                userPrompt = cleanPrompt,
+                maxTokens = maxTokens,
+                imageBase64 = imageBase64,
+                timeoutMs = timeout,
+                jsonMode = true
+            )
+            if (!res.text.isNullOrBlank()) {
+                val cleaned = res.text.trim()
+                    .removePrefix("```json")
+                    .removePrefix("```")
+                    .removeSuffix("```")
+                    .trim()
+                return cleaned
+            }
+        }
+
         return quickText(
-            prompt = prompt,
+            prompt = cleanPrompt,
             maxTokens = maxTokens,
             maxTotalMs = maxTotalMs,
             preferFast = preferFast,
@@ -216,11 +257,13 @@ object Brain {
         userPrompt: String,
         maxTokens: Int,
         imageBase64: String?,
-        timeoutMs: Int = 15000
+        timeoutMs: Int = 15000,
+        jsonMode: Boolean = false
     ): GeminiResult {
         var conn: HttpURLConnection? = null
         return try {
-            val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey")
+            val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
+            val url = URL("[https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$encodedKey](https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$encodedKey)")
             conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = timeoutMs
@@ -243,18 +286,20 @@ object Brain {
                 }
             }
 
+            val genConfig = JSONObject()
+                .put("maxOutputTokens", maxTokens)
+                .put("temperature", if (jsonMode) 0.15 else 0.4)
+            if (jsonMode) {
+                genConfig.put("responseMimeType", "application/json")
+            }
+
             val body = JSONObject().apply {
                 put(
                     "systemInstruction",
                     JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemInstruction)))
                 )
                 put("contents", JSONArray().put(JSONObject().put("parts", parts)))
-                put(
-                    "generationConfig",
-                    JSONObject()
-                        .put("maxOutputTokens", maxTokens)
-                        .put("temperature", 0.4)
-                )
+                put("generationConfig", genConfig)
             }
 
             OutputStreamWriter(conn.outputStream, "UTF-8").use { it.write(body.toString()) }
@@ -303,7 +348,7 @@ object Brain {
     ): String? {
         var conn: HttpURLConnection? = null
         return try {
-            val url = URL("https://api.groq.com/openai/v1/chat/completions")
+            val url = URL("[https://api.groq.com/openai/v1/chat/completions](https://api.groq.com/openai/v1/chat/completions)")
             conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = timeoutMs
@@ -355,3 +400,6 @@ object Brain {
         }
     }
 }
+```[cite: 8]
+
+Ab aap batayein—kya ab aap in updates ko build/test karna chahenge, ya kisi aur file mein sudhar karna hai?

@@ -4,7 +4,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * AppPlaybook.kt
- * File 1 of 3: 100+ popular Android apps ke workflows, aliases, deep links,
+ * 100+ popular Android apps ke workflows, aliases, deep links,
  * UI landmarks, aur safety rules ka fast lookup table.
  */
 object AppPlaybook {
@@ -271,10 +271,11 @@ object AppPlaybook {
             deepLinks = mapOf("profile" to "https://instagram.com/{username}"),
             workflows = mapOf(
                 "send_dm" to listOf("Open Instagram -> Tap DM icon -> Search username -> Type message -> Tap 'Send'"),
+                "comment_post" to listOf("On a visible post -> Tap Comment icon -> Type comment -> Tap Post/Send"),
                 "watch_reels" to listOf("Tap bottom Reels icon -> Swipe up to next reel"),
                 "search_user" to listOf("Tap bottom Search -> Type handle -> Tap 'Accounts'")
             ),
-            uiLandmarks = listOf("Home", "Search and explore", "Create", "Reels", "Profile", "Message", "Send")
+            uiLandmarks = listOf("Home", "Search and explore", "Create", "Reels", "Profile", "Comment", "Add a comment", "Post", "Send")
         ),
         AppGuide(
             name = "YouTube",
