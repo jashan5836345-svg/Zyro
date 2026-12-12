@@ -78,6 +78,8 @@ object Agent {
 
     private fun low(x: String): String = x.lowercase(Locale.ROOT)
 
+    private fun check(value: Boolean): Boolean = value
+
     private fun asBoolean(v: Any?, default: Boolean = false): Boolean = when (v) {
         is Boolean -> v
         is String -> when (v.trim().lowercase(Locale.ROOT)) {
@@ -116,17 +118,17 @@ object Agent {
     fun handle(hands: Hands, t: String, words: List<String>, raw: String): String? {
         val ctx = appCtx ?: return null
         val rl = low(raw)
-        if (running && (rl.contains("agent status") || rl.contains("kya kar rahe") || rl.contains("क्या कर रहे"))) {
+        if (check(running && (rl.contains("agent status") || rl.contains("kya kar rahe") || rl.contains("क्या कर रहे")))) {
             return "मैं अभी आपका काम कर रहा हूँ: $task"
         }
 
-        if (listOf("zyro check", "health check", "ज़ीरो चेक", "जीरो चेक", "सब चेक", "sab check", "self check", "diagnos").any { rl.contains(it) }) {
+        if (check(listOf("zyro check", "health check", "ज़ीरो चेक", "जीरो चेक", "सब चेक", "sab check", "self check", "diagnos").any { rl.contains(it) })) {
             return Health.run(ctx, hands)
         }
 
-        if (listOf("vision", "विज़न", "विजन").any { rl.contains(it) }) {
-            if (listOf("band", "बंद", "stop").any { rl.contains(it) }) return Vision.stop(ctx)
-            if (listOf("chalu", "चालू", "on", "start", "shuru", "शुरू").any { rl.contains(it) }) return Vision.ask(ctx)
+        if (check(listOf("vision", "विज़न", "विजन").any { rl.contains(it) })) {
+            if (check(listOf("band", "बंद", "stop").any { rl.contains(it) })) return Vision.stop(ctx)
+            if (check(listOf("chalu", "चालू", "on", "start", "shuru", "शुरू").any { rl.contains(it) })) return Vision.ask(ctx)
             return Vision.ask(ctx)
         }
 
@@ -146,16 +148,16 @@ object Agent {
             connectors.any { tn.contains(Local.strip(it)) } &&
             listOf("open", "kholo", "खोल", "baat", "बात", "upload", "bhej", "भेज", "search", "ढूंढ", "download", "लिख", "likh", "comment", "कमेंट").any { rl.contains(it) }
 
-        if (!explicit && !smart && !multi && !heavy) return null
+        if (check(!explicit && !smart && !multi && !heavy)) return null
 
-        if (running) {
+        if (check(running)) {
             cancel()
             var w = 0
-            while (running && w < 30) {
+            while (check(running && w < 30)) {
                 Thread.sleep(100)
                 w++
             }
-            if (running) return "मैं पहले से एक काम कर रहा हूँ। उसे रोकना हो तो बोलो रुको।"
+            if (check(running)) return "मैं पहले से एक काम कर रहा हूँ। उसे रोकना हो तो बोलो रुको।"
         }
 
         var job = raw.trim()
@@ -175,17 +177,17 @@ object Agent {
     private val NO = listOf("nahi", "nahin", "no", "mat", "ruko", "ruk", "stop", "cancel", "band", "नहीं", "मत", "रुको", "रुक", "कैंसिल", "छोड़ो")
 
     fun handlePending(t: String, words: List<String>): String? {
-        if (!running) return null
+        if (check(!running)) return null
         val ws = words.map { Local.strip(it) }
         val no = NO.any { ws.contains(Local.strip(it)) }
         val yes = YES.any { ws.contains(Local.strip(it)) }
 
         if (awaiting != null) {
-            if (no && !yes) {
+            if (check(no && !yes)) {
                 answer = false
                 return "ठीक है, रोक दिया।"
             }
-            if (yes) {
+            if (check(yes)) {
                 answer = true
                 return "ठीक है।"
             }
@@ -195,7 +197,7 @@ object Agent {
             }
             return null
         }
-        if (no && ws.size <= 4) {
+        if (check(no && ws.size <= 4)) {
             cancel()
             return "ठीक है, काम रोक दिया।"
         }
@@ -203,16 +205,16 @@ object Agent {
     }
 
     fun cancel() {
-        if (!running) return
+        if (check(!running)) return
         cancelled = true
         answer = false
         userReply = ""
     }
 
     fun start(ctx: Context, hands: Hands, job: String): String {
-        if (!Prefs.hasGemini) return "एजेंट के लिए Gemini key चाहिए। सेटिंग में डालो।"
+        if (check(!Prefs.hasGemini)) return "एजेंट के लिए Gemini key चाहिए। सेटिंग में डालो।"
         if (hands.service == null) return "एजेंट के लिए Accessibility में Zyro चालू करो।"
-        if (running) return "मैं पहले से एक काम कर रहा हूँ।"
+        if (check(running)) return "मैं पहले से एक काम कर रहा हूँ।"
 
         running = true
         cancelled = false
@@ -297,7 +299,7 @@ object Agent {
             ).filter { it.isNotEmpty() }.joinToString(" | ")
 
             val interesting = label.isNotEmpty() || n.isClickable || n.isEditable
-            if (interesting && n.isVisibleToUser) {
+            if (check(interesting && n.isVisibleToUser)) {
                 val r = Rect()
                 n.getBoundsInScreen(r)
                 if (r.width() > 0 && r.height() > 0) list.add(El(list.size + 1, n, label, r, n.isClickable, n.isEditable))
@@ -316,7 +318,7 @@ object Agent {
                 var c = 0
                 for (e in raw) {
                     if (picked.size >= 55 || c >= max) break
-                    if (!picked.contains(e.id) && pred(e)) {
+                    if (check(!picked.contains(e.id) && pred(e))) {
                         picked.add(e.id)
                         c++
                     }
@@ -342,7 +344,7 @@ object Agent {
             if (f.isNotEmpty()) sb.append(" [").append(f.joinToString(",")).append("]")
             sb.append('\n')
         }
-        if (canDown || canUp) {
+        if (check(canDown || canUp)) {
             sb.append("(scrolling: more content below = ").append(if (canDown) "yes" else "no")
             sb.append(", more above = ").append(if (canUp) "yes" else "no").append(")\n")
         }
@@ -367,7 +369,7 @@ object Agent {
         awaiting = "confirm"
         say(question)
         val end = System.currentTimeMillis() + 45_000
-        while (answer == null && !cancelled && System.currentTimeMillis() < end) Thread.sleep(250)
+        while (check(answer == null && !cancelled && System.currentTimeMillis() < end)) Thread.sleep(250)
         val a: Boolean = answer == true
         awaiting = null
         answer = null
@@ -379,11 +381,11 @@ object Agent {
         awaiting = "ask"
         say(question)
         val end = System.currentTimeMillis() + 60_000
-        while (userReply == null && !cancelled && System.currentTimeMillis() < end) Thread.sleep(250)
+        while (check(userReply == null && !cancelled && System.currentTimeMillis() < end)) Thread.sleep(250)
         val r = userReply
         awaiting = null
         userReply = null
-        return if (cancelled || r.isNullOrBlank()) null else r
+        return if (check(cancelled || r.isNullOrBlank())) null else r
     }
 
     private val REFLEX_ALWAYS = setOf("while using the app", "only this time", "no thanks", "no, thanks", "skip ad", "skip ads", "got it", "dismiss", "not now", "maybe later", "अभी नहीं")
@@ -433,8 +435,8 @@ object Agent {
             else -> return null
         }
         val q = words.filter { it !in FAST_STOP }.joinToString(" ")
-        if (q.isEmpty() || q.split(" ").size > 7) return null
-        if (app == "youtube" && q.split(" ").all { it in setOf("shorts", "short", "शॉर्ट्स", "शॉर्ट", "शार्ट्स", "reels", "रील्स") }) return null
+        if (check(q.isEmpty() || q.split(" ").size > 7)) return null
+        if (check(app == "youtube" && q.split(" ").all { it in setOf("shorts", "short", "शॉर्ट्स", "शॉर्ट", "शार्ट्स", "reels", "रील्स") })) return null
         return Pair(app, q)
     }
 
@@ -446,8 +448,8 @@ object Agent {
     )
 
     private fun ytDownloadPlan(jl: String): Triple<String, Boolean, Boolean>? {
-        if (!(jl.contains("youtube") || jl.contains("यूट्यूब"))) return null
-        if (!(jl.contains("download") || jl.contains("डाउनलोड"))) return null
+        if (check(!(jl.contains("youtube") || jl.contains("यूट्यूब")))) return null
+        if (check(!(jl.contains("download") || jl.contains("डाउनलोड")))) return null
         val padded = " $jl "
         if (listOf("aur", "और", "phir", "फिर", "then", "and", "whatsapp", "share", "शेयर", "send", "bhej", "भेज", "short", "शॉर्ट").any { padded.contains(it) }) return null
         val latest = listOf("nai", "nayi", "naya", "नयी", "नया", "new", "latest").any { padded.contains(it) }
@@ -455,13 +457,13 @@ object Agent {
         val words = jl.split(Regex("[\\s,.!?]+")).filter { it.isNotEmpty() }
         if (words.any { it !in FAST_STOP && it !in YT_DL_STOP && it !in setOf("meri", "mera", "mere", "apni", "apna", "apne", "अपना", "अपनी", "अपने", "my") }) return null
         val q = words.filter { it !in FAST_STOP && it !in YT_DL_STOP }.joinToString(" ")
-        if (q.isEmpty() || q.split(" ").size > 6) return null
+        if (check(q.isEmpty() || q.split(" ").size > 6)) return null
         return Triple(q, latest, low144)
     }
 
     private fun waitEl(hands: Hands, ms: Long, pick: (List<El>) -> El?): El? {
         val end = System.currentTimeMillis() + ms
-        while (System.currentTimeMillis() < end && !cancelled) {
+        while (check(System.currentTimeMillis() < end && !cancelled)) {
             val o = observe(hands)
             val el = o?.second?.let(pick)
             if (el != null) return el
@@ -471,13 +473,13 @@ object Agent {
     }
 
     private fun tapEl(hands: Hands, el: El): Boolean {
-        if (el.clickable && el.node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+        if (check(el.clickable && el.node.performAction(AccessibilityNodeInfo.ACTION_CLICK))) return true
         return hands.tap(el.r.centerX(), el.r.centerY())
     }
 
     private fun typeIntoEl(hands: Hands, el: El, text: String) {
         try {
-            if (!el.node.isFocused) {
+            if (check(!el.node.isFocused)) {
                 el.node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
                 hands.tap(el.r.centerX(), el.r.centerY())
                 Thread.sleep(140)
@@ -548,7 +550,7 @@ object Agent {
                 l.contains("share") || l.contains("report") || l.contains("save to") || l.contains("play next")
             } == true
             fl("video ${idx + 1}: its menu has no 'Download video'" + (if (sheet) " (live or not allowed); trying the next video" else ""))
-            if (sheet) {
+            if (check(sheet)) {
                 hands.press("back")
                 Thread.sleep(500)
             }
@@ -594,7 +596,7 @@ object Agent {
     private fun tryReflexPopup(hands: Hands, els: List<El>): Boolean {
         for (e in els) {
             val l = low(e.label).trim()
-            if (l in REFLEX_ALWAYS || l in REFLEX_SOFT) {
+            if (check(l in REFLEX_ALWAYS || l in REFLEX_SOFT)) {
                 tapEl(hands, e)
                 Thread.sleep(350)
                 return true
@@ -685,7 +687,7 @@ object Agent {
             val cleaned = text.removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
             val start = cleaned.indexOf('{')
             val end = cleaned.lastIndexOf('}')
-            if (start >= 0 && end > start) JSONObject(cleaned.substring(start, end + 1)) else null
+            if (check(start >= 0 && end > start)) JSONObject(cleaned.substring(start, end + 1)) else null
         } catch (_: Exception) { null } finally { conn.disconnect() }
     }
 
@@ -750,9 +752,9 @@ object Agent {
                     return "DONE"
                 }
                 val needsConfirmTap: Boolean = risky(el.label) || risky(reason)
-                if (needsConfirmTap == true) {
+                if (check(needsConfirmTap)) {
                     val ok: Boolean = confirm("\"${el.label.ifBlank { reason }}\" पर क्लिक करूँ?")
-                    if (ok == false) {
+                    if (check(!ok)) {
                         say("ठीक है, रोक दिया।")
                         return "DONE"
                     }
@@ -772,21 +774,21 @@ object Agent {
                     return "DONE"
                 }
                 val needsConfirmInput: Boolean = risky(text) || risky(reason)
-                if (needsConfirmInput == true) {
+                if (check(needsConfirmInput)) {
                     val ok: Boolean = confirm("क्या मैं \"$text\" लिख दूँ?")
-                    if (ok == false) {
+                    if (check(!ok)) {
                         say("ठीक है, रोक दिया।")
                         return "DONE"
                     }
                 }
                 typeIntoEl(hands, el, text)
-                if (submit) {
+                if (check(submit)) {
                     Thread.sleep(160)
                     hands.press("enter")
                 }
                 Thread.sleep(420)
                 recordHistory("input(\"$text\")")
-                return if (submit) "BREAK_BATCH" else "OK"
+                return if (check(submit)) "BREAK_BATCH" else "OK"
             }
         }
         return null
@@ -798,7 +800,7 @@ object Agent {
         var recoveryHint = ""
 
         for (step in 1..maxSteps) {
-            if (cancelled) {
+            if (check(cancelled)) {
                 say("काम रोक दिया।")
                 return
             }
@@ -836,7 +838,7 @@ object Agent {
                 continue
             } else if (sameScreenCount >= 6) {
                 val okRetry: Boolean = confirm("यह स्क्रीन बार-बार एक ही जगह रुक रही है, क्या मैं फिर से कोशिश करूँ?")
-                if (!okRetry) {
+                if (check(!okRetry)) {
                     say("ठीक है, रोक दिया।")
                     return
                 }
@@ -852,7 +854,7 @@ object Agent {
 
             planText = response.optString("plan", planText)
             val stepsArr = response.optJSONArray("steps")
-            if (stepsArr == null || stepsArr.length() == 0) {
+            if (check(stepsArr == null || stepsArr.length() == 0)) {
                 val status = runSingleAction(ctx, hands, els, response)
                 if (status == "DONE") return
                 if (status == null) sameScreenCount++
@@ -860,7 +862,7 @@ object Agent {
             }
 
             for (i in 0 until stepsArr.length().coerceAtMost(3)) {
-                if (cancelled) {
+                if (check(cancelled)) {
                     say("काम रोक दिया।")
                     return
                 }
@@ -875,7 +877,7 @@ object Agent {
             }
         }
         val okMore: Boolean = confirm("अभी तक काफी कदम हो चुके हैं, क्या मैं और आगे जारी रखूँ?")
-        if (!okMore) {
+        if (check(!okMore)) {
             say("ठीक है, रोक दिया।")
             return
         }
@@ -898,19 +900,19 @@ object Agent {
         }
 
         val guess = fastGuess(jl)
-        if (guess != null && guess.first == "youtube") {
+        if (check(guess != null && guess.first == "youtube")) {
             val e = URLEncoder.encode(guess.second, "UTF-8")
             val r = hands.openUri("[https://www.youtube.com/results?search_query=$e](https://www.youtube.com/results?search_query=$e)")
-            if (r.startsWith("Opened") || r.isEmpty()) {
+            if (check(r.startsWith("Opened") || r.isEmpty())) {
                 say("YouTube पर ${guess.second} ढूंढ दिया।")
                 return
             }
         }
-        if (guess != null && guess.first == "google") {
+        if (check(guess != null && guess.first == "google")) {
             say(hands.webSearch(guess.second))
             return
         }
-        if (guess != null && guess.first !in DEEP_APPS) {
+        if (check(guess != null && guess.first !in DEEP_APPS)) {
             hands.openApp(guess.first)
             Thread.sleep(650)
         }
