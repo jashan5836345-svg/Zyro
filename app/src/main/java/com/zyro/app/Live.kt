@@ -24,11 +24,6 @@ import okio.ByteString
 import org.json.JSONArray
 import org.json.JSONObject
 
-/**
- * Live voice mode: a real streamed conversation with Gemini Live.
- * The mic is streamed continuously, the answer is played as it arrives and
- * you can interrupt at any time. Gemini can also run phone commands and the phone agent.
- */
 object Live {
 
     private var appCtx: Context? = null
@@ -107,8 +102,6 @@ object Live {
         }
         return null
     }
-
-    // ------------------------------------------------------------------ start / stop
 
     fun start(ctx: Context, h: Hands, delayMs: Long = 2200L): String {
         if (active) return "लाइव मोड पहले से चालू है।"
@@ -242,8 +235,6 @@ object Live {
     @Volatile private var plain = false
 
     private fun models(): List<String> = listOf(Prefs.liveModel, "gemini-3.1-flash-live-preview").distinct()
-
-    // ------------------------------------------------------------------ socket
 
     private fun openSocket(my: Int) {
         val model = models().getOrNull(modelTry) ?: run {
@@ -419,8 +410,6 @@ object Live {
             .put("properties", JSONObject().put(param, JSONObject().put("type", "STRING").put("description", pdesc)))
             .put("required", JSONArray().put(param)))
 
-    // ------------------------------------------------------------------ incoming
-
     private fun onServer(my: Int, socket: WebSocket, text: String) {
         val j = try { JSONObject(text) } catch (_: Exception) { return }
         if (j.has("setupComplete")) {
@@ -591,8 +580,6 @@ object Live {
         try { socket.send(resp.toString()) } catch (_: Exception) {}
     }
 
-    // ------------------------------------------------------------------ audio
-
     private fun startAudio(my: Int, socket: WebSocket) {
         val c = appCtx ?: return
         try {
@@ -620,7 +607,7 @@ object Live {
             val t = AudioTrack.Builder()
                 .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-                .setAudioFormat(AudioAttributes.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                     .setSampleRate(outRate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
                 .setBufferSizeInBytes(maxOf(minOut * 4, 16384))
                 .setTransferMode(AudioTrack.MODE_STREAM)
