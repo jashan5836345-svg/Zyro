@@ -866,4 +866,3 @@ Rules: a file bigger than 9 KB arrives as an outline (lines like "12: fun x"): t
         }
     }
 }
-1
