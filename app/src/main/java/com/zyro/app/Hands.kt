@@ -1,28 +1,32 @@
 package com.zyro.app
 
+import android.Manifest
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
-import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
+import android.graphics.Path
+import android.graphics.Rect
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
-import android.provider.ContactsContract
-import android.provider.Settings
-import android.content.ActivityNotFoundException
-import android.content.Context
-import android.content.Intent
-import android.graphics.Path
-import android.graphics.Rect
 import android.net.Uri
 import android.os.Bundle
 import android.provider.AlarmClock
+import android.provider.ContactsContract
+import android.provider.Settings
 import android.view.accessibility.AccessibilityNodeInfo
+import java.text.Normalizer
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
 
 /**
  * Everything the friend can physically do on the phone.
@@ -181,7 +185,23 @@ class Hands(private val app: Context) {
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         }
-        return if (field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) "Typed." else "Couldn't type there."
+        if (field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return "Typed."
+
+        val cm = app.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        val prevClip = try { cm?.primaryClip } catch (_: Exception) { null }
+        return try {
+            cm?.setPrimaryClip(ClipData.newPlainText("zyro_input", text))
+            if (field.performAction(AccessibilityNodeInfo.ACTION_PASTE)) {
+                Thread.sleep(120)
+                "Typed."
+            } else {
+                "Couldn't type there."
+            }
+        } finally {
+            if (prevClip != null) {
+                try { cm?.setPrimaryClip(prevClip) } catch (_: Exception) { }
+            }
+        }
     }
 
     fun scroll(down: Boolean): String {
@@ -225,7 +245,37 @@ class Hands(private val app: Context) {
 
     fun press(button: String): String {
         val svc = service ?: return needService
-        val action = when (button.lowercase(Locale.ROOT)) {
+        val key = button.lowercase(Locale.ROOT).trim()
+        if (key == "enter" || key == "submit" || key == "search") {
+            val root = svc.rootInActiveWindow
+            val focused = root?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                ?: root?.let { findFirst(it) { n -> n.isEditable && n.isVisibleToUser } }
+            if (focused?.performAction(AccessibilityNodeInfo.ACTION_IME_ENTER) == true) {
+                return "Pressed enter."
+            }
+            val submitNode = root?.let { r ->
+                findFirst(r) { n ->
+                    if (!n.isVisibleToUser) return@findFirst false
+                    val desc = (n.contentDescription?.toString() ?: n.text?.toString() ?: "").lowercase(Locale.ROOT).trim()
+                    desc in setOf("search", "go", "send", "done", "next", "submit", "खोजें", "भेजें")
+                }
+            }
+            if (submitNode != null) {
+                var target: AccessibilityNodeInfo? = submitNode
+                while (target != null && !target.isClickable) target = target.parent
+                if (target?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) return "Pressed enter."
+                val rect = Rect()
+                submitNode.getBoundsInScreen(rect)
+                if (rect.width() > 0 && rect.height() > 0) {
+                    tap(rect.centerX(), rect.centerY())
+                    return "Pressed enter."
+                }
+            }
+            val dm = ctx.resources.displayMetrics
+            tap((dm.widthPixels * 0.90f).toInt(), (dm.heightPixels * 0.93f).toInt())
+            return "Pressed enter."
+        }
+        val action = when (key) {
             "back" -> AccessibilityService.GLOBAL_ACTION_BACK
             "home" -> AccessibilityService.GLOBAL_ACTION_HOME
             "recents" -> AccessibilityService.GLOBAL_ACTION_RECENTS
@@ -234,7 +284,7 @@ class Hands(private val app: Context) {
             "lock_screen" -> AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN
             "screenshot" -> AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT
             "power_menu" -> AccessibilityService.GLOBAL_ACTION_POWER_DIALOG
-            else -> return "Unknown button. Use back, home, recents, notifications, quick_settings, lock_screen, screenshot or power_menu."
+            else -> return "Unknown button. Use back, home, recents, notifications, quick_settings, lock_screen, screenshot, power_menu or enter."
         }
         return if (svc.performGlobalAction(action)) "Pressed $button." else "Couldn't press $button."
     }
@@ -254,7 +304,7 @@ class Hands(private val app: Context) {
     // ---------- Opening things ----------
 
     private fun squash(s: String): String =
-        java.text.Normalizer.normalize(s.lowercase(Locale.ROOT), java.text.Normalizer.Form.NFD)
+        Normalizer.normalize(s.lowercase(Locale.ROOT), Normalizer.Form.NFD)
             .replace("\u093C", "")
             .replace(Regex("[\\s\\-_.]+"), "")
 
@@ -296,7 +346,7 @@ class Hands(private val app: Context) {
     )
 
     private fun editDistance(a: String, b: String): Int {
-        if (kotlin.math.abs(a.length - b.length) > 2) return 99
+        if (abs(a.length - b.length) > 2) return 99
         var prev = IntArray(b.length + 1) { it }
         for (i in 1..a.length) {
             val cur = IntArray(b.length + 1)
@@ -310,24 +360,44 @@ class Hands(private val app: Context) {
     }
 
     fun openApp(name: String): String {
-        val q = squash(name)
+        val rawTrimmed = name.trim()
+        val q = squash(rawTrimmed)
         if (q.isEmpty()) return "No app name given."
+        val pm = ctx.packageManager
+
+        val playbookMatch = AppPlaybook.findApp(rawTrimmed)
+        if (playbookMatch != null) {
+            val direct = pm.getLaunchIntentForPackage(playbookMatch.packageName)
+            if (direct != null) {
+                launch(direct)
+                return "Opened ${playbookMatch.name}."
+            }
+        }
+
         if (q in setOf("files", "filemanager", "myfiles", "file", "फाइल", "फाइल्स", "फाइलमैनेजर")) {
-            val pmf = ctx.packageManager
             val managers = listOf(
                 "com.google.android.apps.nbu.files", "com.android.filemanager", "com.vivo.filemanager", "com.sec.android.app.myfiles",
                 "com.mi.android.globalFileexplorer", "com.android.fileexplorer", "com.coloros.filemanager", "com.oplus.filemanager",
                 "com.oneplus.filemanager", "com.motorola.files", "com.google.android.documentsui", "com.android.documentsui"
             )
             for (pk in managers) {
-                val fi = pmf.getLaunchIntentForPackage(pk) ?: continue
+                val fi = pm.getLaunchIntentForPackage(pk) ?: continue
                 launch(fi)
                 return "Opened Files."
             }
         }
-        val wanted = ((appAliases[q] ?: appAliases.entries.firstOrNull { squash(it.key) == q }?.value ?: emptyList()) + name.trim())
-            .map { squash(it) }.filter { it.isNotEmpty() }.distinct()
-        val pm = ctx.packageManager
+
+        val wanted = buildList {
+            appAliases[q]?.let { addAll(it) }
+            appAliases.entries.firstOrNull { squash(it.key) == q }?.value?.let { addAll(it) }
+            playbookMatch?.let {
+                add(it.name)
+                addAll(it.aliases)
+                add(it.packageName)
+            }
+            add(rawTrimmed)
+        }.map { squash(it) }.filter { it.isNotEmpty() }.distinct()
+
         val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val apps = pm.queryIntentActivities(launcher, 0)
         fun label(i: ResolveInfo) = squash(i.loadLabel(pm).toString())
@@ -462,7 +532,7 @@ class Hands(private val app: Context) {
     }
 
     private fun phon(t: String): String {
-        var x = translit(t.lowercase()).replace(Regex("[^a-z]"), "")
+        var x = translit(t.lowercase(Locale.ROOT)).replace(Regex("[^a-z]"), "")
         x = x.replace("ch", "C").replace("sh", "S").replace("kh", "k").replace("gh", "g").replace("ph", "f").replace("th", "t").replace("dh", "d").replace("bh", "b").replace("jh", "j")
         x = x.replace("c", "k").replace("q", "k").replace("w", "v").replace("z", "j").replace("x", "ks")
         x = x.replace(Regex("[aeiouyh]"), "")
@@ -471,11 +541,11 @@ class Hands(private val app: Context) {
 
     fun findContact(name: String): Pair<String, String>? {
         if (name.isBlank() || !hasContactsPermission()) return null
-        val n = name.trim().lowercase()
+        val n = name.trim().lowercase(Locale.ROOT)
         val terms = LinkedHashSet<String>()
         terms.add(n)
         val parts = n.split(Regex("\\s+"))
-        for (g in KIN) if (g.any { it.lowercase() == n || parts.contains(it.lowercase()) }) g.forEach { terms.add(it.lowercase()) }
+        for (g in KIN) if (g.any { it.lowercase(Locale.ROOT) == n || parts.contains(it.lowercase(Locale.ROOT)) }) g.forEach { terms.add(it.lowercase(Locale.ROOT)) }
         var bestName: String? = null
         var bestNum: String? = null
         var bestScore = 0
@@ -490,7 +560,7 @@ class Hands(private val app: Context) {
             val cur = ctx.contentResolver.query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI, cols, null, null, null)
             cur?.use {
                 while (it.moveToNext()) {
-                    val dn = (it.getString(0) ?: "").lowercase()
+                    val dn = (it.getString(0) ?: "").lowercase(Locale.ROOT)
                     val num = it.getString(1) ?: continue
                     if (dn.isEmpty()) continue
                     var s = 0
@@ -512,7 +582,7 @@ class Hands(private val app: Context) {
                     if (s > bestScore) { bestScore = s; bestName = it.getString(0); bestNum = num }
                 }
             }
-        } catch (e: Exception) { }
+        } catch (_: Exception) { }
         if (bestName != null && bestNum != null) return Pair(bestName!!, bestNum!!)
         try {
             val want = phon(name)
@@ -541,7 +611,7 @@ class Hands(private val app: Context) {
                 }
                 if (pn != null && pnum != null) return Pair(pn!!, pnum!!)
             }
-        } catch (e: Exception) { }
+        } catch (_: Exception) { }
         val cur = ctx.contentResolver.query(
             ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
             arrayOf(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER),
@@ -562,7 +632,7 @@ class Hands(private val app: Context) {
         return try {
             launch(Intent(if (granted) Intent.ACTION_CALL else Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(n))))
             if (granted) "Calling now." else "Dialer opened with the number. The user must press call."
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             "Couldn't start the call."
         }
     }
@@ -573,7 +643,8 @@ class Hands(private val app: Context) {
     )
 
     fun openUri(uri: String): String {
-        val u = Uri.parse(uri.trim())
+        val cleaned = uri.trim().removeSurrounding("<", ">")
+        val u = Uri.parse(cleaned)
         val scheme = u.scheme?.lowercase(Locale.ROOT) ?: return "That isn't a valid link."
         if (scheme !in allowedSchemes) return "That kind of link isn't allowed."
         return try {
@@ -583,7 +654,7 @@ class Hands(private val app: Context) {
                 "sms", "smsto", "mailto", "whatsapp" -> "Opened the draft. Nothing is sent until the user presses send."
                 else -> "Opened."
             }
-        } catch (e: ActivityNotFoundException) {
+        } catch (_: ActivityNotFoundException) {
             "No app on this phone can open that."
         }
     }
@@ -604,7 +675,7 @@ class Hands(private val app: Context) {
         return try {
             launch(i)
             String.format(Locale.ENGLISH, "Alarm set for %02d:%02d.", hour, minute)
-        } catch (e: ActivityNotFoundException) {
+        } catch (_: ActivityNotFoundException) {
             "No clock app found."
         }
     }
@@ -619,7 +690,7 @@ class Hands(private val app: Context) {
         return try {
             launch(i)
             "Timer started for $seconds seconds."
-        } catch (e: ActivityNotFoundException) {
+        } catch (_: ActivityNotFoundException) {
             "No clock app found."
         }
     }
