@@ -10,17 +10,12 @@ import android.util.Base64
 import android.view.accessibility.AccessibilityNodeInfo
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import org.json.JSONArray
 import org.json.JSONObject
 
-/**
- * "Zyro, Claude ke saath apna upgrade discuss karo."
- * Zyro introduces itself to Claude, tells it its own weak points and its file list, and the two agree on the next
- * big upgrade. Claude answers with new files and small patches; after the owner says "haan" Zyro puts them on GitHub
- * as ONE commit, waits for the build, and if the build fails it sends the compiler errors back to Claude for a fix.
- * After three failed fixes it puts the old code back. Only app/src/main/ can change, never keys.
- * Uses the Claude API key when there is one, otherwise Gemini.
- */
 object Dev {
 
     @Volatile var busy = false
@@ -30,6 +25,7 @@ object Dev {
     @Volatile private var lastErr = ""
     @Volatile private var stopped = false
     @Volatile private var lastReplyText = ""
+    @Volatile private var currentAgent: Agent? = null
     private var owner = ""
 
     private const val REPO = "Zyro"
@@ -59,15 +55,12 @@ Reply ONLY with these tags and nothing else:
 <patch path="app/src/main/..."><old>exact existing text, it must appear exactly once in the file</old><new>replacement text</new></patch>
 Rules: a file bigger than 9 KB arrives as an outline (lines like "12: fun x"): the numbers are only for finding places, never copy them into <old>; ask for the exact lines with <read> before you write a <patch>. The first message contains a journal of earlier sessions and a list of what already exists; build on it, never repeat finished work and never suggest something already built. Only paths under app/src/main/ may change. Create new files for new features and change existing files only with small patches (never rewrite a big existing file). At most 10 files. Never touch keys or secrets. Do not add Gradle dependencies. If you call a function of an existing file, read that file first with <need>. One upgrade per round. If the build fails you will receive the compiler errors: fix them with new patches."""
 
-    // ------------------------------------------------------------------ voice entry
-
     private fun asksUpgrade(t: String): Boolean {
         val who = has(t, "claude", "cloud", "klaud", "क्लॉड", "क्लाउड", "क्लॉट", "dev mode", "डेव मोड", "apna upgrade", "अपना अपग्रेड", "khud ko upgrade", "खुद को अपग्रेड", "self upgrade")
         val up = has(t, "upgrade", "अपग्रेड", "discuss", "डिस्कस", "improve", "sudhar", "सुधार", "behtar", "बेहतर")
         return who && up
     }
 
-    /** True when a spoken sentence asks to discuss an upgrade with Claude (used by Live so it does not depend on the voice AI calling a tool). */
     fun matches(raw: String): Boolean = !busy && asksUpgrade(Local.strip(raw.lowercase(java.util.Locale.ROOT)))
 
     fun handle(ctx: Context, hands: Hands, t: String, raw: String): String? {
@@ -76,7 +69,6 @@ Rules: a file bigger than 9 KB arrives as an outline (lines like "12: fun x"): t
         return beginWith(ctx, hands, raw, quiet)
     }
 
-    /** Starts a session with [wish] as the owner's request (an upgrade talk, or a bug-fix round from the Doctor). */
     fun beginWith(ctx: Context, hands: Hands, wish: String, quiet: Boolean): String {
         if (busy) return "अपग्रेड का सेशन पहले से चल रहा है।"
         if (Prefs.githubToken.isBlank()) return "GitHub token चाहिए। Settings में GITHUB token डालो।"
@@ -85,17 +77,20 @@ Rules: a file bigger than 9 KB arrives as an outline (lines like "12: fun x"): t
         busy = true
         stopped = false
         Thread {
-            try { session(ctx, hands, wish, visible) } catch (e: Exception) { say(ctx, "अपग्रेड सेशन में दिक्कत आई: ${e.message}") } finally { busy = false; awaiting = false }
+            try { session(ctx, hands, wish, visible) } catch (e: Exception) { say(ctx, "अपग्रेड सेशन में दिक्कत आई: ${e.message}") } finally { busy = false; awaiting = false; currentAgent = null }
         }.start()
         return if (visible) "ठीक है। मैं Claude ऐप खोलकर उससे बात करता हूँ, फिर Chrome में GitHub पर फाइलें डालूँगा। सब स्क्रीन पर दिखेगा, बीच में छूना मत। रोकना हो तो बोलो रुको।"
         else "ठीक है। मैं चुपके से Claude से बात करके काम तैयार करता हूँ। पूरी बातचीत लॉग में दिखेगी।"
     }
 
-    /** "haan" / "nahi" while Zyro waits to put the change on GitHub. */
     fun handlePending(t: String, words: List<String>): String? {
         val ws = words.map { Local.strip(it) }
         if (!awaiting) {
-            if (busy && ws.size <= 3 && listOf("ruko", "रुको", "bas", "बस").any { ws.contains(Local.strip(it)) }) { stopped = true; return "ठीक है, अपग्रेड का काम रोक रहा हूँ।" }
+            if (busy && ws.size <= 3 && listOf("ruko", "रुको", "bas", "बस").any { ws.contains(Local.strip(it)) }) {
+                stopped = true
+                currentAgent?.cancel()
+                return "ठीक है, अपग्रेड का काम रोक रहा हूँ।"
+            }
             return null
         }
         val no = listOf("nahi", "nahin", "no", "mat", "ruko", "stop", "cancel", "नहीं", "मत", "रुको", "कैंसिल").any { ws.contains(Local.strip(it)) }
@@ -113,8 +108,6 @@ Rules: a file bigger than 9 KB arrives as an outline (lines like "12: fun x"): t
         awaiting = false
         return answer == true
     }
-
-    // ------------------------------------------------------------------ the session
 
     private fun session(ctx: Context, hands: Hands, wish: String, visible: Boolean) {
         owner = jo(gh("GET", "/user").second).optString("login")
@@ -247,8 +240,6 @@ Rules: a file bigger than 9 KB arrives as an outline (lines like "12: fun x"): t
         say(ctx, "बातचीत लंबी हो गई, इसलिए रोक दिया। दोबारा बोलो।")
     }
 
-    // ------------------------------------------------------------------ visible mode (the real apps, on screen)
-
     private fun nodes(hands: Hands, text: String): List<AccessibilityNodeInfo> =
         try { hands.service?.rootInActiveWindow?.findAccessibilityNodeInfosByText(text)?.filter { it.isVisibleToUser } ?: emptyList() } catch (_: Exception) { emptyList() }
 
@@ -265,14 +256,14 @@ Rules: a file bigger than 9 KB arrives as an outline (lines like "12: fun x"): t
 
     private fun buttonFor(hands: Hands, vararg labels: String): AccessibilityNodeInfo? {
         for (label in labels) {
-            val found = nodes(hands, label).filter { x -> !x.isEditable && labelOf(x).length <= label.length + 8 }
-                .sortedBy { x -> if (labelOf(x).equals(label, true)) 0 else 1 }
+            val found = nodes(hands, label).filter { !it.isEditable && labelOf(it).length <= label.length + 8 }
+                .sortedBy { if (labelOf(it).equals(label, true)) 0 else 1 }
             if (found.isNotEmpty()) return found[0]
         }
         return null
     }
 
-    private fun exactNode(hands: Hands, text: String): Boolean = nodes(hands, text).any { x -> !x.isEditable && labelOf(x).equals(text, true) }
+    private fun exactNode(hands: Hands, text: String): Boolean = nodes(hands, text).any { !it.isEditable && labelOf(it).equals(text, true) }
 
     private fun pressNode(hands: Hands, b: AccessibilityNodeInfo): Boolean {
         var n: AccessibilityNodeInfo? = b
@@ -291,7 +282,7 @@ Rules: a file bigger than 9 KB arrives as an outline (lines like "12: fun x"): t
     }
 
     private fun clickLowest(hands: Hands, label: String): Boolean {
-        val best = nodes(hands, label).filter { x -> !x.isEditable && labelOf(x).length <= label.length + 12 }
+        val best = nodes(hands, label).filter { !it.isEditable && labelOf(it).length <= label.length + 12 }
             .maxByOrNull { x -> val r = android.graphics.Rect(); x.getBoundsInScreen(r); r.top } ?: return false
         return pressNode(hands, best)
     }
@@ -310,14 +301,21 @@ Rules: a file bigger than 9 KB arrives as an outline (lines like "12: fun x"): t
     }
 
     private fun agentStep(ctx: Context, hands: Hands, job: String, ms: Long = 90_000L): Boolean {
-        if (Agent.running) return false
+        if (currentAgent?.isBusy() == true) return false
         log(ctx, "🤖 बटन नहीं मिला, एजेंट (AI + स्क्रीन देखकर) से कह रहा हूँ: ${job.take(90)}")
-        val s = Agent.start(ctx, hands, job)
-        if (!Agent.running) { log(ctx, "⚠ एजेंट शुरू नहीं हुआ: $s"); return false }
-        val end = System.currentTimeMillis() + ms
-        while (Agent.running && !stopped && System.currentTimeMillis() < end) Thread.sleep(500)
-        if (Agent.running) Agent.cancel()
-        return !Agent.wasCancelled
+        val latch = CountDownLatch(1)
+        val okRef = AtomicReference(false)
+        val ag = Agent(hands) { sys, usr -> Brain.quickJson("$sys\n\n$usr", 450, 25000) ?: "{}" }
+        currentAgent = ag
+        ag.onDone = { _, ok ->
+            okRef.set(ok)
+            latch.countDown()
+        }
+        ag.run(job)
+        val done = latch.await(ms, TimeUnit.MILLISECONDS)
+        if (!done || stopped) ag.cancel()
+        if (currentAgent === ag) currentAgent = null
+        return done && !stopped && okRef.get()
     }
 
     private fun isFreshChat(hands: Hands): Boolean = buttonFor(hands, "Copy") == null
@@ -592,8 +590,6 @@ Rules: a file bigger than 9 KB arrives as an outline (lines like "12: fun x"): t
         return done
     }
 
-    // ------------------------------------------------------------------ Claude / Gemini
-
     private fun ask(system: String, msgs: List<Pair<String, String>>): String? {
         lastErr = ""
         if (Prefs.apiKey.isNotBlank()) {
@@ -626,8 +622,6 @@ Rules: a file bigger than 9 KB arrives as an outline (lines like "12: fun x"): t
         sb.append("Now write your next reply, with the tags only.")
         return Brain.quickText(sb.toString(), 8000, 60000L, false)
     }
-
-    // ------------------------------------------------------------------ the diary
 
     private fun jfile(ctx: Context) = java.io.File(ctx.applicationContext.filesDir, "devjournal.txt")
 
@@ -721,8 +715,6 @@ Rules: a file bigger than 9 KB arrives as an outline (lines like "12: fun x"): t
         }
         return out to ""
     }
-
-    // ------------------------------------------------------------------ GitHub
 
     private fun jo(s: String): JSONObject = try { JSONObject(s) } catch (_: Exception) { JSONObject() }
 

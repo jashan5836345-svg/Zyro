@@ -1,6 +1,9 @@
 package com.zyro.app
 
 import android.content.Context
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * "Gemini se baat karo / isse puch do aur do kitne": Zyro types into the AI chat that is open on the screen
@@ -12,13 +15,14 @@ object Duet {
     @Volatile var active = false
         private set
     @Volatile private var stop = false
+    @Volatile private var currentAgent: Agent? = null
 
     private fun has(t: String, vararg w: String) = w.any { t.contains(Local.strip(it)) }
 
     fun handle(ctx: Context, hands: Hands, t: String, raw: String): String? {
         if (active && has(t, "ruko", "रुको", "stop", "band", "बंद", "bas karo", "बस करो")) {
             stop = true
-            Agent.cancel()
+            currentAgent?.cancel()
             return "ठीक है, बातचीत रोक रहा हूँ।"
         }
         val who = has(t, "gemini", "जेमिनी", "chatgpt", "चैटजीपीटी", "meta ai", "copilot", "इससे", "isse", "usse", "उससे", "iske saath", "इसके साथ", "is ai", "ai se", "एआई से")
@@ -28,7 +32,7 @@ object Duet {
         if (!Prefs.hasGemini) return "इसके लिए Gemini key चाहिए।"
         if (hands.service == null) return "इसके लिए Accessibility में Zyro चालू करो।"
         if (active) return "एक बातचीत चल रही है। रोकना हो तो बोलो रुको।"
-        if (Agent.running) return "अभी मैं दूसरा काम कर रहा हूँ। पूरा होने दो या रुको बोलो।"
+        if (currentAgent?.isBusy() == true) return "अभी मैं दूसरा काम कर रहा हूँ। पूरा होने दो या रुको बोलो।"
 
         val long = has(t, "minute", "मिनट", "karte raho", "करते रहो", "baatein", "बातें", "gossip", "flirt", "lagatar", "लगातार")
         val rounds = if (long) 5 else 1
@@ -42,6 +46,31 @@ object Duet {
         return if (long) "ठीक है, स्क्रीन वाले AI से बात शुरू करता हूँ। रोकना हो तो बोलो रुको।" else "ठीक है, उससे पूछ लेता हूँ।"
     }
 
+    private fun runStepSync(hands: Hands, job: String, maxWaitMs: Long): Pair<String, Boolean> {
+        val latch = CountDownLatch(1)
+        val outMsg = AtomicReference("")
+        val okRef = AtomicReference(false)
+        val agent = Agent(hands) { sys, usr ->
+            Brain.quickJson("$sys\n\n$usr", 450, 25000) ?: "{}"
+        }
+        currentAgent = agent
+        agent.onDone = { summary, ok ->
+            outMsg.set(summary)
+            okRef.set(ok)
+            latch.countDown()
+        }
+        agent.run(job)
+        val start = System.currentTimeMillis()
+        while (!latch.await(500, TimeUnit.MILLISECONDS)) {
+            if (stop || System.currentTimeMillis() - start >= maxWaitMs) {
+                agent.cancel()
+                break
+            }
+        }
+        if (currentAgent === agent) currentAgent = null
+        return outMsg.get() to okRef.get()
+    }
+
     private fun run(ctx: Context, hands: Hands, topic: String, rounds: Int, long: Boolean) {
         active = true
         stop = false
@@ -52,21 +81,15 @@ object Duet {
                 var lastAns = ""
                 for (r in 0 until rounds) {
                     if (stop) break
-                    Agent.lastSay = ""
                     val job = "इस स्क्रीन पर जो AI चैट खुली है (Gemini, ChatGPT या कोई भी) उसके मैसेज बॉक्स में यह टेक्स्ट टाइप करो: \"$q\" और भेजो (Send/तीर बटन)। " +
                         "फिर रुककर जवाब पूरा आने दो और जवाब का मुख्य हिस्सा 2 छोटे वाक्य में बताओ। अगर स्क्रीन पर कोई AI चैट नहीं दिखे तो बताओ कि चैट नहीं मिली, कुछ और मत करो।"
-                    val s = Agent.start(ctx, hands, job)
-                    if (!Agent.running) {
-                        said.add(s)
+                    val (ans, ok) = runStepSync(hands, job, 150_000L)
+                    if (stop) break
+                    lastAns = ans
+                    if (!ok && lastAns.isBlank()) {
+                        said.add("बातचीत पूरी नहीं हो पाई।")
                         break
                     }
-                    var w = 0
-                    while (Agent.running && !stop && w < 150_000) {
-                        Thread.sleep(500)
-                        w += 500
-                    }
-                    if (stop || Agent.wasCancelled) break
-                    lastAns = Agent.lastSay.ifBlank { "" }
                     said.add("सवाल: $q → जवाब: ${lastAns.take(220)}")
                     if (r + 1 < rounds) {
                         q = Brain.quickJson(
@@ -83,6 +106,7 @@ object Duet {
                 said.add("दिक्कत: ${e.message}")
             }
             active = false
+            currentAgent = null
             val out = if (said.isEmpty()) "बातचीत शुरू नहीं हो पाई।" else if (said.size == 1 && !said[0].startsWith("सवाल")) said[0] else {
                 if (said.size == 1) said[0].substringAfter("जवाब: ").ifBlank { "जवाब नहीं पढ़ पाया।" }
                 else "${said.size} बार बात हुई। आख़िरी: " + said.last().substringAfter("जवाब: ").ifBlank { "जवाब नहीं पढ़ पाया।" }
