@@ -86,15 +86,15 @@ Rules: a file bigger than 9 KB arrives as an outline (lines like "12: fun x"): t
     fun handlePending(t: String, words: List<String>): String? {
         val ws = words.map { Local.strip(it) }
         if (!awaiting) {
-            if (busy && ws.size <= 3 && listOf("ruko", "रुको", "bas", "बस").any { ws.contains(Local.strip(it)) }) {
+            if (busy && ws.size <= 3 && listOf("ruko", "रुको", "bas", "बस").any { w -> ws.contains(Local.strip(w)) }) {
                 stopped = true
                 currentAgent?.cancel()
                 return "ठीक है, अपग्रेड का काम रोक रहा हूँ।"
             }
             return null
         }
-        val no = listOf("nahi", "nahin", "no", "mat", "ruko", "stop", "cancel", "नहीं", "मत", "रुको", "कैंसिल").any { ws.contains(Local.strip(it)) }
-        val yes = listOf("haan", "han", "yes", "ji", "ok", "okay", "karo", "kardo", "push", "confirm", "हाँ", "हां", "जी", "ठीक", "ओके", "करो").any { ws.contains(Local.strip(it)) }
+        val no = listOf("nahi", "nahin", "no", "mat", "ruko", "stop", "cancel", "नहीं", "मत", "रुको", "कैंसिल").any { w -> ws.contains(Local.strip(w)) }
+        val yes = listOf("haan", "han", "yes", "ji", "ok", "okay", "karo", "kardo", "push", "confirm", "हाँ", "हां", "जी", "ठीक", "ओके", "करो").any { w -> ws.contains(Local.strip(w)) }
         if (no && !yes) { answer = false; return "ठीक है, कुछ नहीं बदला।" }
         if (yes) { answer = true; return "ठीक है, डाल रहा हूँ।" }
         return null
