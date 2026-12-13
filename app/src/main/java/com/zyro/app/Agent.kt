@@ -1,7 +1,5 @@
 package com.zyro.app
 
-import android.accessibilityservice.AccessibilityService
-import android.content.Intent
 import android.graphics.Rect
 import android.net.Uri
 import android.os.Handler
@@ -12,7 +10,6 @@ import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicBoolean
-import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -280,7 +277,7 @@ Guidelines:
         if (bNum != null) {
             val v = bNum.groupValues[1].toInt().coerceIn(0, 100)
             hands.brightness(v)
-            return if (hi) "ब्राइटनेस $v\% कर दी।" else "Brightness $v%."
+            return if (hi) "ब्राइटनेस $v% कर दी।" else "Brightness $v%."
         }
         if (n in setOf("increasebrightness", "brighter", "ब्राइटनेसपढ़ाओ", "ब्राइटनेसतेजकरो", "ब्राइटनेसज्यादाकरो")) {
             hands.brightness(null, +20)
@@ -313,7 +310,7 @@ Guidelines:
             }
             if (secs in 1..86400) {
                 hands.setTimer(secs, "")
-                return if (hi) "$amt$unit का टाइमर शुरू कर दिया।" else "Timer set for $amt$unit."
+                return if (hi) "$amt $unit का टाइमर शुरू कर दिया।" else "Timer set for $amt $unit."
             }
         }
         return null
@@ -332,9 +329,7 @@ Guidelines:
             main.post { onAppOpened?.invoke(detectedApp.name, detectedApp.packageName) }
         }
         val playbookCtx = AppPlaybook.buildContextForCommand(goal)
-        val atlasCtx = AppAtlas.hintFor(goal)
-        val memCtx = AppContextMemory.contextFor(hands.appContext, goal)
-        val combinedHints = listOf(playbookCtx, atlasCtx, memCtx).filter { it.isNotBlank() }.joinToString("\n\n")
+        val combinedHints = listOf(playbookCtx).filter { it.isNotBlank() }.joinToString("\n\n")
 
         val maxSteps = 12
         val history = ArrayList<String>()
@@ -346,20 +341,6 @@ Guidelines:
             status("Looking at screen… ($i/$maxSteps)")
             val screen = hands.readScreen()
             lastScreen = screen
-            val activePkg = screen.lineSequence().firstOrNull()?.removePrefix("App: ")?.trim() ?: ""
-
-            val skillRes = AutonomousSkills.tryHandle(hands, lastGoal, screen, history)
-            if (skillRes != null) {
-                history.add("Step $i [skill]:${skillRes.summary}")
-                step(i, maxSteps, skillRes.summary)
-                if (skillRes.done) {
-                    AppContextMemory.recordSuccess(hands.appContext, activePkg, lastGoal, skillRes.summary)
-                    finish(skillRes.reply ?: skillRes.summary, true)
-                    return
-                }
-                Thread.sleep(550)
-                continue
-            }
 
             val prompt = buildString {
                 append("User request: ").append(lastGoal).append('\n')
@@ -388,7 +369,6 @@ Guidelines:
             val act = obj.optString("action", "").lowercase(Locale.ROOT).trim()
             if (act == "done") {
                 val msg = obj.optString("message", "").ifBlank { "Done." }
-                AppContextMemory.recordSuccess(hands.appContext, activePkg, lastGoal, msg)
                 step(i, maxSteps, "Done")
                 finish(msg, true)
                 return
@@ -440,8 +420,8 @@ Guidelines:
 
             status("Doing $act… ($i/$maxSteps)")
             val result = perform(obj)
-            history.add("Step $i: $act ->$result")
-            step(i, maxSteps, "$act:$result")
+            history.add("Step $i: $act -> $result")
+            step(i, maxSteps, "$act: $result")
             Thread.sleep(650)
         }
 

@@ -35,9 +35,9 @@ object AppPlaybook {
         name: String,
         aliases: List<String>,
         pkg: String,
-        category: String,
         tasks: Map<String, List<String>>,
-        landmarks: List<String>,
+        category: String = "General",
+        landmarks: List<String> = emptyList(),
         deepLinks: Map<String, String> = emptyMap(),
         warnings: String = ""
     ): AppGuide = AppGuide(
@@ -263,7 +263,7 @@ object AppPlaybook {
         investGuide("Angel One", listOf("angel one", "angel broking", "एंजल वन"), "com.msf.angelmobile", listOf("Home", "Watchlist", "Portfolio", "Orders")),
         investGuide("Upstox", listOf("upstox", "अपस्टॉक्स"), "in.upstox.app"),
         investGuide("Dhan", listOf("dhan", "धन"), "com.dhan.mobile"),
-        investGuide("5paisa", listOf("5paisa", "five paisa"), "com.五paisa.android"),
+        investGuide("5paisa", listOf("5paisa", "five paisa"), "com.fivepaisa.android"),
         investGuide("IIFL Markets", listOf("iifl", "iifl markets"), "com.indiainfoline"),
         investGuide("Motilal Oswal (MO Investor)", listOf("motilal oswal", "mo investor"), "com.mosl.mobile"),
         investGuide("ICICI Direct Markets", listOf("icici direct", "markets app"), "com.icicidirect.markets"),

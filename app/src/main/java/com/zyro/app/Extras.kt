@@ -44,7 +44,6 @@ object Extras {
         Mission.handlePending(t, words)?.let { return it }
         Trip.handlePending(t, words)?.let { return it }
         Scan.handlePending(t, words)?.let { return it }
-        Agent.handlePending(t, words)?.let { return it }
         Safety.handlePending(hands, t, words)?.let { return it }
         Pro.handlePending(hands, t, words)?.let { return it }
         Comms.handlePending(hands, t, words)?.let { return it }
@@ -61,7 +60,6 @@ object Extras {
             }
             word("हाँ", "हां", "haan", "han", "yes", "bhejo", "भेजो", "send", "भेज", "ok", "okay", "ओके", "ठीक") -> {
                 pendingWhatsApp = 0L
-                // WhatsApp may still be loading: try a few times
                 var r = ""
                 for (attempt in 0..4) {
                     r = hands.click("Send")
@@ -85,9 +83,7 @@ object Extras {
     fun handle(hands: Hands, t: String, words: List<String>, raw: String): String? {
         val ctx = appCtx ?: return null
         fun any(vararg w: String) = w.any { t.contains(strip(it)) }
-        fun word(vararg w: String) = w.any { x -> words.contains(strip(x)) }
 
-        // ----- calls, SMS, OTP, navigation, habits -----
         Mission.handle(ctx, hands, t, raw)?.let { return it }
         Doctor.handle(ctx, hands, t, raw)?.let { return it }
         Dev.handle(ctx, hands, t, raw)?.let { return it }
@@ -111,7 +107,6 @@ object Extras {
         ScreenMap.handle(ctx, hands, t)?.let { return it }
         IgLink.handle(ctx, hands, raw)?.let { return it }
         IntentPack.handle(ctx, hands, t, raw)?.let { return it }
-        Agent.handle(hands, t, words, raw)?.let { return it }
         Live.handle(hands, t, words, raw)?.let { return it }
         Genius.handle(hands, t, words, raw)?.let { return it }
         Stark.handle(hands, t, words, raw)?.let { return it }
@@ -122,24 +117,15 @@ object Extras {
         Pro.handle(hands, t, words, raw)?.let { return it }
         Comms.handle(hands, t, words, raw)?.let { return it }
 
-        // ----- devices on the hotspot -----
         Lan.handle(hands, t, words)?.let { return it }
-
-        // ----- open phone, weather, expenses, lists, notes -----
         Daily.handle(hands, t, words, raw)?.let { return it }
-
-        // ----- system report, guard mode, driving mode, parking -----
         Jarvis.handle(hands, t, words)?.let { return it }
-
-        // ----- your own routines (made by voice) -----
         customRoutine(hands, t, words)?.let { return it }
 
-        // ----- phone sound mode -----
         if (any("mode", "मोड") && any("silent", "साइलेंट", "vibrate", "वाइब्रेट", "normal", "नॉर्मल", "ring", "रिंग")) {
             return ringerMode(ctx, t)
         }
 
-        // ----- coin / dice / random -----
         if (any("coin", "सिक्का", "toss", "टॉस", "सिक्के")) {
             return if (Math.random() < 0.5) "सिक्का उछाला: चित आया।" else "सिक्का उछाला: पट आया।"
         }
@@ -150,12 +136,10 @@ object Extras {
             return "मेरा चुना हुआ नंबर ${(1..100).random()} है।"
         }
 
-        // ----- WhatsApp message -----
         if (any("whatsapp", "व्हाट्सएप", "व्हाट्सऐप", "वॉट्सऐप", "वाट्सएप", "व्हाट्सअप", "whatsap", "वाट्सऐप")) {
             whatsapp(hands, raw)?.let { return it }
         }
 
-        // ----- notifications -----
         if (any("notification", "नोटिफिकेशन", "नोटिफ़िकेशन", "सूचना") &&
             any("पढ़", "पढ", "padh", "read", "सुना", "suna", "बता", "bata", "कौन", "kaun", "kya", "क्या", "आई", "aayi", "aai", "आया")
         ) {
@@ -165,7 +149,6 @@ object Extras {
             return readNotifications(ctx)
         }
 
-        // ----- read the screen aloud (a summary goes to the AI) -----
         if (any("screen", "स्क्रीन") && !any("screenshot", "स्क्रीनशॉट", "स्क्रीन शॉट") &&
             any("पढ़", "पढ", "पड़", "padh", "pad ", "pado", "read", "सुनाओ", "sunao", "kya hai", "क्या है", "क्या लिखा", "kya likha", "kya dikh", "क्या दिख", "बताओ", "batao", "दिखा") &&
             !any("summary", "सारांश", "समरी", "summarize", "समझाओ", "samjhao", "khulasa", "संक्षेप")
@@ -173,7 +156,6 @@ object Extras {
             return readScreenAloud(hands)
         }
 
-        // ----- a question about the photo just scanned ("is photo me doosri cheez ka daam kya hai") -----
         if (Scan.fresh() &&
             any("photo", "फोटो", "scan", "स्कैन", "tasveer", "तस्वीर", "image") &&
             any("pichhli", "पिछली", "pichli", "last", "isme", "इसमें", "usme", "उसमें", "is photo", "इस फोटो", "us photo", "उस फोटो", "abhi wali", "अभी वाली") &&
@@ -187,7 +169,6 @@ object Extras {
             return "देख रहा हूँ।"
         }
 
-        // ----- camera: what is this? -----
         if ((any("camera", "कैमरा", "कैमरे") && any("dekh", "देख", "batao", "बताओ", "kya hai", "क्या है", "pehchan", "पहचान", "scan", "स्कैन")) ||
             any("ye kya hai", "yeh kya hai", "ये क्या है", "यह क्या है", "isko dekho", "इसे देखो", "इसको देखो",
                 "camera se", "कैमरे से", "कैमरा से", "dekh ke batao", "देखकर बताओ", "देख के बताओ", "what is this", "what's this", "photo kheencho", "फोटो खींचो")
@@ -195,39 +176,32 @@ object Extras {
             return startCamera(ctx, hands)
         }
 
-        // ----- battery -----
         if (any("battery", "बैटरी", "bettery", "charge", "चार्ज") &&
             any("kitni", "कितनी", "kitna", "कितना", "percent", "प्रतिशत", "बता", "bata", "status", "कितने", "how much", "level", "क्या")
         ) {
             return batteryReply(ctx)
         }
 
-        // ----- storage -----
         if (any("storage", "स्टोरेज", "खाली जगह", "free space") &&
             any("kitni", "कितनी", "kitna", "कितना", "बची", "bachi", "बाकी", "free", "बता", "bata", "कितने")
         ) {
             return storageReply()
         }
 
-        // ----- music keys -----
         mediaCommand(ctx, t, words)?.let { return it }
 
-        // ----- reminders -----
         if (any("yaad", "याद", "remind", "रिमाइंड", "reminder") &&
             any("dilana", "दिलाना", "dilao", "दिला", "dila", "remind", "रिमाइंड", "reminder")
         ) {
             return reminder(hands, t, words, raw)
         }
 
-        // ----- morning briefing -----
         if (any("good morning", "गुड मॉर्निंग", "गुड मोर्निंग", "सुप्रभात", "briefing", "ब्रीफिंग", "आज का दिन कैसा", "aaj ka din")) {
             return briefing(ctx, hands, true)
         }
 
-        // ----- routines -----
         routine(ctx, hands, t, words)?.let { return it }
 
-        // ----- calculator and unit conversion -----
         if (!any("call", "कॉल", "फोन", "alarm", "अलार्म")) {
             convertUnits(t, words)?.let { return it }
             calculate(t)?.let { return it }
@@ -254,7 +228,7 @@ object Extras {
             val total = st.totalBytes / 1_000_000_000.0
             val free = st.availableBytes / 1_000_000_000.0
             String.format(Locale.ENGLISH, "स्टोरेज में %.1f जीबी खाली है, कुल %.0f जीबी में से।", free, total)
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             "स्टोरेज की जानकारी नहीं मिली।"
         }
     }
@@ -294,7 +268,6 @@ object Extras {
 
     private fun reminder(hands: Hands, t: String, words: List<String>, raw: String): String {
         val label = raw.trim().take(60)
-        // "10 minute baad" / "2 ghante baad"
         for (i in 1 until words.size) {
             val unit = words[i]
             val mult = when {
@@ -331,7 +304,7 @@ object Extras {
             val s = c.inputStream.bufferedReader().use { it.readText() }.trim()
             c.disconnect()
             if (s.isBlank() || s.length > 80 || s.contains("Unknown")) null else s
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             null
         }
     }
@@ -344,7 +317,7 @@ object Extras {
         sb.append(Local.timeReply()).append(" ")
         weather()?.let { sb.append("मौसम: ").append(it).append("। ") }
         sb.append(Jarvis.dayExtras(ctx))
-        try { sb.append(Cal.todayLine(ctx)) } catch (e: Exception) { }
+        try { sb.append(Cal.todayLine(ctx)) } catch (_: Exception) { }
         sb.append(batteryReply(ctx))
         return sb.toString()
     }
@@ -389,7 +362,6 @@ object Extras {
     }
 
     private fun calculate(t: String): String? {
-        // percentages: "18% of 250", "250 ka 18%"
         val pct = "(?:%|percent|परसेंट|प्रतिशत|फीसदी|फीसद|persent)"
         val a = Regex("(\\d+(?:\\.\\d+)?)\\s*$pct\\s*(?:of|ka|का|की|के)?\\s*(\\d+(?:\\.\\d+)?)").find(t)
         if (a != null) {
@@ -403,7 +375,6 @@ object Extras {
             val p = b.groupValues[2].toDouble()
             return "${fmt(n)} का ${fmt(p)} प्रतिशत ${fmt(n * p / 100)} होता है।"
         }
-        // plain arithmetic
         var s = t
         for ((w, sym) in OPS) s = s.replace(strip(w), " $sym ")
         s = s.replace(Regex("(?<=\\d)\\s*x\\s*(?=\\d)"), " * ")
@@ -412,7 +383,7 @@ object Extras {
         return try {
             val v = Parser(expr).parse()
             "जवाब ${fmt(v)} है।"
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             null
         }
     }
@@ -535,9 +506,7 @@ object Extras {
                 ctx.startActivity(
                     Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 )
-            } catch (e: Exception) {
-                // ignore
-            }
+            } catch (_: Exception) { }
             return "Notifications पढ़ने के लिए सेटिंग्स में Zyro को ON कर दो, फिर दोबारा पूछना।"
         }
         val items = ArrayList<String>()
@@ -574,7 +543,7 @@ object Extras {
         return try {
             hands.openActivity(Intent(ctx, CameraActivity::class.java))
             "कैमरा खुल रहा है। फोटो खींचकर OK दबा दो, फिर मैं बताऊँगा।"
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             "कैमरा नहीं खुल पाया।"
         }
     }
@@ -599,12 +568,10 @@ object Extras {
                     "फ़ोन नॉर्मल मोड पर है।"
                 }
             }
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             try {
                 ctx.startActivity(Intent(Settings.ACTION_SOUND_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            } catch (x: Exception) {
-                // ignore
-            }
+            } catch (_: Exception) { }
             "इसके लिए फ़ोन की अनुमति चाहिए। मैंने साउंड सेटिंग्स खोल दी हैं।"
         }
     }
@@ -613,7 +580,7 @@ object Extras {
 
     private val SEPARATORS = Regex("\\s*(?:,|\\s+(?:और|aur|phir|फिर|then|and|तथा|फिर से)\\s+)\\s*", RegexOption.IGNORE_CASE)
 
-    private fun loadRoutines(): JSONObject = try { JSONObject(Prefs.routines) } catch (e: Exception) { JSONObject() }
+    private fun loadRoutines(): JSONObject = try { JSONObject(Prefs.routines) } catch (_: Exception) { JSONObject() }
 
     private fun customRoutine(hands: Hands, t: String, words: List<String>): String? {
         fun any(vararg w: String) = w.any { t.contains(strip(it)) }
@@ -621,7 +588,6 @@ object Extras {
         if (!hasRoutine) return null
         val saved = loadRoutines()
 
-        // make: "routine banao padhai brightness 60 aur torch band"
         if (any("banao", "बनाओ", "bana", "बना", "save", "सेव", "create", "जोड़ो", "add")) {
             val after = Regex("(?:routine|रूटीन|रुटीन)\\s+(?:banao|बनाओ|bana|बना|save|सेव|create|add)\\s+(.+)").find(t)
                 ?: Regex("(?:banao|बनाओ|bana|बना|save|सेव|create|add)\\s+(?:routine|रूटीन|रुटीन)\\s+(.+)").find(t)
@@ -641,7 +607,6 @@ object Extras {
             return "रूटीन $name सेव हो गया, इसमें ${cmds.size} काम हैं। चलाने के लिए बोलो: $name रूटीन चलाओ।"
         }
 
-        // delete
         if (any("hatao", "हटाओ", "delete", "डिलीट", "मिटाओ", "mitao", "remove")) {
             val key = saved.keys().asSequence().firstOrNull { words.contains(strip(it)) || t.contains(strip(it)) }
                 ?: return "कौन-सा रूटीन हटाऊँ? नाम के साथ बोलो।"
@@ -650,7 +615,6 @@ object Extras {
             return "रूटीन $key हटा दिया।"
         }
 
-        // list
         if (any("kaun", "कौन", "list", "लिस्ट", "kitne", "कितने", "batao", "बताओ", "naam", "नाम")) {
             val mine = saved.keys().asSequence().toList()
             val base = "सोने का टाइम, मूवी मोड, वर्क मोड और गुड मॉर्निंग"
@@ -658,14 +622,13 @@ object Extras {
             else "आपके रूटीन: ${mine.joinToString(", ")}। साथ में ये भी हैं: $base।"
         }
 
-        // run
         val key = saved.keys().asSequence().firstOrNull { words.contains(strip(it)) || t.contains(strip(it)) } ?: return null
         val arr = saved.optJSONArray(key) ?: return null
         var failed = 0
         for (i in 0 until arr.length()) {
-            val r = try { Local.handle(hands, arr.optString(i)) } catch (e: Exception) { null }
+            val r = try { Local.handle(hands, arr.optString(i)) } catch (_: Exception) { null }
             if (r == null) failed++
-            try { Thread.sleep(500) } catch (e: InterruptedException) { /* ignore */ }
+            try { Thread.sleep(500) } catch (_: InterruptedException) { }
         }
         return if (failed == 0) "रूटीन $key चला दिया।" else "रूटीन $key चला दिया, पर $failed काम मैं सीधे नहीं कर पाया।"
     }
@@ -677,10 +640,6 @@ object Extras {
         "call", "कॉल", " ko ", " को ", "routine", "रूटीन", "रुटीन", "plus", "minus"
     )
 
-    /**
-     * "volume badhao aur torch chalu karo" -> runs each part. Parts that I cannot do locally go to the AI.
-     * Returns null if the sentence is not a simple list of short commands.
-     */
     fun chain(hands: Hands, raw: String, ai: (String) -> String): String? {
         val low = " " + raw.lowercase(Locale.getDefault()) + " "
         if (NO_CHAIN.any { low.contains(it) }) return null
@@ -689,11 +648,11 @@ object Extras {
         if (parts.any { it.split(Regex("\\s+")).size > 7 }) return null
         val replies = ArrayList<String>()
         for ((idx, p) in parts.withIndex()) {
-            val local = try { Local.handle(hands, p) } catch (e: Exception) { null }
-            if (idx == 0 && local == null) return null // not a command list: handle the whole sentence normally
-            val r = local ?: try { ai(p) } catch (e: Exception) { "कुछ गड़बड़ हो गई।" }
+            val local = try { Local.handle(hands, p) } catch (_: Exception) { null }
+            if (idx == 0 && local == null) return null
+            val r = local ?: try { ai(p) } catch (_: Exception) { "कुछ गड़बड़ हो गई।" }
             replies.add(r)
-            try { Thread.sleep(400) } catch (e: InterruptedException) { /* ignore */ }
+            try { Thread.sleep(400) } catch (_: InterruptedException) { }
         }
         return replies.joinToString(" ")
     }

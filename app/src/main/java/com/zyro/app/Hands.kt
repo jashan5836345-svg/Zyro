@@ -16,6 +16,7 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.AlarmClock
 import android.provider.ContactsContract
@@ -250,8 +251,10 @@ class Hands(private val app: Context) {
             val root = svc.rootInActiveWindow
             val focused = root?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
                 ?: root?.let { findFirst(it) { n -> n.isEditable && n.isVisibleToUser } }
-            if (focused?.performAction(AccessibilityNodeInfo.ACTION_IME_ENTER) == true) {
-                return "Pressed enter."
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                if (focused?.performAction(AccessibilityNodeInfo.ACTION_IME_ENTER) == true) {
+                    return "Pressed enter."
+                }
             }
             val submitNode = root?.let { r ->
                 findFirst(r) { n ->
