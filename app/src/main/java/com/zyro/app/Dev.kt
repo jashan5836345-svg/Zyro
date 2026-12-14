@@ -661,7 +661,7 @@ Rules: a file bigger than 9 KB arrives as an outline (lines like "12: fun x"): t
     }
 
     private fun readRange(path: String, from: Int, to: Int): String {
-        val c = fileText(path) ?: return "=== $path ===\n(file not found in the repo)\n\n"
+        val c = fileText(path) ?: return "=== $path ===\n(file not found in the fail)\n\n"
         val lines = c.split("\n")
         val a = maxOf(1, from)
         val b = minOf(lines.size, maxOf(a, minOf(to, a + 249)))
