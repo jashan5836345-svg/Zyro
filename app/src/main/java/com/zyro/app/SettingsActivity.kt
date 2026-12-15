@@ -1,7 +1,9 @@
 package com.zyro.app
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
@@ -9,6 +11,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import android.text.InputType
+import android.view.Gravity
 import android.view.View
 import android.widget.Button
 import android.widget.CheckBox
@@ -367,8 +370,8 @@ class SettingsActivity : Activity() {
     }
 
     private fun refresh() {
-        val handsState = if (ZyroService.instance != null) "phone control ON" else "phone control OFF"
-        statusView.text = "${assistant.status}  •  $handsState"
+        val hands = if (ZyroService.instance != null) "phone control ON" else "phone control OFF"
+        statusView.text = "${assistant.status}  •  $hands"
         logView.text = assistant.transcript.toString()
         logScroll.post { logScroll.fullScroll(View.FOCUS_DOWN) }
     }
