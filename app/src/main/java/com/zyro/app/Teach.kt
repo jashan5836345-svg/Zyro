@@ -3,13 +3,12 @@ package com.zyro.app
 import android.content.Context
 import android.content.Intent
 import android.graphics.Rect
-import android.os.Bundle
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
-import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
 
 /**
  * "Zyro seekho": do a job on your phone once while Zyro watches, then Zyro can repeat it by name.
@@ -22,18 +21,6 @@ object Teach {
 
     @Volatile var recording = false
         private set
-
-    private val BLOCKED_PKGS = setOf(
-        "com.phonepe.app", "com.google.android.apps.nbu.paisa.user", "net.one97.paytm",
-        "in.org.npci.upiapp", "com.sbi.lotusintouch", "com.snapwork.hdfc",
-        "com.csam.icici.bank.imobile", "com.axis.mobile", "com.msf.kbank.mobile",
-        "com.dreamplug.androidapp", "com.freecharge.android", "com.mobikwik_new",
-        "com.naviapp", "money.super.app", "com.fampay.in", "money.jupiter.android",
-        "com.epifi.paisa", "indwin.c3.shareapp", "com.uli.pnb", "com.bankofbaroda.mconnect",
-        "com.canarabank.mobility", "com.unionbank.ecommerce.mobile.android",
-        "com.indus.indusmobile", "com.idfcfirstbank.mobile", "com.yesbank.mobile.android",
-        "com.IndianBank.IndOASIS", "com.au.bank"
-    )
 
     private var name = ""
     private val steps = ArrayList<JSONObject>()
@@ -51,7 +38,7 @@ object Teach {
     fun onEvent(e: AccessibilityEvent) {
         if (!recording) return
         val pkg = e.packageName?.toString() ?: return
-        if (pkg == "com.zyro.app" || BLOCKED_PKGS.any { pkg.startsWith(it) } || pkg == "com.android.systemui") return
+        if (pkg == "com.zyro.app" || Agent.BLOCKED_PKGS.any { pkg.startsWith(it) } || pkg == "com.android.systemui") return
         if (SystemClock.elapsedRealtime() - startedAt > 5 * 60_000L) { recording = false; return }
         if (steps.size >= 80) return
         when (e.eventType) {
@@ -78,6 +65,7 @@ object Teach {
                 if (n.isPassword) return
                 val txt = e.text?.joinToString("") ?: return
                 val id = n.viewIdResourceName ?: ""
+                // typing is many events: keep only the last text of the same field
                 val prev = steps.lastOrNull()
                 if (prev != null && prev.optString("k") == "type" && prev.optString("id") == id) steps.removeAt(steps.size - 1)
                 steps.add(JSONObject().put("k", "type").put("pkg", pkg).put("id", id).put("text", txt.take(300)))
@@ -96,11 +84,12 @@ object Teach {
         }
     }
 
-    private fun taught(): JSONObject = try { JSONObject(Prefs.taught) } catch (_: Exception) { JSONObject() }
+    private fun taught(): JSONObject = try { JSONObject(Prefs.taught) } catch (e: Exception) { JSONObject() }
 
     private fun save() {
         val r = taught()
         r.put(name, JSONArray(steps))
+        // keep at most 20 routines
         while (r.length() > 20) r.remove(r.keys().next())
         Prefs.taught = r.toString()
     }
@@ -119,6 +108,7 @@ object Teach {
             return "रुक गया।"
         }
 
+        // start
         if (has(t, "seekho", "सीखो", "sikho", "teach mode", "सिखाता हूँ", "sikhata hoon", "sikhaata hoon", "seekhna shuru", "सीखना शुरू")) {
             if (hands.service == null) return "पहले Accessibility में Zyro चालू करो।"
             var nm = raw.replace(Regex("(?i)(zyro|ज़ायरो|जायरो|seekho|सीखो|sikho|सीख|teach mode|teach|सिखाता हूँ|sikhata hoon|sikhaata hoon|seekhna shuru|सीखना शुरू|ye|यह|ये|kaam|काम|ko|को|naam|नाम|se|से|karo|करो)"), " ")
@@ -133,6 +123,7 @@ object Teach {
             return "ठीक है, \"$nm\" सीखने के लिए तैयार हूँ। अब आप वह काम करके दिखाओ। हो जाए तो बोलना, सीखना बंद।"
         }
 
+        // list / delete
         if (has(t, "kya kya seekha", "क्या क्या सीखा", "seekhe hue", "सीखे हुए")) {
             val r = taught()
             if (has(t, "mita", "मिटा", "hatao", "हटाओ", "delete", "bhool", "भूल")) {
@@ -142,6 +133,7 @@ object Teach {
             return if (r.length() == 0) "अभी कुछ नहीं सीखा। बोलो: ज़ायरो सीखो, और नाम।" else "मुझे ये काम आते हैं: " + r.keys().asSequence().joinToString(", ")
         }
 
+        // run: "<name> chalao"
         if (has(t, "chalao", "चलाओ", "run", "dohrao", "दोहराओ", "karke dikhao", "करके दिखाओ", "kar do", "कर दो", "shuru karo", "शुरू करो")) {
             val r = taught()
             val hit = r.keys().asSequence().filter { t.contains(Local.strip(it)) }.maxByOrNull { it.length } ?: return null
@@ -152,17 +144,17 @@ object Teach {
             cancel = false
             Thread {
                 val a = Assistant.get(ctx)
-                val msg = try { replay(ctx, hands, arr) } catch (_: Exception) { "बीच में दिक्कत आ गई।" } finally { replaying = false }
+                val msg = try { replay(ctx, hands, arr) } catch (e: Exception) { "बीच में दिक्कत आ गई।" } finally { replaying = false }
                 a.announce(msg)
             }.start()
-            return "ठीक है, $hit दोहरा रहा हूँ।"
+            return ""
         }
         return null
     }
 
     // ---------------------------------------------------------------- replay
 
-    private fun root(hands: Hands): AccessibilityNodeInfo? = try { hands.service?.rootInActiveWindow } catch (_: Exception) { null }
+    private fun root(hands: Hands): AccessibilityNodeInfo? = try { hands.service?.rootInActiveWindow } catch (e: Exception) { null }
 
     private fun findNode(hands: Hands, s: JSONObject): AccessibilityNodeInfo? {
         val r = root(hands) ?: return null
@@ -205,7 +197,7 @@ object Teach {
             if (cancel) return "रोक दिया।"
             val s = arr.getJSONObject(i)
             val pkg = s.optString("pkg")
-            if (BLOCKED_PKGS.any { pkg.startsWith(it) }) continue
+            if (Agent.BLOCKED_PKGS.any { pkg.startsWith(it) }) continue
             when (s.optString("k")) {
                 "app" -> {
                     val cur = root(hands)?.packageName?.toString()
@@ -235,7 +227,7 @@ object Teach {
                     for (tries in 0 until 6) {
                         val n = findNode(hands, JSONObject().put("id", s.optString("id")))
                         if (n != null && !n.isPassword) {
-                            val args = Bundle()
+                            val args = android.os.Bundle()
                             args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, s.optString("text"))
                             if (n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) { ok = true; break }
                         }

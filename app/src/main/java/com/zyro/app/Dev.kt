@@ -8,10 +8,10 @@ import android.net.Uri
 import android.os.Bundle
 import android.util.Base64
 import android.view.accessibility.AccessibilityNodeInfo
-import java.net.HttpURLConnection
-import java.net.URL
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 
 /**
  * "Zyro, Claude ke saath apna upgrade discuss karo."
@@ -231,12 +231,8 @@ Rules: a file bigger than 9 KB arrives as an outline (lines like "12: fun x"): t
                 log(ctx, "📂 Zyro ने भेजा: ${sent.joinToString(", ")} (${sb.length} अक्षर)")
                 msgs.add("user" to "Zyro sends what you asked for (line numbers like 12: only help you find places, never copy them into <old>):\n\n$sb\n=== END OF FILES ===")
             } else if (r.ask.isNotBlank()) {
-                val reply = Brain.quickText(
-                    "You are Zyro, an Android voice assistant app, talking to your engineer Claude. Answer his question in at most 3 short Hinglish sentences, honestly, using only these facts about yourself:\n$SELF\nQuestion: ${r.ask}",
-                    300,
-                    15000L,
-                    false
-                ) ?: "Mujhe iska jawab pata nahi, tum apne hisaab se sabse surakshit raasta chuno."
+                val reply = Brain.quickText("You are Zyro, an Android voice assistant app, talking to your engineer Claude. Answer his question in at most 3 short Hinglish sentences, honestly, using only these facts about yourself:\n$SELF\nQuestion: ${r.ask}", 300)
+                    ?: "Mujhe iska jawab pata nahi, tum apne hisaab se sabse surakshit raasta chuno."
                 log(ctx, "🤖 Zyro: $reply")
                 msgs.add("user" to "Zyro: $reply")
             } else {
@@ -250,8 +246,9 @@ Rules: a file bigger than 9 KB arrives as an outline (lines like "12: fun x"): t
     // ------------------------------------------------------------------ visible mode (the real apps, on screen)
 
     private fun nodes(hands: Hands, text: String): List<AccessibilityNodeInfo> =
-        try { hands.service?.rootInActiveWindow?.findAccessibilityNodeInfosByText(text)?.filter { it.isVisibleToUser } ?: emptyList() } catch (_: Exception) { emptyList() }
+        try { hands.service?.rootInActiveWindow?.findAccessibilityNodeInfosByText(text)?.filter { it.isVisibleToUser } ?: emptyList() } catch (e: Exception) { emptyList() }
 
+    /** Polls quickly (like the Instagram and YouTube scripts) instead of sleeping a fixed time. */
     private fun waitUntil(ms: Long, step: Long = 220L, cond: () -> Boolean): Boolean {
         val end = System.currentTimeMillis() + ms
         while (System.currentTimeMillis() < end && !stopped) {
@@ -263,6 +260,7 @@ Rules: a file bigger than 9 KB arrives as an outline (lines like "12: fun x"): t
 
     private fun labelOf(x: AccessibilityNodeInfo): String = (x.text ?: x.contentDescription)?.toString()?.trim().orEmpty()
 
+    /** A real short button with this label (not a long text that merely contains the word, and not a text box). */
     private fun buttonFor(hands: Hands, vararg labels: String): AccessibilityNodeInfo? {
         for (label in labels) {
             val found = nodes(hands, label).filter { x -> !x.isEditable && labelOf(x).length <= label.length + 8 }
@@ -290,6 +288,7 @@ Rules: a file bigger than 9 KB arrives as an outline (lines like "12: fun x"): t
         return pressNode(hands, b)
     }
 
+    /** Presses the lowest matching button on screen (the "Copy" under the newest answer, not one inside a code block above it). */
     private fun clickLowest(hands: Hands, label: String): Boolean {
         val best = nodes(hands, label).filter { x -> !x.isEditable && labelOf(x).length <= label.length + 12 }
             .maxByOrNull { x -> val r = android.graphics.Rect(); x.getBoundsInScreen(r); r.top } ?: return false
@@ -298,17 +297,22 @@ Rules: a file bigger than 9 KB arrives as an outline (lines like "12: fun x"): t
 
     private fun clipText(ctx: Context): String {
         val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        return try { cm.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString().orEmpty() } catch (_: Exception) { "" }
+        return try { cm.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString().orEmpty() } catch (e: Exception) { "" }
     }
 
     private fun hasInput(hands: Hands): Boolean = editorNode(hands) != null
 
+    /** The Send worked when the Stop button shows up or the message box is empty again. */
     private fun sendWorked(hands: Hands): Boolean {
         if (buttonFor(hands, "Stop response", "Stop generating", "Stop") != null) return true
         val ed = editorNode(hands) ?: return true
         return (ed.text?.length ?: 0) < 40
     }
 
+    /**
+     * Self-healing: when a scripted step cannot find its button, the phone Agent (AI plus screen vision) does just that one step.
+     * Returns true when the Agent finished without being stopped.
+     */
     private fun agentStep(ctx: Context, hands: Hands, job: String, ms: Long = 90_000L): Boolean {
         if (Agent.running) return false
         log(ctx, "🤖 बटन नहीं मिला, एजेंट (AI + स्क्रीन देखकर) से कह रहा हूँ: ${job.take(90)}")
@@ -322,10 +326,11 @@ Rules: a file bigger than 9 KB arrives as an outline (lines like "12: fun x"): t
 
     private fun isFreshChat(hands: Hands): Boolean = buttonFor(hands, "Copy") == null
 
+    /** The "new chat" pencil icon in the top bar: the second clickable icon from the right (the last one is the menu). */
     private fun topBarCompose(hands: Hands): AccessibilityNodeInfo? {
         val svc = hands.service ?: return null
         val dm = svc.resources.displayMetrics
-        val root = (try { hands.service?.rootInActiveWindow } catch (_: Exception) { null }) ?: return null
+        val root = (try { hands.service?.rootInActiveWindow } catch (e: Exception) { null }) ?: return null
         val found = ArrayList<AccessibilityNodeInfo>()
         fun walk(n: AccessibilityNodeInfo, depth: Int) {
             if (depth > 30) return
@@ -344,11 +349,12 @@ Rules: a file bigger than 9 KB arrives as an outline (lines like "12: fun x"): t
         return if (sorted.size >= 2) sorted[sorted.size - 2] else null
     }
 
+    /** The clickable button furthest to the right of the message box, on its row (in the Claude app: the round orange Send arrow). */
     private fun buttonRightOfEditor(hands: Hands): AccessibilityNodeInfo? {
         val ed = editorNode(hands) ?: return null
         val er = android.graphics.Rect()
         ed.getBoundsInScreen(er)
-        val root = (try { hands.service?.rootInActiveWindow } catch (_: Exception) { null }) ?: return null
+        val root = (try { hands.service?.rootInActiveWindow } catch (e: Exception) { null }) ?: return null
         var best: AccessibilityNodeInfo? = null
         var bestX = -1
         fun walk(n: AccessibilityNodeInfo, depth: Int) {
@@ -370,10 +376,11 @@ Rules: a file bigger than 9 KB arrives as an outline (lines like "12: fun x"): t
         return best
     }
 
+    /** The clickable button furthest to the right in the bottom row of the screen (in the Claude app this is the round Send button). */
     private fun bottomRightButton(hands: Hands): AccessibilityNodeInfo? {
         val svc = hands.service ?: return null
         val dm = svc.resources.displayMetrics
-        val root = (try { hands.service?.rootInActiveWindow } catch (_: Exception) { null }) ?: return null
+        val root = (try { hands.service?.rootInActiveWindow } catch (e: Exception) { null }) ?: return null
         var best: AccessibilityNodeInfo? = null
         var bestX = -1
         fun walk(n: AccessibilityNodeInfo, depth: Int) {
@@ -396,6 +403,7 @@ Rules: a file bigger than 9 KB arrives as an outline (lines like "12: fun x"): t
         return best
     }
 
+    /** Last resort: tap where the round Send button sits (bottom right of the message row). */
     private fun tapSendGuess(hands: Hands): Boolean {
         val svc = hands.service ?: return false
         val dm = svc.resources.displayMetrics
@@ -411,9 +419,10 @@ Rules: a file bigger than 9 KB arrives as an outline (lines like "12: fun x"): t
         return res.isNotBlank() && !res.startsWith("Invalid")
     }
 
+    /** The visible buttons and boxes, for the log when something cannot be found (so the next fix knows the real names). */
     private fun screenLabels(hands: Hands): String {
         val out = ArrayList<String>()
-        val root = (try { hands.service?.rootInActiveWindow } catch (_: Exception) { null }) ?: return "(स्क्रीन पढ़ नहीं पाया)"
+        val root = (try { hands.service?.rootInActiveWindow } catch (e: Exception) { null }) ?: return "(स्क्रीन पढ़ नहीं पाया)"
         fun walk(n: AccessibilityNodeInfo, depth: Int) {
             if (depth > 30 || out.size >= 16) return
             if (n.isVisibleToUser && (n.isClickable || n.isEditable)) {
@@ -429,6 +438,7 @@ Rules: a file bigger than 9 KB arrives as an outline (lines like "12: fun x"): t
         return out.joinToString(" | ")
     }
 
+    /** Types [text] into the Claude app, sends it, waits for the answer and copies it with the app's own Copy button. */
     private fun visibleAsk(ctx: Context, hands: Hands, text: String, firstTurn: Boolean): String? {
         if (firstTurn) {
             lastReplyText = ""
@@ -436,13 +446,14 @@ Rules: a file bigger than 9 KB arrives as an outline (lines like "12: fun x"): t
             try {
                 hands.openActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://claude.ai/new")).setPackage("com.anthropic.claude"))
                 opened = true
-            } catch (_: Exception) { }
+            } catch (e: Exception) { /* the app does not take this link */ }
             if (!opened) {
                 val r = hands.openApp("Claude")
                 if (!r.startsWith("Opened")) hands.openUri("https://claude.ai/new")
             }
             Thread.sleep(1500)
             waitUntil(8000) { hasInput(hands) }
+            // a new chat has no Copy buttons; if there are some, we are inside an old chat: open a new one
             var fresh = isFreshChat(hands)
             var tries = 0
             while (!fresh && tries < 3 && !stopped) {
@@ -477,9 +488,11 @@ Rules: a file bigger than 9 KB arrives as an outline (lines like "12: fun x"): t
             typed = hands.typeText(text)
         }
         if (!typed.startsWith("Typed")) { lastErr = "(मैसेज बॉक्स में नहीं लिख पाया: $typed। स्क्रीन पर: ${screenLabels(hands)})"; return null }
+        // the Send button appears as soon as the box has text
         waitUntil(3500) { buttonFor(hands, "Send message", "Send") != null }
         var pressed = pressButton(hands, "Send message", "Send")
         if (!pressed) {
+            // the Send button has another name in this app: take the round arrow button right of the message box
             val b = buttonRightOfEditor(hands) ?: bottomRightButton(hands)
             if (b != null) {
                 log(ctx, "ℹ Send बटन का नाम नहीं मिला, नीचे दाएँ वाला बटन दबा रहा हूँ: '${labelOf(b)}'")
@@ -496,6 +509,7 @@ Rules: a file bigger than 9 KB arrives as an outline (lines like "12: fun x"): t
             gone = waitUntil(8000) { sendWorked(hands) }
         }
         if (!gone) { lastErr = "(Send नहीं हो पाया। स्क्रीन पर: ${screenLabels(hands)})"; return null }
+        // the answer is ready when the Stop button is gone and a Copy button is on screen
         var sawStop = false
         var calm = 0
         val start = System.currentTimeMillis()
@@ -511,7 +525,7 @@ Rules: a file bigger than 9 KB arrives as an outline (lines like "12: fun x"): t
         if (calm < 3) { lastErr = "(जवाब बहुत देर से आ रहा है)"; return null }
         val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         for (k in 0 until 3) {
-            try { cm.setPrimaryClip(ClipData.newPlainText("zyro", "")) } catch (_: Exception) { }
+            try { cm.setPrimaryClip(ClipData.newPlainText("zyro", "")) } catch (e: Exception) { /* ignore */ }
             if (clickLowest(hands, "Copy")) {
                 waitUntil(2000, 150L) { clipText(ctx).isNotEmpty() }
                 val t = clipText(ctx)
@@ -523,7 +537,7 @@ Rules: a file bigger than 9 KB arrives as an outline (lines like "12: fun x"): t
             Thread.sleep(700)
         }
         if (!stopped) {
-            try { cm.setPrimaryClip(ClipData.newPlainText("zyro", "")) } catch (_: Exception) { }
+            try { cm.setPrimaryClip(ClipData.newPlainText("zyro", "")) } catch (e: Exception) { /* ignore */ }
             agentStep(ctx, hands, "Claude ke sabse naye jawab ke neeche Copy icon (do kaagaz wala) ek baar dabao. Kuch aur mat karo.")
             Thread.sleep(600)
             val t = clipText(ctx)
@@ -537,7 +551,7 @@ Rules: a file bigger than 9 KB arrives as an outline (lines like "12: fun x"): t
     }
 
     private fun editorNode(hands: Hands): AccessibilityNodeInfo? {
-        val root = try { hands.service?.rootInActiveWindow } catch (_: Exception) { null } ?: return null
+        val root = try { hands.service?.rootInActiveWindow } catch (e: Exception) { null } ?: return null
         var best: AccessibilityNodeInfo? = null
         var bestArea = 0
         fun walk(n: AccessibilityNodeInfo, d: Int) {
@@ -557,6 +571,7 @@ Rules: a file bigger than 9 KB arrives as an outline (lines like "12: fun x"): t
         return best
     }
 
+    /** Puts every file on GitHub through the real GitHub editor in Chrome, one commit per file, and checks each one. Returns the paths that went in. */
     private fun uploadVisible(ctx: Context, hands: Hands, files: Map<String, String>): Set<String> {
         val done = LinkedHashSet<String>()
         for ((path, content) in files) {
@@ -568,9 +583,10 @@ Rules: a file bigger than 9 KB arrives as an outline (lines like "12: fun x"): t
             log(ctx, "🌐 Chrome में ${if (exists) "बदल रहा हूँ" else "नई फाइल"}: $short")
             try {
                 hands.openActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).setPackage("com.android.chrome"))
-            } catch (_: Exception) {
-                try { hands.openActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Exception) { log(ctx, "⚠ Chrome नहीं खुला"); continue }
+            } catch (e: Exception) {
+                try { hands.openActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (e2: Exception) { log(ctx, "⚠ Chrome नहीं खुला"); continue }
             }
+            // as soon as the editor and the commit button are there, go (no fixed waiting)
             Thread.sleep(600)
             val ready = waitUntil(45_000) { editorNode(hands) != null && buttonFor(hands, "Commit changes...", "Commit changes", "Commit new file") != null }
             if (!ready) {
@@ -586,6 +602,7 @@ Rules: a file bigger than 9 KB arrives as an outline (lines like "12: fun x"): t
             if (!pressButton(hands, "Commit changes...", "Commit changes")) { log(ctx, "⚠ Commit बटन नहीं मिला: $short"); continue }
             waitUntil(6000) { exactNode(hands, "Commit changes") || exactNode(hands, "Commit new file") || exactNode(hands, "Propose changes") }
             if (!pressButton(hands, "Commit changes", "Commit new file", "Propose changes")) { log(ctx, "⚠ आख़िरी Commit बटन नहीं मिला: $short"); continue }
+            // check on GitHub that the file now holds exactly the new text
             val good = waitUntil(40_000, 1200L) { fileText(path)?.trimEnd() == content.trimEnd() }
             if (good) { done.add(path); log(ctx, "✅ गई: $short") } else log(ctx, "⚠ GitHub पर फाइल मेल नहीं खाई: $short")
         }
@@ -624,15 +641,15 @@ Rules: a file bigger than 9 KB arrives as an outline (lines like "12: fun x"): t
         val sb = StringBuilder(system).append("\n\n")
         for ((role, content) in msgs) sb.append(if (role == "user") "ZYRO:\n" else "YOU (the engineer):\n").append(content).append("\n\n")
         sb.append("Now write your next reply, with the tags only.")
-        return Brain.quickText(sb.toString(), 8000, 60000L, false)
+        return Brain.quickText(sb.toString(), 8000)
     }
 
-    // ------------------------------------------------------------------ the diary
+    // ------------------------------------------------------------------ the diary (so a new chat still knows the old work)
 
     private fun jfile(ctx: Context) = java.io.File(ctx.applicationContext.filesDir, "devjournal.txt")
 
     private fun journal(ctx: Context): String =
-        try { jfile(ctx).takeIf { it.exists() }?.readText()?.takeLast(4500).orEmpty() } catch (_: Exception) { "" }
+        try { jfile(ctx).takeIf { it.exists() }?.readText()?.takeLast(4500).orEmpty() } catch (e: Exception) { "" }
 
     private fun addJournal(ctx: Context, line: String) {
         try {
@@ -640,12 +657,13 @@ Rules: a file bigger than 9 KB arrives as an outline (lines like "12: fun x"): t
             val old = if (f.exists()) f.readText() else ""
             val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).format(java.util.Date())
             f.writeText((old + stamp + " " + line.replace("\n", " ").take(560) + "\n").takeLast(12000))
-        } catch (_: Exception) { }
+        } catch (e: Exception) { /* the diary is optional */ }
     }
 
     private fun entry(r: Reply, files: Collection<String>?, result: String): String =
         "RESULT: $result | plan: ${r.plan.replace("\n", " ").take(260)} | files: ${files?.joinToString(", ") { it.substringAfterLast('/') } ?: "-"} | next idea: ${r.next.take(160)}"
 
+    /** A file for Claude: small files in full, big ones as an outline (so the message stays small and Claude asks for exact lines). */
     private fun fileView(path: String): String {
         val c = fileText(path) ?: return "=== $path ===\n(file not found in the repo)\n\n"
         val lines = c.split("\n")
@@ -701,7 +719,8 @@ Rules: a file bigger than 9 KB arrives as an outline (lines like "12: fun x"): t
         return Reply(tag("say"), tag("ask"), need, tag("plan"), tag("next"), files, patches, reads)
     }
 
-    private fun applyAll(r: Reply): Pair?, String> {
+    /** Builds the final content of every changed file; returns (files, "") or (null, why not). */
+    private fun applyAll(r: Reply): Pair<Map<String, String>?, String> {
         val out = LinkedHashMap<String, String>()
         for ((p, c) in r.files) out[p] = c
         for ((p, old, new) in r.patches) {
@@ -724,7 +743,7 @@ Rules: a file bigger than 9 KB arrives as an outline (lines like "12: fun x"): t
 
     // ------------------------------------------------------------------ GitHub
 
-    private fun jo(s: String): JSONObject = try { JSONObject(s) } catch (_: Exception) { JSONObject() }
+    private fun jo(s: String): JSONObject = try { JSONObject(s) } catch (e: Exception) { JSONObject() }
 
     private fun enc(path: String) = path.split("/").joinToString("/") { java.net.URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
 
@@ -777,6 +796,7 @@ Rules: a file bigger than 9 KB arrives as an outline (lines like "12: fun x"): t
         return run.optString("conclusion").ifBlank { run.optString("status") }
     }
 
+    /** (commit sha, tree sha) of main. */
     private fun mainHead(): Pair<String, String>? {
         val sha = jo(gh("GET", "/repos/$owner/$REPO/git/ref/heads/$BRANCH").second).optJSONObject("object")?.optString("sha").orEmpty()
         if (sha.isBlank()) return null
@@ -799,6 +819,7 @@ Rules: a file bigger than 9 KB arrives as an outline (lines like "12: fun x"): t
         return ts to ""
     }
 
+    /** Makes a commit with [tree] on top of [parent] and puts it on main (through a temporary branch and a merge). */
     private fun commitAndLand(tree: String, parent: String, message: String): Pair<String?, String> {
         val c = gh("POST", "/repos/$owner/$REPO/git/commits", JSONObject().put("message", message).put("tree", tree).put("parents", JSONArray().put(parent)))
         val sha = jo(c.second).optString("sha")
@@ -813,6 +834,7 @@ Rules: a file bigger than 9 KB arrives as an outline (lines like "12: fun x"): t
         return (if (merged.isBlank()) sha else merged) to ""
     }
 
+    /** Waits for the build of [sha]: ("success", ""), ("failure", errors), ("none", "") or ("timeout", ""). */
     private fun waitBuild(sha: String): Pair<String, String> {
         val start = System.currentTimeMillis()
         val end = start + 12 * 60_000L
@@ -838,7 +860,7 @@ Rules: a file bigger than 9 KB arrives as an outline (lines like "12: fun x"): t
         for (i in 0 until jobs.length()) {
             val j = jobs.optJSONObject(i) ?: continue
             if (j.optString("conclusion") != "failure") continue
-            val log = try { jobLog(j.optLong("id")) } catch (_: Exception) { "" }
+            val log = try { jobLog(j.optLong("id")) } catch (e: Exception) { "" }
             val keep = log.split("\n").map { it.trim() }.filter {
                 it.contains("e: ") || it.contains("error:", true) || it.contains("FAILED") || it.contains("What went wrong") || it.contains("Execution failed")
             }

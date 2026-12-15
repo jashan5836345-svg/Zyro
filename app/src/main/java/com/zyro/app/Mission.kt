@@ -4,9 +4,6 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
 import org.json.JSONObject
 
 /**
@@ -31,7 +28,6 @@ object Mission {
     @Volatile private var stepsN = 0
     @Volatile private var goalNow = ""
     @Volatile private var stepText = ""
-    @Volatile private var currentAgent: Agent? = null
     private val results = ArrayList<String>()
 
     private const val CHANNEL = "zyro_mission"
@@ -66,8 +62,7 @@ object Mission {
         appCtx = ctx.applicationContext
         lastHands = hands
         val tn = t
-        val hasKey = listOf("mission", "मिशन", "mishan").any { tn.contains(strip(it)) }
-        if (!hasKey) return null
+        val key = listOf("mission", "मिशन", "mishan").firstOrNull { tn.contains(strip(it)) } ?: return null
         fun any(vararg w: String) = w.any { tn.contains(strip(it)) }
 
         if (any("report", "रिपोर्ट", "rapat", "nateeja", "नतीजा", "result")) {
@@ -78,11 +73,7 @@ object Mission {
             return if (active) "मिशन चल रहा है: स्टेप $stepNow/$stepsN, $stepText" else "अभी कोई मिशन नहीं चल रहा।"
         }
         if (any("ruko", "रुको", "cancel", "कैंसिल", "band", "बंद", "stop", "roko", "रोको")) {
-            if (active) {
-                cancelled = true
-                currentAgent?.cancel()
-                return "मिशन रोक रहा हूँ।"
-            }
+            if (active) { cancelled = true; Agent.cancel(); return "मिशन रोक रहा हूँ।" }
             if (pending != null) { pending = null; return "मिशन रद्द।" }
             return "कोई मिशन नहीं चल रहा।"
         }
@@ -90,11 +81,9 @@ object Mission {
         if (!Prefs.hasGemini) return "मिशन के लिए Gemini key चाहिए।"
         if (hands.service == null) return "मिशन के लिए Accessibility में Zyro चालू करो।"
 
+        // the goal = the sentence without the word "mission"
         var goal = raw.trim()
-        val i = listOf("mission", "मिशन", "mishan")
-            .map { goal.lowercase().indexOf(it) }
-            .filter { it >= 0 }
-            .minOrNull()
+        val i = listOf("mission", "मिशन", "mishan").map { goal.lowercase().indexOf(it) }.filter { it >= 0 }.minOrNull()
         if (i != null) {
             val w = listOf("mission", "मिशन", "mishan").first { goal.lowercase().indexOf(it) == i }
             goal = (goal.substring(0, i) + " " + goal.substring(i + w.length)).trim(' ', ',', ':', '.')
@@ -104,8 +93,8 @@ object Mission {
         val plan = makePlan(goal) ?: return "प्लान नहीं बन पाया, इंटरनेट या Gemini key देखो।"
         pending = plan
         pendingAt = System.currentTimeMillis()
-        try { Assistant.get(ctx).note("🎯 मिशन: ${plan.goal}") } catch (_: Exception) { }
-        plan.steps.forEachIndexed { n, s -> try { Assistant.get(ctx).note("  ${n + 1}. $s") } catch (_: Exception) { } }
+        try { Assistant.get(ctx).note("🎯 मिशन: ${plan.goal}") } catch (e: Exception) { }
+        plan.steps.forEachIndexed { n, s -> try { Assistant.get(ctx).note("  ${n + 1}. $s") } catch (e: Exception) { } }
         return "${plan.steps.size} स्टेप का प्लान बनाया: ${plan.summary} शुरू करूँ?"
     }
 
@@ -122,7 +111,7 @@ object Mission {
             val a = j.getJSONArray("steps")
             val steps = (0 until minOf(a.length(), 5)).map { a.getString(it).trim() }.filter { it.length > 5 }
             if (steps.isEmpty()) null else Plan(goal, steps, j.optString("summary", "").ifBlank { "" })
-        } catch (_: Exception) { null }
+        } catch (e: Exception) { null }
     }
 
     private fun notif(ctx: Context, title: String, text: String, ongoing: Boolean) {
@@ -135,32 +124,7 @@ object Mission {
                 .setStyle(Notification.BigTextStyle().bigText(text))
                 .setOngoing(ongoing).setOnlyAlertOnce(true).build()
             nm.notify(NOTIF_ID, n)
-        } catch (_: Exception) { }
-    }
-
-    private fun runStepSync(hands: Hands, job: String, maxWaitMs: Long): Pair<String, Boolean> {
-        val latch = CountDownLatch(1)
-        val outMsg = AtomicReference("")
-        val okRef = AtomicReference(false)
-        val agent = Agent(hands) { sys, usr ->
-            Brain.quickJson("$sys\n\n$usr", 450, 25000) ?: "{}"
-        }
-        currentAgent = agent
-        agent.onDone = { summary, ok ->
-            outMsg.set(summary)
-            okRef.set(ok)
-            latch.countDown()
-        }
-        agent.run(job)
-        val start = System.currentTimeMillis()
-        while (!latch.await(500, TimeUnit.MILLISECONDS)) {
-            if (cancelled || System.currentTimeMillis() - start >= maxWaitMs) {
-                agent.cancel()
-                break
-            }
-        }
-        if (currentAgent === agent) currentAgent = null
-        return outMsg.get() to okRef.get()
+        } catch (e: Exception) { }
     }
 
     private fun run(ctx: Context, hands: Hands, plan: Plan) {
@@ -172,11 +136,15 @@ object Mission {
                     if (cancelled) break
                     stepNow = i + 1; stepText = step
                     notif(ctx, "Zyro मिशन ${i + 1}/${plan.steps.size}", step, true)
+                    Agent.lastSay = ""
                     val prev = results.lastOrNull()?.takeIf { it.isNotBlank() }
                     val job = if (prev == null) step else "$step\n(पिछले स्टेप का नतीजा: ${prev.take(350)})"
-                    val (sayText, _) = runStepSync(hands, job, 7 * 60_000L)
-                    if (cancelled) break
-                    results.add(sayText.ifBlank { "हो गया।" })
+                    val r = Agent.start(ctx, hands, job)
+                    if (!Agent.running) { results.add("स्टेप ${i + 1} शुरू नहीं हो पाया: $r"); break }
+                    var waited = 0
+                    while (Agent.running && !cancelled && waited < 7 * 60_000) { Thread.sleep(500); waited += 500 }
+                    if (cancelled || Agent.wasCancelled) { cancelled = true; Agent.cancel(); break }
+                    results.add(Agent.lastSay.ifBlank { "हो गया।" })
                 }
             } catch (e: Exception) {
                 results.add("दिक्कत: ${e.message}")
@@ -204,8 +172,8 @@ object Mission {
             else -> "मिशन पूरा। " + results.joinToString(" ") { it.take(120) }
         }
         sp(ctx).edit().putString("report", text).apply()
-        active = false; cancelled = false; currentAgent = null
+        active = false; cancelled = false
         notif(ctx, if (stopped) "Zyro मिशन रुका" else "Zyro मिशन पूरा", text, false)
-        try { Assistant.get(ctx).announce(text) } catch (_: Exception) { }
+        try { Assistant.get(ctx).announce(text) } catch (e: Exception) { }
     }
 }
