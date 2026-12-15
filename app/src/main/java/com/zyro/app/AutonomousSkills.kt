@@ -164,21 +164,12 @@ object AutonomousSkills {
     }
 
     private fun summarizeBriefing(headlines: List<String>, topic: String): String? {
-        val key = Prefs.apiKey.trim()
-        if (key.isEmpty()) return null
+        if (!Prefs.hasGemini) return null
         return try {
             val prompt = buildString {
                 append("Summarize these headlines concisely in natural Hindi/Hinglish for a voice assistant briefing (max 4 short points, no markdown symbols):\n")
                 if (topic.isNotBlank()) append("Focus topic: $topic\n")
                 headlines.forEachIndexed { i, h -> append("${i + 1}. $h\n") }
-            }
-            val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${URLEncoder.encode(key, "UTF-8")}")
-            val conn = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = 6_000
-                readTimeout = 10_000
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
             }
             val body = JSONObject().apply {
                 put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
@@ -187,13 +178,8 @@ object AutonomousSkills {
                     put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
                 })
             }
-            val raw = try {
-                conn.outputStream.use { os -> os.write(body.toString().toByteArray(Charsets.UTF_8)) }
-                if (conn.responseCode !in 200..299) return null
-                conn.inputStream.use { ins -> BufferedReader(InputStreamReader(ins, "UTF-8")).use { it.readText() } }
-            } finally {
-                conn.disconnect()
-            }
+            val (code, raw) = Prefs.gpost("gemini-2.5-flash", body.toString(), 6_000, 10_000)
+            if (code !in 200..299) return null
             JSONObject(raw)
                 .optJSONArray("candidates")
                 ?.optJSONObject(0)

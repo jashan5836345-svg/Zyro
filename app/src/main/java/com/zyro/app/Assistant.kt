@@ -594,6 +594,9 @@ class Assistant private constructor(private val app: Context) {
     }
 
     private fun runPlaybookFast(text: String): String? {
+        // instant deep-link routes first (no AI, no screen tapping)
+        try { AppLinks.tryHandle(hands, text)?.let { return it } } catch (_: Exception) { }
+        try { TurboRoute.tryFastCommand(hands, text)?.let { return it } } catch (_: Exception) { }
         return try {
             val plan = PlaybookRunner.planFromCommand(text)
             when (plan) {

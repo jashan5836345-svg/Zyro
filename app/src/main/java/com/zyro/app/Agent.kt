@@ -565,6 +565,8 @@ object Agent {
         return false
     }
 
+    @Volatile private var lastPlanFail = ""
+
     private fun askGeminiPlan(
         ctx: Context,
         job: String,
@@ -573,8 +575,7 @@ object Agent {
         step: Int,
         recoveryHint: String = ""
     ): JSONObject? {
-        val key = Prefs.apiKey.trim()
-        if (key.isEmpty()) return null
+        if (!Prefs.hasGemini) { lastPlanFail = "Gemini key नहीं है। Settings में डालो।"; return null }
         val guidance = AppPlaybook.buildContextForCommand("$job $pkg")
         val atlasHint = AppAtlas.hintFor("$job $pkg")
         val memCtx = AppContextMemory.buildMemoryContext(job, pkg, ctx)
@@ -623,30 +624,23 @@ Screen:
 $screenText
 """.trimIndent()
 
-        val url = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${URLEncoder.encode(key, "UTF-8")}")
-        val conn = (url.openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = 10_000
-            readTimeout = 18_000
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-        }
-
         val body = JSONObject().apply {
             put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt))))
             put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", userPrompt)))))
             put("generationConfig", JSONObject().apply {
                 put("temperature", 0.15)
                 put("responseMimeType", "application/json")
+                put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
             })
         }
 
+        // same route as the rest of the app: Zyro server if set, key rotation, retries
+        val (code, raw) = Prefs.gpost("gemini-2.5-flash", body.toString(), 10_000, 18_000)
+        if (code !in 200..299) {
+            lastPlanFail = Prefs.explainFail(code, raw)
+            return null
+        }
         return try {
-            OutputStreamWriter(conn.outputStream, "UTF-8").use { it.write(body.toString()) }
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val raw = stream?.let { BufferedReader(InputStreamReader(it, "UTF-8")).use { br -> br.readText() } } ?: return null
-            if (code !in 200..299) return null
             val text = JSONObject(raw)
                 .optJSONArray("candidates")
                 ?.optJSONObject(0)
@@ -657,13 +651,11 @@ $screenText
                 ?.trim()
                 ?: return null
             val cleaned = text.removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
-            val start = cleaned.indexOf('{')
-            val end = cleaned.lastIndexOf('}')
-            if (start >= 0 && end > start) JSONObject(cleaned.substring(start, end + 1)) else null
+            val st = cleaned.indexOf('{')
+            val en = cleaned.lastIndexOf('}')
+            if (st >= 0 && en > st) JSONObject(cleaned.substring(st, en + 1)) else null
         } catch (_: Exception) {
             null
-        } finally {
-            conn.disconnect()
         }
     }
 
@@ -780,6 +772,7 @@ $screenText
         var lastSignature = ""
         var sameScreenCount = 0
         var recoveryHint = ""
+        var planFailCount = 0
 
         for (step in 1..maxSteps) {
             if (cancelled) {
@@ -826,9 +819,15 @@ $screenText
 
             val response = askGeminiPlan(ctx, job, pkg, screenText, step, recoveryHint)
             if (response == null) {
+                planFailCount++
+                if (planFailCount >= 3) {
+                    say(lastPlanFail.ifBlank { "जवाब नहीं आ पा रहा। इंटरनेट या key चेक करो।" })
+                    return
+                }
                 Thread.sleep(600)
                 continue
             }
+            planFailCount = 0
 
             planText = response.optString("plan", planText)
             val stepsArr = response.optJSONArray("steps")
@@ -884,7 +883,7 @@ $screenText
         val guess = fastGuess(jl)
         if (guess != null && guess.first == "youtube") {
             val e = URLEncoder.encode(guess.second, "UTF-8")
-            val r = hands.openUri("[https://www.youtube.com/results?search_query=$e](https://www.youtube.com/results?search_query=$e)")
+            val r = hands.openUri("https://www.youtube.com/results?search_query=$e")
             if (r.startsWith("Opened") || r.isEmpty()) {
                 AppContextMemory.recordTaskOutcome(job, packageName = "com.google.android.youtube", success = true, note = "fastGuess youtube", ctx = ctx)
                 say("YouTube पर ${guess.second} ढूँढ दिया।")

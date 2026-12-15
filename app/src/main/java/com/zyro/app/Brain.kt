@@ -263,13 +263,14 @@ object Brain {
         var conn: HttpURLConnection? = null
         return try {
             val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
-            val url = URL("[https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$encodedKey](https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$encodedKey)")
+            val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
             conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = timeoutMs
                 readTimeout = timeoutMs
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                setRequestProperty("x-goog-api-key", apiKey)
             }
 
             val parts = JSONArray().apply {
@@ -348,7 +349,7 @@ object Brain {
     ): String? {
         var conn: HttpURLConnection? = null
         return try {
-            val url = URL("[https://api.groq.com/openai/v1/chat/completions](https://api.groq.com/openai/v1/chat/completions)")
+            val url = URL("https://api.groq.com/openai/v1/chat/completions")
             conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = timeoutMs
