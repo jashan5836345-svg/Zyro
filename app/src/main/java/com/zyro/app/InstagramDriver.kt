@@ -55,7 +55,8 @@ object InstagramDriver {
         // never here: these need the confirmations of the normal flow
         if (w("unfollow", "अनफॉलो", "logout", "लॉगआउट") || t.contains("log out")) return null
         val commentW = w("comment", "comments", "कमेंट", "कमेंट्स", "कॉमेंट")
-        if (commentW && w("likho", "likh", "write", "post", "type", "delete", "hatao", "remove", "लिखो", "लिख", "पोस्ट", "डिलीट", "हटाओ")) return null
+        if (commentW && w("delete", "hatao", "remove", "डिलीट", "हटाओ")) return null
+        val commentText = if (commentW) extractCommentText(raw) else null
         if (w("message", "msg", "dm", "मैसेज") && w("bhejo", "send", "भेजो", "likho", "लिखो")) return null
         if (w("repost", "रीपोस्ट", "upload", "अपलोड")) return null
 
@@ -78,7 +79,7 @@ object InstagramDriver {
         val library = savedLib || archiveW || activityW || settingsW
         val tabs = reelsT || msgT || profT || homeT || searchT
         if (!action && !library && !tabs) return null
-        if (tok.size > 8) return null
+        if (tok.size > (if (commentText != null) 16 else 8)) return null
 
         var s = screen(h)
         if (!inInstagram(s)) {
@@ -153,6 +154,18 @@ object InstagramDriver {
             if (seen(s, "Following", "Requested")) return "आप पहले से फॉलो करते हैं।"
             return null
         }
+        if (commentW && commentText != null) {
+            if (!seen(s, "Join the conversation", "Add a comment")) {
+                if (!tapAny(h, "Comment")) return null
+            }
+            tapAny(h, "Join the conversation", "Add a comment")
+            pause(300)
+            if (!h.typeText(commentText).startsWith("Typed")) return null
+            pause(500)
+            if (!tapAny(h, "Post")) return "कमेंट टाइप कर दिया, पर Post बटन नहीं मिला।"
+            pause(600)
+            return "कमेंट कर दिया: $commentText"
+        }
         if (commentW) {
             return if (tapAny(h, "Comment")) "कमेंट्स खोल दिए।" else null
         }
@@ -164,6 +177,20 @@ object InstagramDriver {
             return if (tapAny(h, "Save", "Add to saved")) "पोस्ट सेव कर दी।" else null
         }
         return null
+    }
+
+    private val CMT = Regex("(?i)(?:comments?|कमेंट्स?|कॉमेंट)\\s+(?:(?:kar do|kardo|karo|kar|do|likho|likh|करो|कर दो|कर|दो|लिखो|लिख)(?=\\s|$)\\s*)?(.*)$")
+    private val NOT_TEXT = setOf("kholo", "khol", "dikhao", "dikha", "dekho", "open", "show", "खोलो", "खोल", "दिखाओ", "देखो", "karo", "kar", "do", "करो", "कर", "दो")
+
+    /** "... comment karo hello" -> "hello"; null when no text was said. */
+    private fun extractCommentText(raw: String): String? {
+        val m = CMT.findAll(raw.replace(Regex("[।]+"), " ")).lastOrNull() ?: return null
+        var x = m.groupValues[1].trim().trim('"', '\'', '“', '”', '.', ',', '!')
+        x = x.trim()
+        if (x.isBlank() || x.length > 150) return null
+        val first = x.lowercase(Locale.ROOT).split(Regex("\\s+")).first()
+        if (first in NOT_TEXT) return null
+        return x
     }
 
     private fun named_(x: String) = x in setOf("instagram", "insta", "इंस्टाग्राम", "इंस्टा", "इन्स्टाग्राम", "इन्स्टा")
