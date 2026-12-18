@@ -516,7 +516,10 @@ object Live {
                         if (pending != null) {
                             pending
                         } else {
-                            val r = Extras.chain(h, cmd) { Brain.reply(h, it, it.split(Regex("\\s+")), it) } ?: Local.handle(h, cmd)
+                            val r = (try { AppLinks.tryHandle(h, cmd) } catch (e: Exception) { null })
+                                ?: Extras.chain(h, cmd) { Brain.reply(h, it, it.split(Regex("\\s+")), it) }
+                                ?: Local.handle(h, cmd)
+                                ?: (try { TurboRoute.tryFastCommand(h, cmd) } catch (e: Exception) { null })
                             when {
                                 r == null -> "That was not a phone command."
                                 r.isBlank() -> "done"
@@ -532,9 +535,14 @@ object Live {
                     else if (inText.toString().trim().let { it.isNotEmpty() && it.split(Regex("\\s+")).size < 3 }) "BLOCKED: the user only said a few words (a greeting, your name or something mis-heard), not a job. Do not start any task. Stay quiet or ask once what they want."
                     else if (h == null || c == null || task.isBlank()) "no task"
                     else {
-                        val r = Agent.start(c, h, task)
-                        if (Agent.running) "STARTED. The agent is now working on the whole job in the background. Nothing is done yet: never say that anything started, finished or downloaded. Do NOT speak and do NOT call any tool for this job. Stay completely silent until a [System notice] tells you the result."
-                        else r
+                        // instant route first (deep link / direct open); the slow screen agent only if that finds nothing
+                        val fast = try { AppLinks.tryHandle(h, task) ?: TurboRoute.tryFastCommand(h, task) } catch (e: Exception) { null }
+                        if (fast != null) "done: $fast"
+                        else {
+                            val r = Agent.start(c, h, task)
+                            if (Agent.running) "STARTED. The agent is now working on the whole job in the background. Nothing is done yet: never say that anything started, finished or downloaded. Do NOT speak and do NOT call any tool for this job. Stay completely silent until a [System notice] tells you the result."
+                            else r
+                        }
                     }
                 }
                 "search_web" -> {

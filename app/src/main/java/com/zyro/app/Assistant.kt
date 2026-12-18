@@ -636,7 +636,7 @@ class Assistant private constructor(private val app: Context) {
                     val wrapped = Smart.wrap(text)
                     Brain.reply(hands, wrapped, wrapped.split(Regex("\\s+")), wrapped)
                 } else {
-                    Extras.chain(hands, text) {
+                    (try { AppLinks.tryHandle(hands, text) } catch (e: Exception) { null }) ?: Extras.chain(hands, text) {
                         if (!Net.online(app)) Net.OFFLINE_MSG else {
                             usedAi = true
                             val ctx = AppPlaybook.buildContextForCommand(it)
