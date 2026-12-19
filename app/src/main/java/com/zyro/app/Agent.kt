@@ -558,7 +558,7 @@ object Agent {
             val l = low(e.label).trim()
             if (l in REFLEX_ALWAYS || l in REFLEX_SOFT) {
                 tapEl(hands, e)
-                Thread.sleep(350)
+                Settle.quick(450)
                 return true
             }
         }
@@ -696,7 +696,7 @@ $screenText
             "press" -> {
                 val key = low(cmd.optString("key", "back"))
                 hands.press(key)
-                Thread.sleep(420)
+                Settle.quick(700)
                 recordHistory("press($key)")
                 return "BREAK_BATCH"
             }
@@ -709,14 +709,14 @@ $screenText
                     return "DONE"
                 }
                 hands.openApp(app)
-                Thread.sleep(950)
+                Settle.quick(2200, 300)
                 recordHistory("open($app)")
                 return "BREAK_BATCH"
             }
             "scroll" -> {
                 val dir = low(cmd.optString("dir", "down"))
                 scrollDir(hands, dir)
-                Thread.sleep(500)
+                Settle.quick(600)
                 recordHistory("scroll($dir)")
                 return "BREAK_BATCH"
             }
@@ -735,7 +735,7 @@ $screenText
                     }
                 }
                 tapEl(hands, el)
-                Thread.sleep(480)
+                Settle.quick(700)
                 recordHistory("tap(${el.label.ifBlank { "#$id" }.take(22)})")
                 return "OK"
             }
@@ -757,10 +757,10 @@ $screenText
                 }
                 typeIntoEl(hands, el, text)
                 if (submit) {
-                    Thread.sleep(180)
+                    Thread.sleep(100)
                     hands.press("enter")
                 }
-                Thread.sleep(480)
+                Settle.quick(600)
                 recordHistory("input(\"$text\")")
                 return if (submit) "BREAK_BATCH" else "OK"
             }
@@ -807,7 +807,7 @@ $screenText
 
             if (sameScreenCount == 2) {
                 scrollDir(hands, "down")
-                Thread.sleep(500)
+                Settle.quick(600)
                 recoveryHint = "Previous tap did not change the screen; scrolled down once. Pick a different visible button or input field."
                 continue
             } else if (sameScreenCount >= 4) {
@@ -897,7 +897,7 @@ $screenText
         }
         if (guess != null && guess.first !in DEEP_APPS) {
             hands.openApp(guess.first)
-            Thread.sleep(750)
+            Settle.quick(2000, 300)
         }
 
         runStepCycle(ctx, hands, job, 50)

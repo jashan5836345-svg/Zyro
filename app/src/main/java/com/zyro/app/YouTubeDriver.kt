@@ -32,8 +32,9 @@ object YouTubeDriver {
     /** Taps the first label that exists on the real screen. */
     private fun tapAny(h: Hands, vararg labels: String): Boolean {
         for (l in labels) {
+            val t0 = android.os.SystemClock.uptimeMillis()
             if (clicked(h.click(l))) {
-                pause(850)
+                Settle.after(t0)
                 return true
             }
         }
@@ -83,7 +84,7 @@ object YouTubeDriver {
         if (!inYouTube(s)) {
             if (!named) return null
             h.openApp("YouTube")
-            pause(2600)
+            Settle.foreground(h, PKG)
             s = screen(h)
             if (!inYouTube(s)) return null
         }
@@ -118,7 +119,7 @@ object YouTubeDriver {
                     }
                 }
                 h.scroll(true)
-                pause(700)
+                pause(300)
                 tries++
             }
             return null

@@ -19,9 +19,17 @@ class ZyroService : AccessibilityService() {
         super.onServiceConnected()
         instance = this
         Assistant.get(this).hands.service = this
+        try {
+            val info = serviceInfo
+            info.eventTypes = info.eventTypes or AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+            info.notificationTimeout = 40
+            serviceInfo = info
+        } catch (_: Exception) {
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        Settle.mark()
         if (Teach.recording && event != null) Teach.onEvent(event)
     }
 

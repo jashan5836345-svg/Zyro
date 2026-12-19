@@ -223,7 +223,46 @@ class Hands(private val app: Context) {
         return best ?: findFirst(root) { it.isScrollable && it.isVisibleToUser }
     }
 
+    /**
+     * Presses the keyboard's action key (Search / Go / Enter). Android 11+: the real IME-enter action.
+     * Older phones: the key labelled Search/Go/Enter/Done in the keyboard window, else a tap on its bottom-right key.
+     */
+    fun submitIme(): String {
+        val svc = service ?: return needService
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                val f = svc.rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                if (f != null && f.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)) return "Pressed enter."
+            }
+        } catch (_: Exception) {
+        }
+        try {
+            val ime = svc.windows.firstOrNull { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+            if (ime != null) {
+                val root = ime.root
+                if (root != null) {
+                    for (label in listOf("Search", "Go", "Enter", "Done")) {
+                        for (node in root.findAccessibilityNodeInfosByText(label)) {
+                            var n: AccessibilityNodeInfo? = node
+                            while (n != null && !n.isClickable) n = n.parent
+                            if (n != null && n.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return "Pressed enter."
+                        }
+                    }
+                }
+                val r = Rect()
+                ime.getBoundsInScreen(r)
+                if (r.width() > 0 && r.height() > 0) {
+                    val res = tap(r.right - (r.width() * 0.07f).toInt(), r.bottom - (r.height() * 0.09f).toInt())
+                    if (res.isNotBlank() && !res.startsWith("Invalid")) return "Pressed enter."
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return "Couldn't press enter."
+    }
+
     fun press(button: String): String {
+        if (button.equals("enter", ignoreCase = true) || button.equals("search", ignoreCase = true)) return submitIme()
         val svc = service ?: return needService
         val action = when (button.lowercase(Locale.ROOT)) {
             "back" -> AccessibilityService.GLOBAL_ACTION_BACK

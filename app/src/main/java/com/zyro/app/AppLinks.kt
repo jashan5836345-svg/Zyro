@@ -71,6 +71,8 @@ object AppLinks {
         // exact, label-based YouTube actions (like, subscribe, comments, download, tabs ...)
         try { YouTubeDriver.tryHandle(hands, raw)?.let { return it } } catch (_: Exception) { }
         try { InstagramDriver.tryHandle(hands, raw)?.let { return it } } catch (_: Exception) { }
+        try { WhatsAppDriver.tryHandle(hands, raw)?.let { return it } } catch (_: Exception) { }
+        try { AppCatalog.tryHandle(hands, raw)?.let { return it } } catch (_: Exception) { }
         val tokens = clean(raw)
         if (tokens.isEmpty() || tokens.size > 12) return null
         val joined = " " + tokens.joinToString(" ") + " "

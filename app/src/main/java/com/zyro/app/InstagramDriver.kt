@@ -36,8 +36,9 @@ object InstagramDriver {
 
     private fun tapAny(h: Hands, vararg labels: String): Boolean {
         for (l in labels) {
+            val t0 = android.os.SystemClock.uptimeMillis()
             if (clicked(h.click(l))) {
-                pause(900)
+                Settle.after(t0)
                 return true
             }
         }
@@ -85,7 +86,7 @@ object InstagramDriver {
         if (!inInstagram(s)) {
             if (!named) return null
             h.openApp("Instagram")
-            pause(2800)
+            Settle.foreground(h, PKG)
             s = screen(h)
             if (!inInstagram(s)) return null
         }
@@ -96,10 +97,13 @@ object InstagramDriver {
             if (!tapAny(h, "Search and explore", "Search")) return null
             if (q.isBlank()) return "Search खोल दिया।"
             if (!tapAny(h, "Search with Meta AI", "Search")) return null
-            pause(400)
+            pause(150)
             val r = h.typeText(q)
-            pause(700)
-            return if (r.startsWith("Typed")) "Instagram पर $q सर्च कर दिया।" else null
+            if (!r.startsWith("Typed")) return null
+            pause(150)
+            h.press("enter")
+            Settle.quick(900)
+            return "Instagram पर $q सर्च कर दिया।"
         }
 
         // ----- bottom bar -----
@@ -133,7 +137,7 @@ object InstagramDriver {
                     }
                 }
                 h.scroll(true)
-                pause(700)
+                pause(300)
                 tries++
             }
             return null
@@ -159,11 +163,11 @@ object InstagramDriver {
                 if (!tapAny(h, "Comment")) return null
             }
             tapAny(h, "Join the conversation", "Add a comment")
-            pause(300)
+            pause(120)
             if (!h.typeText(commentText).startsWith("Typed")) return null
-            pause(500)
+            pause(200)
             if (!tapAny(h, "Post")) return "कमेंट टाइप कर दिया, पर Post बटन नहीं मिला।"
-            pause(600)
+            pause(250)
             return "कमेंट कर दिया: $commentText"
         }
         if (commentW) {
