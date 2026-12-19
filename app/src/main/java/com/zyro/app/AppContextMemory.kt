@@ -39,15 +39,20 @@ object AppContextMemory {
     @Volatile
     private var appCtx: Context? = null
 
+    @Volatile
+    private var loaded = false
+
+    private val lock = Any()
+    private val statsCache = LinkedHashMap<String, AppUsageStat>()
+    private val outcomesCache = ArrayList<TaskOutcome>(MAX_OUTCOMES)
+
     fun init(ctx: Context) {
         appCtx = ctx.applicationContext
     }
 
     fun warmUp(ctx: Context? = null) {
-        if (ctx != null) appCtx = ctx.applicationContext
-        val c = appCtx ?: return
-        readStatsMap(c)
-        readOutcomes(c)
+        val c = ctxOrNull(ctx) ?: return
+        ensureLoaded(c)
     }
 
     private fun ctxOrNull(ctx: Context?): Context? {
@@ -56,6 +61,19 @@ object AppContextMemory {
             return ctx.applicationContext
         }
         return appCtx
+    }
+
+    private fun ensureLoaded(ctx: Context) {
+        if (loaded) return
+        synchronized(lock) {
+            if (loaded) return
+            val sp = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            statsCache.clear()
+            outcomesCache.clear()
+            parseStats(sp.getString(KEY_APP_STATS, null), statsCache)
+            parseOutcomes(sp.getString(KEY_RECENT_OUTCOMES, null), outcomesCache)
+            loaded = true
+        }
     }
 
     fun recordTaskOutcome(
@@ -73,10 +91,10 @@ object AppContextMemory {
         val resolvedName = appName.ifBlank { guide?.name ?: resolvedPkg }
         val resolvedCat = guide?.category ?: "General"
 
-        synchronized(this) {
-            val stats = readStatsMap(c)
-            val prev = stats[resolvedPkg]
-            val updated = AppUsageStat(
+        synchronized(lock) {
+            ensureLoaded(c)
+            val prev = statsCache[resolvedPkg]
+            statsCache[resolvedPkg] = AppUsageStat(
                 packageName = resolvedPkg,
                 appName = resolvedName,
                 category = resolvedCat,
@@ -85,11 +103,8 @@ object AppContextMemory {
                 lastUsedEpochMs = now,
                 lastTask = command.trim().take(120)
             )
-            stats[resolvedPkg] = updated
-            writeStatsMap(c, stats)
 
-            val outcomes = readOutcomes(c).toMutableList()
-            outcomes.add(
+            outcomesCache.add(
                 TaskOutcome(
                     timestampEpochMs = now,
                     command = command.trim().take(160),
@@ -99,8 +114,11 @@ object AppContextMemory {
                     note = note.trim().take(140)
                 )
             )
-            val trimmed = if (outcomes.size > MAX_OUTCOMES) outcomes.takeLast(MAX_OUTCOMES) else outcomes
-            writeOutcomes(c, trimmed)
+            while (outcomesCache.size > MAX_OUTCOMES) {
+                outcomesCache.removeAt(0)
+            }
+
+            persistLocked(c)
         }
     }
 
@@ -108,35 +126,49 @@ object AppContextMemory {
         val c = ctxOrNull(ctx) ?: return null
         val target = category.trim().lowercase(Locale.ROOT)
         if (target.isEmpty()) return null
-        return readStatsMap(c).values
-            .filter { it.category.lowercase(Locale.ROOT).contains(target) && it.packageName != "unknown" }
-            .maxWithOrNull(compareBy<AppUsageStat> { it.successCount - it.failureCount }.thenBy { it.lastUsedEpochMs })
+        synchronized(lock) {
+            ensureLoaded(c)
+            return statsCache.values
+                .filter { it.category.lowercase(Locale.ROOT).contains(target) && it.packageName != "unknown" }
+                .maxWithOrNull(compareBy<AppUsageStat> { it.successCount - it.failureCount }.thenBy { it.lastUsedEpochMs })
+        }
     }
 
     fun getTopUsedApps(limit: Int = 5, ctx: Context? = null): List<AppUsageStat> {
         val c = ctxOrNull(ctx) ?: return emptyList()
-        return readStatsMap(c).values
-            .filter { it.packageName != "unknown" }
-            .sortedWith(compareByDescending<AppUsageStat> { it.successCount }.thenByDescending { it.lastUsedEpochMs })
-            .take(limit.coerceAtLeast(1))
+        synchronized(lock) {
+            ensureLoaded(c)
+            return statsCache.values
+                .filter { it.packageName != "unknown" }
+                .sortedWith(compareByDescending<AppUsageStat> { it.successCount }.thenByDescending { it.lastUsedEpochMs })
+                .take(limit.coerceAtLeast(1))
+        }
     }
 
     fun buildMemoryContext(command: String, currentPkg: String = "", ctx: Context? = null): String {
         val c = ctxOrNull(ctx) ?: return ""
-        val stats = readStatsMap(c)
-        val outcomes = readOutcomes(c)
-        if (stats.isEmpty() && outcomes.isEmpty()) return ""
+        val statsSnapshot: List<AppUsageStat>
+        val outcomesSnapshot: List<TaskOutcome>
+        synchronized(lock) {
+            ensureLoaded(c)
+            if (statsCache.isEmpty() && outcomesCache.isEmpty()) return ""
+            statsSnapshot = statsCache.values.toList()
+            outcomesSnapshot = outcomesCache.toList()
+        }
 
         val q = command.lowercase(Locale.ROOT)
         val sb = StringBuilder()
 
-        val topApps = getTopUsedApps(4, c)
+        val topApps = statsSnapshot
+            .filter { it.packageName != "unknown" }
+            .sortedWith(compareByDescending<AppUsageStat> { it.successCount }.thenByDescending { it.lastUsedEpochMs })
+            .take(4)
         if (topApps.isNotEmpty()) {
             val summary = topApps.joinToString(", ") { "${it.appName} (ok=${it.successCount}, fail=${it.failureCount})" }
             sb.append("Layer 2 Frequent Apps: ").append(summary).append('\n')
         }
 
-        val matchingStat = stats.values.firstOrNull { st ->
+        val matchingStat = statsSnapshot.firstOrNull { st ->
             st.packageName == currentPkg ||
                 (st.appName.isNotBlank() && q.contains(st.appName.lowercase(Locale.ROOT)))
         }
@@ -146,7 +178,9 @@ object AppContextMemory {
                 .append(", fail=").append(matchingStat.failureCount).append('\n')
         }
 
-        val recentFail = outcomes.lastOrNull { !it.success && (it.packageName == currentPkg || q.contains(it.appName.lowercase(Locale.ROOT))) }
+        val recentFail = outcomesSnapshot.lastOrNull {
+            !it.success && (it.packageName == currentPkg || q.contains(it.appName.lowercase(Locale.ROOT)))
+        }
         if (recentFail != null) {
             sb.append("Layer 2 Recent Friction: on ").append(recentFail.appName).append(" task \"")
                 .append(recentFail.command).append("\" had issue")
@@ -159,13 +193,49 @@ object AppContextMemory {
 
     fun clearMemory(ctx: Context? = null) {
         val c = ctxOrNull(ctx) ?: return
-        c.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().clear().apply()
+        synchronized(lock) {
+            statsCache.clear()
+            outcomesCache.clear()
+            loaded = true
+            c.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().clear().apply()
+        }
     }
 
-    private fun readStatsMap(ctx: Context): LinkedHashMap<String, AppUsageStat> {
-        val out = LinkedHashMap<String, AppUsageStat>()
-        val raw = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getString(KEY_APP_STATS, null) ?: return out
+    private fun persistLocked(ctx: Context) {
+        val statsArr = JSONArray()
+        for (st in statsCache.values) {
+            statsArr.put(
+                JSONObject()
+                    .put("packageName", st.packageName)
+                    .put("appName", st.appName)
+                    .put("category", st.category)
+                    .put("successCount", st.successCount)
+                    .put("failureCount", st.failureCount)
+                    .put("lastUsedEpochMs", st.lastUsedEpochMs)
+                    .put("lastTask", st.lastTask)
+            )
+        }
+        val outcomesArr = JSONArray()
+        for (it in outcomesCache) {
+            outcomesArr.put(
+                JSONObject()
+                    .put("timestampEpochMs", it.timestampEpochMs)
+                    .put("command", it.command)
+                    .put("packageName", it.packageName)
+                    .put("appName", it.appName)
+                    .put("success", it.success)
+                    .put("note", it.note)
+            )
+        }
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_APP_STATS, statsArr.toString())
+            .putString(KEY_RECENT_OUTCOMES, outcomesArr.toString())
+            .apply()
+    }
+
+    private fun parseStats(raw: String?, out: LinkedHashMap<String, AppUsageStat>) {
+        if (raw.isNullOrBlank()) return
         try {
             val arr = JSONArray(raw)
             for (i in 0 until arr.length()) {
@@ -184,38 +254,15 @@ object AppContextMemory {
             }
         } catch (_: Exception) {
         }
-        return out
     }
 
-    private fun writeStatsMap(ctx: Context, map: Map<String, AppUsageStat>) {
-        val arr = JSONArray()
-        for (st in map.values) {
-            arr.put(
-                JSONObject()
-                    .put("packageName", st.packageName)
-                    .put("appName", st.appName)
-                    .put("category", st.category)
-                    .put("successCount", st.successCount)
-                    .put("failureCount", st.failureCount)
-                    .put("lastUsedEpochMs", st.lastUsedEpochMs)
-                    .put("lastTask", st.lastTask)
-            )
-        }
-        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_APP_STATS, arr.toString())
-            .apply()
-    }
-
-    private fun readOutcomes(ctx: Context): List<TaskOutcome> {
-        val list = ArrayList<TaskOutcome>()
-        val raw = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getString(KEY_RECENT_OUTCOMES, null) ?: return list
+    private fun parseOutcomes(raw: String?, out: ArrayList<TaskOutcome>) {
+        if (raw.isNullOrBlank()) return
         try {
             val arr = JSONArray(raw)
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
-                list.add(
+                out.add(
                     TaskOutcome(
                         timestampEpochMs = obj.optLong("timestampEpochMs", 0L),
                         command = obj.optString("command", ""),
@@ -226,27 +273,10 @@ object AppContextMemory {
                     )
                 )
             }
+            while (out.size > MAX_OUTCOMES) {
+                out.removeAt(0)
+            }
         } catch (_: Exception) {
         }
-        return list
-    }
-
-    private fun writeOutcomes(ctx: Context, items: List<TaskOutcome>) {
-        val arr = JSONArray()
-        for (it in items) {
-            arr.put(
-                JSONObject()
-                    .put("timestampEpochMs", it.timestampEpochMs)
-                    .put("command", it.command)
-                    .put("packageName", it.packageName)
-                    .put("appName", it.appName)
-                    .put("success", it.success)
-                    .put("note", it.note)
-            )
-        }
-        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_RECENT_OUTCOMES, arr.toString())
-            .apply()
     }
 }

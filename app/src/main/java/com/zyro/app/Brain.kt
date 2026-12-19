@@ -6,7 +6,6 @@ import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
-import java.net.URLEncoder
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -26,36 +25,8 @@ object Brain {
     var lastFail: String = ""
         private set
 
-    private fun readPrefsStringProperty(vararg names: String): String {
-        for (name in names) {
-            try {
-                val getterName = "get" + name.replaceFirstChar { it.uppercaseChar() }
-                val method = Prefs::class.java.methods.firstOrNull {
-                    it.name.equals(getterName, ignoreCase = true) && it.parameterCount == 0
-                }
-                if (method != null) {
-                    val v = (method.invoke(Prefs) as? String)?.trim().orEmpty()
-                    if (v.isNotBlank()) return v
-                }
-            } catch (_: Exception) {
-            }
-            try {
-                val field = Prefs::class.java.declaredFields.firstOrNull {
-                    it.name.equals(name, ignoreCase = true)
-                }
-                if (field != null) {
-                    field.isAccessible = true
-                    val v = (field.get(Prefs) as? String)?.trim().orEmpty()
-                    if (v.isNotBlank()) return v
-                }
-            } catch (_: Exception) {
-            }
-        }
-        return ""
-    }
-
     private fun resolveGeminiModel(): String {
-        val raw = readPrefsStringProperty("geminiModel", "model", "defaultModel")
+        val raw = try { Prefs.geminiModel.trim() } catch (_: Exception) { "" }
         return if (
             raw.isNotBlank() &&
             !raw.contains("1.5", ignoreCase = true) &&
@@ -68,14 +39,16 @@ object Brain {
     }
 
     private fun resolveGroqKey(): String {
-        return readPrefsStringProperty("groqKey", "groqApiKey", "groq")
+        return try { Prefs.groqKey.trim() } catch (_: Exception) { "" }
     }
 
     private fun resolveGeminiKey(): String {
         return try {
+            val direct = Prefs.geminiKey.trim()
+            if (direct.isNotBlank()) return direct
             val raw = Prefs.geminiKeysRaw
-            val parts = raw.split(",", ";", "\n", " ", "\t")
-            parts.map { it.trim() }
+            raw.split(",", ";", "\n", " ", "\t")
+                .map { it.trim() }
                 .firstOrNull { it.startsWith("AIza") || it.length > 20 }
                 .orEmpty()
         } catch (_: Exception) {
@@ -104,7 +77,8 @@ object Brain {
                 systemInstruction = systemInstruction,
                 userPrompt = cleanPrompt,
                 maxTokens = 512,
-                imageBase64 = null
+                imageBase64 = null,
+                timeoutMs = 10000
             )
             if (geminiRes.text != null) return geminiRes.text.trim()
 
@@ -115,7 +89,8 @@ object Brain {
                     systemInstruction = systemInstruction,
                     userPrompt = cleanPrompt,
                     maxTokens = 512,
-                    imageBase64 = null
+                    imageBase64 = null,
+                    timeoutMs = 9000
                 )
                 if (retryRes.text != null) return retryRes.text.trim()
             }
@@ -128,7 +103,8 @@ object Brain {
                 model = DEFAULT_GROQ_MODEL,
                 systemInstruction = systemInstruction,
                 userPrompt = cleanPrompt,
-                maxTokens = 512
+                maxTokens = 512,
+                timeoutMs = 8000
             )
             if (!groqText.isNullOrBlank()) return groqText.trim()
         }
@@ -151,7 +127,7 @@ object Brain {
 
         lastFail = ""
         val systemInstruction = "You are a concise assistant. Reply directly and clearly."
-        val timeout = maxTotalMs.toInt().coerceIn(3000, 25000)
+        val timeout = maxTotalMs.toInt().coerceIn(2500, 14000)
 
         val geminiKey = resolveGeminiKey()
         if (geminiKey.isNotBlank()) {
@@ -201,7 +177,7 @@ object Brain {
 
         lastFail = ""
         val jsonSystemInstruction = "You are a concise assistant. Return ONLY valid JSON without markdown code fences."
-        val timeout = maxTotalMs.toInt().coerceIn(3000, 25000)
+        val timeout = maxTotalMs.toInt().coerceIn(2500, 14000)
 
         val geminiKey = resolveGeminiKey()
         if (geminiKey.isNotBlank()) {
@@ -217,12 +193,11 @@ object Brain {
                 jsonMode = true
             )
             if (!res.text.isNullOrBlank()) {
-                val cleaned = res.text.trim()
+                return res.text.trim()
                     .removePrefix("```json")
                     .removePrefix("```")
                     .removeSuffix("```")
                     .trim()
-                return cleaned
             }
         }
 
@@ -257,16 +232,15 @@ object Brain {
         userPrompt: String,
         maxTokens: Int,
         imageBase64: String?,
-        timeoutMs: Int = 15000,
+        timeoutMs: Int = 10000,
         jsonMode: Boolean = false
     ): GeminiResult {
         var conn: HttpURLConnection? = null
         return try {
-            val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
-            val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
+            val url = URL("[https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent](https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent)")
             conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = timeoutMs
+                connectTimeout = 4000
                 readTimeout = timeoutMs
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
@@ -345,14 +319,14 @@ object Brain {
         systemInstruction: String,
         userPrompt: String,
         maxTokens: Int,
-        timeoutMs: Int = 12000
+        timeoutMs: Int = 8000
     ): String? {
         var conn: HttpURLConnection? = null
         return try {
-            val url = URL("https://api.groq.com/openai/v1/chat/completions")
+            val url = URL("[https://api.groq.com/openai/v1/chat/completions](https://api.groq.com/openai/v1/chat/completions)")
             conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = timeoutMs
+                connectTimeout = 4000
                 readTimeout = timeoutMs
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")

@@ -36,6 +36,36 @@ object PlaybookRunner {
         ) : ExecutionPlan()
     }
 
+    private val TASK_KEYWORD_MAP: List<Pair<String, List<String>>> = listOf(
+        "send_message" to listOf("message", "msg", "text", "dm", "chat", "bhej", "likh"),
+        "send_dm" to listOf("dm", "message", "bhej"),
+        "send_sms" to listOf("sms", "text"),
+        "send_email" to listOf("email", "mail", "gmail"),
+        "voice_call" to listOf("call", "voice call", "phone"),
+        "video_call" to listOf("video call"),
+        "call_number" to listOf("call", "dial", "phone"),
+        "scan_qr" to listOf("qr", "scan"),
+        "pay_contact" to listOf("pay", "bhej", "send money", "transfer"),
+        "pay_number" to listOf("pay", "number", "recharge"),
+        "check_balance" to listOf("balance", "bank", "paise"),
+        "order_food" to listOf("order", "food", "khana", "mangwa", "eat"),
+        "order_grocery" to listOf("grocery", "sabzi", "milk", "order", "mangwa"),
+        "book_ride" to listOf("cab", "auto", "bike", "ride", "book", "uber", "ola", "rapido"),
+        "start_navigation" to listOf("navigate", "navigation", "directions", "map", "rasta"),
+        "play_video" to listOf("video", "play", "watch", "dekh"),
+        "play_song" to listOf("song", "music", "gaana", "play", "sun"),
+        "search_trains" to listOf("train", "irctc", "ticket"),
+        "check_live_status" to listOf("live train", "where is my train", "status"),
+        "search_product" to listOf("search", "buy", "product", "amazon", "flipkart"),
+        "toggle_wifi" to listOf("wifi", "wi-fi"),
+        "toggle_bluetooth" to listOf("bluetooth"),
+        "set_alarm" to listOf("alarm", "wake")
+    )
+
+    private val NAV_KEYWORDS = listOf("to ", "for ", "navigate ")
+    private val SPOTIFY_KEYWORDS = listOf("play ", "song ", "search ")
+    private val YT_KEYWORDS = listOf("play ", "watch ", "search ")
+
     fun planFromCommand(
         rawCommand: String,
         targetQuery: String? = null,
@@ -71,7 +101,7 @@ object PlaybookRunner {
             }
 
             "com.google.android.apps.maps" -> {
-                val dest = destination ?: targetQuery ?: extractAfterKeyword(lower, listOf("to ", "for ", "navigate "))
+                val dest = destination ?: targetQuery ?: extractAfterKeyword(lower, NAV_KEYWORDS)
                 if (!dest.isNullOrBlank()) {
                     val uri = Uri.parse("google.navigation:q=${Uri.encode(dest.trim())}")
                     return ExecutionPlan.DirectIntent(
@@ -102,7 +132,7 @@ object PlaybookRunner {
             }
 
             "com.spotify.music" -> {
-                val q = targetQuery ?: extractAfterKeyword(lower, listOf("play ", "song ", "search "))
+                val q = targetQuery ?: extractAfterKeyword(lower, SPOTIFY_KEYWORDS)
                 if (!q.isNullOrBlank()) {
                     val uri = Uri.parse("spotify:search:${Uri.encode(q.trim())}")
                     return ExecutionPlan.DirectIntent(
@@ -118,7 +148,7 @@ object PlaybookRunner {
             }
 
             "com.google.android.youtube" -> {
-                val q = targetQuery ?: extractAfterKeyword(lower, listOf("play ", "watch ", "search "))
+                val q = targetQuery ?: extractAfterKeyword(lower, YT_KEYWORDS)
                 if (!q.isNullOrBlank()) {
                     val uri = Uri.parse("https://www.youtube.com/results?search_query=${Uri.encode(q.trim())}")
                     return ExecutionPlan.DirectIntent(
@@ -152,38 +182,16 @@ object PlaybookRunner {
     fun launchApp(context: Context, packageName: String): Boolean {
         val launchIntent = context.packageManager.getLaunchIntentForPackage(packageName) ?: return false
         launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(launchIntent)
-        return true
+        return try {
+            context.startActivity(launchIntent)
+            true
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun inferTaskKey(lower: String, guide: AppPlaybook.AppGuide): String {
-        val keywordMap = listOf(
-            "send_message" to listOf("message", "msg", "text", "dm", "chat", "bhej", "likh"),
-            "send_dm" to listOf("dm", "message", "bhej"),
-            "send_sms" to listOf("sms", "text"),
-            "send_email" to listOf("email", "mail", "gmail"),
-            "voice_call" to listOf("call", "voice call", "phone"),
-            "video_call" to listOf("video call"),
-            "call_number" to listOf("call", "dial", "phone"),
-            "scan_qr" to listOf("qr", "scan"),
-            "pay_contact" to listOf("pay", "bhej", "send money", "transfer"),
-            "pay_number" to listOf("pay", "number", "recharge"),
-            "check_balance" to listOf("balance", "bank", "paise"),
-            "order_food" to listOf("order", "food", "khana", "mangwa", "eat"),
-            "order_grocery" to listOf("grocery", "sabzi", "milk", "order", "mangwa"),
-            "book_ride" to listOf("cab", "auto", "bike", "ride", "book", "uber", "ola", "rapido"),
-            "start_navigation" to listOf("navigate", "navigation", "directions", "map", "rasta"),
-            "play_video" to listOf("video", "play", "watch", "dekh"),
-            "play_song" to listOf("song", "music", "gaana", "play", "sun"),
-            "search_trains" to listOf("train", "irctc", "ticket"),
-            "check_live_status" to listOf("live train", "where is my train", "status"),
-            "search_product" to listOf("search", "buy", "product", "amazon", "flipkart"),
-            "toggle_wifi" to listOf("wifi", "wi-fi"),
-            "toggle_bluetooth" to listOf("bluetooth"),
-            "set_alarm" to listOf("alarm", "wake")
-        )
-
-        for ((candidateKey, words) in keywordMap) {
+        for ((candidateKey, words) in TASK_KEYWORD_MAP) {
             if (guide.workflows.containsKey(candidateKey) && words.any { lower.contains(it) }) {
                 return candidateKey
             }

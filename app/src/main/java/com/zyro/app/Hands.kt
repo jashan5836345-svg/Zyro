@@ -42,6 +42,35 @@ class Hands(private val app: Context) {
         "The Accessibility service is off, so I can't see or control the screen. " +
             "Ask the user to turn Zyro on in Accessibility settings."
 
+    private data class CachedApp(
+        val packageName: String,
+        val label: String,
+        val squashedLabel: String,
+        val squashedPkg: String
+    )
+
+    @Volatile
+    private var cachedApps: List<CachedApp>? = null
+    @Volatile
+    private var cachedAppsAt = 0L
+
+    private fun launcherApps(pm: android.content.pm.PackageManager): List<CachedApp> {
+        val now = System.currentTimeMillis()
+        val snap = cachedApps
+        if (snap != null && now - cachedAppsAt < 15_000L) return snap
+        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val raw = pm.queryIntentActivities(launcher, 0)
+        val built = ArrayList<CachedApp>(raw.size)
+        for (info in raw) {
+            val pkg = info.activityInfo?.packageName ?: continue
+            val lbl = info.loadLabel(pm).toString()
+            built.add(CachedApp(pkg, lbl, squash(lbl), squash(pkg)))
+        }
+        cachedApps = built
+        cachedAppsAt = now
+        return built
+    }
+
     /** Starts a screen of this app even while Zyro is in the background (uses the accessibility service). */
     fun openActivity(intent: Intent) = launch(intent)
 
@@ -59,7 +88,7 @@ class Hands(private val app: Context) {
         var count = 0
 
         fun walk(n: AccessibilityNodeInfo, depth: Int) {
-            if (count >= 120 || depth > 30) return
+            if (count >= 100 || depth > 26) return
             val label = if (n.isPassword) {
                 "(password field)"
             } else {
@@ -73,7 +102,7 @@ class Hands(private val app: Context) {
                 n.getBoundsInScreen(r)
                 sb.append("- ")
                 if (label.isNotEmpty()) sb.append('"').append(label).append('"') else sb.append("(no label)")
-                val flags = ArrayList<String>()
+                val flags = ArrayList<String>(4)
                 if (n.isClickable) flags.add("clickable")
                 if (n.isEditable) flags.add("editable")
                 if (n.isScrollable) flags.add("scrollable")
@@ -90,7 +119,7 @@ class Hands(private val app: Context) {
 
         walk(root, 0)
         if (count == 0) sb.append("(nothing readable on screen – it may be a game or video. Try tap with coordinates.)\n")
-        if (count >= 120) sb.append("(list cut off – scroll for more)\n")
+        if (count >= 100) sb.append("(list cut off – scroll for more)\n")
         sb.append("Coordinates are x,y in pixels of the screen centre of each item.")
         return sb.toString()
     }
@@ -126,7 +155,7 @@ class Hands(private val app: Context) {
     fun tap(x: Int, y: Int): String {
         if (x < 0 || y < 0) return "Invalid coordinates."
         val p = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
-        return gesture(p, 60L)
+        return gesture(p, 50L)
     }
 
     fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int): String {
@@ -135,12 +164,12 @@ class Hands(private val app: Context) {
             moveTo(x1.toFloat(), y1.toFloat())
             lineTo(x2.toFloat(), y2.toFloat())
         }
-        return gesture(p, durationMs.toLong().coerceIn(120L, 2000L))
+        return gesture(p, durationMs.toLong().coerceIn(100L, 1800L))
     }
 
     private fun gesture(path: Path, durationMs: Long): String {
         val svc = service ?: return needService
-        val dur = durationMs.coerceIn(120L, 2000L)
+        val dur = durationMs.coerceIn(100L, 1800L)
         repeat(2) { attempt ->
             val g = GestureDescription.Builder()
                 .addStroke(GestureDescription.StrokeDescription(path, 0L, dur))
@@ -158,9 +187,9 @@ class Hands(private val app: Context) {
                 }
             }, null)
             if (!sent) return "The gesture could not be sent."
-            latch.await(3, TimeUnit.SECONDS)
+            latch.await(2200, TimeUnit.MILLISECONDS)
             if (ok.get()) return "Done."
-            if (attempt == 0) Thread.sleep(150)
+            if (attempt == 0) Thread.sleep(100)
         }
         return "The gesture was cancelled."
     }
@@ -196,7 +225,7 @@ class Hands(private val app: Context) {
         val cx = dm.widthPixels / 2
         val y1 = if (down) (dm.heightPixels * 0.76f).toInt() else (dm.heightPixels * 0.26f).toInt()
         val y2 = if (down) (dm.heightPixels * 0.26f).toInt() else (dm.heightPixels * 0.76f).toInt()
-        val sRes = swipe(cx, y1, cx, y2, 320)
+        val sRes = swipe(cx, y1, cx, y2, 260)
         return if (sRes == "Done.") "Scrolled." else sRes
     }
 
@@ -204,7 +233,7 @@ class Hands(private val app: Context) {
         var best: AccessibilityNodeInfo? = null
         var bestArea = 0
         fun walk(n: AccessibilityNodeInfo, depth: Int) {
-            if (depth > 30) return
+            if (depth > 26) return
             if (n.isScrollable && n.isVisibleToUser) {
                 val r = Rect()
                 n.getBoundsInScreen(r)
@@ -351,35 +380,32 @@ class Hands(private val app: Context) {
     fun openApp(name: String): String {
         val q = squash(name)
         if (q.isEmpty()) return "No app name given."
+        val pm = ctx.packageManager
         if (q in setOf("files", "filemanager", "myfiles", "file", "फाइल", "फाइल्स", "फाइलमैनेजर")) {
-            val pmf = ctx.packageManager
             val managers = listOf(
                 "com.google.android.apps.nbu.files", "com.android.filemanager", "com.vivo.filemanager", "com.sec.android.app.myfiles",
                 "com.mi.android.globalFileexplorer", "com.android.fileexplorer", "com.coloros.filemanager", "com.oplus.filemanager",
                 "com.oneplus.filemanager", "com.motorola.files", "com.google.android.documentsui", "com.android.documentsui"
             )
             for (pk in managers) {
-                val fi = pmf.getLaunchIntentForPackage(pk) ?: continue
+                val fi = pm.getLaunchIntentForPackage(pk) ?: continue
                 launch(fi)
                 return "Opened Files."
             }
         }
         val wanted = ((appAliases[q] ?: appAliases.entries.firstOrNull { squash(it.key) == q }?.value ?: emptyList()) + name.trim())
             .map { squash(it) }.filter { it.isNotEmpty() }.distinct()
-        val pm = ctx.packageManager
-        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val apps = pm.queryIntentActivities(launcher, 0)
-        fun label(i: ResolveInfo) = squash(i.loadLabel(pm).toString())
-        val match: ResolveInfo? =
-            wanted.firstNotNullOfOrNull { w -> apps.firstOrNull { label(it) == w } }
-                ?: wanted.firstNotNullOfOrNull { w -> apps.filter { w.length >= 3 && label(it).contains(w) }.minByOrNull { label(it).length } }
-                ?: wanted.firstNotNullOfOrNull { w -> apps.firstOrNull { w.length >= 4 && squash(it.activityInfo.packageName).contains(w) } }
-                ?: wanted.filter { it.length >= 5 }.firstNotNullOfOrNull { w -> apps.filter { editDistance(label(it), w) <= (if (w.length >= 8) 2 else 1) }.minByOrNull { editDistance(label(it), w) } }
+        val apps = launcherApps(pm)
+        val match: CachedApp? =
+            wanted.firstNotNullOfOrNull { w -> apps.firstOrNull { it.squashedLabel == w } }
+                ?: wanted.firstNotNullOfOrNull { w -> apps.filter { w.length >= 3 && it.squashedLabel.contains(w) }.minByOrNull { it.squashedLabel.length } }
+                ?: wanted.firstNotNullOfOrNull { w -> apps.firstOrNull { w.length >= 4 && it.squashedPkg.contains(w) } }
+                ?: wanted.filter { it.length >= 5 }.firstNotNullOfOrNull { w -> apps.filter { editDistance(it.squashedLabel, w) <= (if (w.length >= 8) 2 else 1) }.minByOrNull { editDistance(it.squashedLabel, w) } }
         if (match == null) return "No installed app matches \"$name\"."
-        val intent = pm.getLaunchIntentForPackage(match.activityInfo.packageName)
+        val intent = pm.getLaunchIntentForPackage(match.packageName)
             ?: return "That app can't be launched."
         launch(intent)
-        return "Opened ${match.loadLabel(pm)}."
+        return "Opened ${match.label}."
     }
 
     // ---------- Device controls ----------
@@ -510,7 +536,8 @@ class Hands(private val app: Context) {
 
     fun findContact(name: String): Pair<String, String>? {
         if (name.isBlank() || !hasContactsPermission()) return null
-        val n = name.trim().lowercase()
+        val trimmed = name.trim()
+        val n = trimmed.lowercase()
         val terms = LinkedHashSet<String>()
         terms.add(n)
         val parts = n.split(Regex("\\s+"))
@@ -526,7 +553,10 @@ class Hands(private val app: Context) {
                 "starred",
                 "times_contacted"
             )
-            val cur = ctx.contentResolver.query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI, cols, null, null, null)
+            val placeholders = terms.joinToString(",") { "?" }
+            val selection = "LOWER(${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME}) IN ($placeholders) OR ${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ?"
+            val args = (terms.map { it.lowercase() } + "%$trimmed%").toTypedArray()
+            val cur = ctx.contentResolver.query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI, cols, selection, args, null)
             cur?.use {
                 while (it.moveToNext()) {
                     val dn = (it.getString(0) ?: "").lowercase()
@@ -544,6 +574,7 @@ class Hands(private val app: Context) {
                         }
                         if (sc > s) s = sc
                     }
+                    if (s == 0 && dn.contains(n)) s = 35
                     if (s == 0) continue
                     if (it.getInt(3) == 1) s += 10
                     s += minOf(it.getInt(4), 50) / 5
@@ -551,7 +582,7 @@ class Hands(private val app: Context) {
                     if (s > bestScore) { bestScore = s; bestName = it.getString(0); bestNum = num }
                 }
             }
-        } catch (e: Exception) { }
+        } catch (_: Exception) { }
         if (bestName != null && bestNum != null) return Pair(bestName!!, bestNum!!)
         try {
             val want = phon(name)
@@ -580,17 +611,7 @@ class Hands(private val app: Context) {
                 }
                 if (pn != null && pnum != null) return Pair(pn!!, pnum!!)
             }
-        } catch (e: Exception) { }
-        val cur = ctx.contentResolver.query(
-            ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-            arrayOf(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER),
-            ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " LIKE ?",
-            arrayOf("%" + name.trim() + "%"),
-            null
-        ) ?: return null
-        cur.use {
-            if (it.moveToFirst()) return it.getString(0) to it.getString(1)
-        }
+        } catch (_: Exception) { }
         return null
     }
 

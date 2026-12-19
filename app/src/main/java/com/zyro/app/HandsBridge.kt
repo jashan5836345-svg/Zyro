@@ -15,8 +15,12 @@ class HandsBridge(
     fun executePlan(context: Context, plan: PlaybookRunner.ExecutionPlan): Boolean {
         return when (plan) {
             is PlaybookRunner.ExecutionPlan.DirectIntent -> {
-                context.startActivity(plan.intent)
-                true
+                try {
+                    context.startActivity(plan.intent)
+                    true
+                } catch (_: Exception) {
+                    false
+                }
             }
 
             is PlaybookRunner.ExecutionPlan.UiSteps -> {
@@ -38,13 +42,16 @@ class HandsBridge(
     }
 
     fun runUiSteps(plan: PlaybookRunner.ExecutionPlan.UiSteps): Boolean {
-        for ((index, step) in plan.steps.withIndex()) {
-            val isLastStep = index == plan.steps.lastIndex
-            if (isLastStep && plan.safetyWarning.isNotBlank()) {
+        val lastIdx = plan.steps.lastIndex
+        val hasWarning = plan.safetyWarning.isNotBlank()
+        for (index in 0..lastIdx) {
+            if (Agent.wasCancelled) return false
+            if (index == lastIdx && hasWarning) {
                 pauseForUser("${plan.appName}: ${plan.safetyWarning}")
                 return true
             }
 
+            val step = plan.steps[index]
             val ok = executeStep(step, plan.uiLandmarks, plan.packageName)
             if (!ok) {
                 onFallbackToBrain(plan, step)
