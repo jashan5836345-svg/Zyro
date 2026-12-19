@@ -7,7 +7,7 @@ import java.util.Locale
 
 /**
  * Fast command shortcut layer for Zyro.
- * Executes direct app launches, YouTube/Google searches, and quick screen clicks
+ * Executes direct app launches, YouTube/Google searches, and quick screen actions
  * without waiting on multi-step planner loops when intent is clear.
  */
 object TurboRoute {
@@ -28,6 +28,10 @@ object TurboRoute {
         "kar", "karo", "do", "de", "the", "a", "an", "for", "on", "in"
     )
 
+    private val YT_TOKENS = setOf("youtube", "yt", "यूट्यूब", "यूटूब")
+    private val GOOGLE_TOKENS = setOf("google", "गूगल")
+    private val MEDIA_FILLERS = setOf("video", "वीडियो", "song", "गाना", "shorts", "शॉर्ट्स")
+
     fun tryFastCommand(hands: Hands, raw: String): String? {
         val clean = Local.strip(raw.lowercase(Locale.ROOT))
             .replace(Regex("[।,?!.;\"']+"), " ")
@@ -35,42 +39,39 @@ object TurboRoute {
             .trim()
         if (clean.isBlank()) return null
 
-        val tokens = clean.split(" ")
-        if (tokens.size > 10) return null
+        val tokens = clean.split(' ')
+        if (tokens.size > 12) return null
 
-        // 1. Fast YouTube search/play shortcut
-        val hasYt = tokens.any { it in setOf("youtube", "yt", "यूट्यूब", "यूटूब") }
-        val hasSearch = tokens.any { it in SEARCH_VERBS }
+        var hasYt = false
+        var hasGoogle = false
+        var hasOpen = false
+        var hasSearch = false
+        for (tok in tokens) {
+            if (tok in YT_TOKENS) hasYt = true
+            if (tok in GOOGLE_TOKENS) hasGoogle = true
+            if (tok in OPEN_VERBS) hasOpen = true
+            if (tok in SEARCH_VERBS) hasSearch = true
+        }
+
         if (hasYt && hasSearch) {
             val query = tokens.filter {
-                it !in setOf("youtube", "yt", "यूट्यूब", "यूटूब") &&
-                    it !in SEARCH_VERBS &&
-                    it !in FILLERS &&
-                    it !in setOf("video", "वीडियो", "song", "गाना", "shorts", "शॉर्ट्स")
+                it !in YT_TOKENS && it !in SEARCH_VERBS && it !in FILLERS && it !in MEDIA_FILLERS
             }.joinToString(" ").trim()
-            if (query.isNotEmpty()) {
-                return openYouTubeSearch(hands, query)
-            }
+            if (query.isNotEmpty()) return openYouTubeSearch(hands, query)
         }
 
-        // 2. Fast Google search shortcut
-        val hasGoogle = tokens.any { it in setOf("google", "गूगल") }
         if (hasGoogle && hasSearch) {
             val query = tokens.filter {
-                it !in setOf("google", "गूगल") && it !in SEARCH_VERBS && it !in FILLERS
+                it !in GOOGLE_TOKENS && it !in SEARCH_VERBS && it !in FILLERS
             }.joinToString(" ").trim()
-            if (query.isNotEmpty()) {
-                return openGoogleSearch(hands, query)
-            }
+            if (query.isNotEmpty()) return openGoogleSearch(hands, query)
         }
 
-        // 3. Fast direct app open
-        val hasOpen = tokens.any { it in OPEN_VERBS }
-        if (hasOpen && tokens.size <= 5) {
+        if (hasOpen && tokens.size <= 6) {
             val appName = tokens.filter { it !in OPEN_VERBS && it !in FILLERS }.joinToString(" ").trim()
-            val entry = AppAtlas.findEntry(appName)
-            if (entry != null) {
-                return launchPackage(hands, entry.pkg, entry.name)
+            if (appName.isNotEmpty()) {
+                val entry = AppAtlas.findEntry(appName)
+                if (entry != null) return launchPackage(hands, entry.pkg, entry.name)
             }
         }
 
@@ -79,8 +80,7 @@ object TurboRoute {
 
     private fun launchPackage(hands: Hands, pkg: String, displayName: String): String {
         return try {
-            val pm = hands.appContext.packageManager
-            val intent = pm.getLaunchIntentForPackage(pkg)
+            val intent = hands.appContext.packageManager.getLaunchIntentForPackage(pkg)
             if (intent != null) {
                 hands.openActivity(intent)
                 "$displayName खोल दिया।"
