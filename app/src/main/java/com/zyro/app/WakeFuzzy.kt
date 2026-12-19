@@ -5,10 +5,9 @@ import java.io.File
 import java.util.Locale
 
 /**
- * Catches the wake name even when the microphone spells it wrongly (Sayro, Zairo, Cairo, Jyro, Siro, ज़ायरो ...).
- * A heard word counts as the name when its sound has the shape  [z/j/s/c/x] + vowels + r + [o/u]  (Devanagari is turned
- * into Roman letters first). Ordinary words such as sir, sorry, sure, zara, sara, hero do not fit that shape.
- * Words the user adds by voice ("wake word jodo sid") are remembered in a small file and match exactly.
+ * Catches the wake name even when the microphone spells it wrongly (Sayro, Zairo, Cairo, Jyro, Siro, ज़ायरो ...),
+ * AND catches explicit wake-up phrases ("wake up", "wakeup", "wake me up", "वेक अप", "जागो", "उठो").
+ * Words the user adds by voice ("wake word jodo sid") are cached in memory and persisted to disk.
  */
 object WakeFuzzy {
 
@@ -19,6 +18,15 @@ object WakeFuzzy {
     )
     private val SHAPE = Regex("^[zjscx][aeiy]{0,3}r[ou]$")
     private val WORD = Regex("[\\p{L}\\p{M}\\p{N}]+")
+
+    private val WAKE_UP_PHRASES = listOf(
+        "wake up", "wakeup", "wake me up", "waking up",
+        "वेक अप", "वेकअप", "जागो", "जाग जाओ", "उठो", "उठ जाओ"
+    )
+
+    private val lock = Any()
+    @Volatile private var cachedFile: File? = null
+    @Volatile private var cachedList: List<String>? = null
 
     private fun roman(token: String): String {
         val sb = StringBuilder()
@@ -33,25 +41,65 @@ object WakeFuzzy {
 
     fun looksLikeName(token: String): Boolean = token.length in 3..9 && SHAPE.matches(roman(token))
 
-    private fun file(c: Context) = File(c.applicationContext.filesDir, "wake_aliases.txt")
-
-    fun learned(c: Context): List<String> = try {
-        val f = file(c)
-        if (f.exists()) f.readLines().map { it.trim().lowercase(Locale.ROOT) }.filter { it.length >= 3 } else emptyList()
-    } catch (e: Exception) { emptyList() }
-
-    private fun saveLearned(c: Context, list: List<String>) {
-        try { file(c).writeText(list.joinToString("\n")) } catch (e: Exception) { /* optional */ }
+    private fun file(c: Context): File {
+        cachedFile?.let { return it }
+        return File(c.applicationContext.filesDir, "wake_aliases.txt").also { cachedFile = it }
     }
 
-    /** Finds the spoken name in [text]; returns (start, end) of that word in [text], or null. */
+    fun learned(c: Context): List<String> {
+        cachedList?.let { return it }
+        synchronized(lock) {
+            cachedList?.let { return it }
+            val loaded = try {
+                val f = file(c)
+                if (f.exists()) {
+                    f.readLines()
+                        .map { it.trim().lowercase(Locale.ROOT) }
+                        .filter { it.length >= 2 }
+                        .distinct()
+                } else {
+                    emptyList()
+                }
+            } catch (_: Exception) {
+                emptyList()
+            }
+            cachedList = loaded
+            return loaded
+        }
+    }
+
+    private fun saveLearned(c: Context, list: List<String>) {
+        val clean = list.map { it.trim().lowercase(Locale.ROOT) }.filter { it.length >= 2 }.distinct().takeLast(30)
+        synchronized(lock) {
+            cachedList = clean
+            try {
+                file(c).writeText(clean.joinToString("\n"))
+            } catch (_: Exception) {
+                // optional
+            }
+        }
+    }
+
+    /** Finds a wake-up phrase in [text]; returns (start, end) or null. */
+    fun findWakePhrase(text: String): Pair<Int, Int>? {
+        val low = text.lowercase(Locale.ROOT)
+        for (phrase in WAKE_UP_PHRASES) {
+            val idx = low.indexOf(phrase)
+            if (idx >= 0) return idx to (idx + phrase.length)
+        }
+        return null
+    }
+
+    /** Finds the spoken name or wake-up phrase in [text]; returns (start, end), or null. */
     fun find(c: Context, text: String): Pair<Int, Int>? {
         val extra = learned(c)
         for (m in WORD.findAll(text)) {
             val w = m.value
-            if (looksLikeName(w) || w.lowercase(Locale.ROOT) in extra) return m.range.first to (m.range.last + 1)
+            if (looksLikeName(w) || w.lowercase(Locale.ROOT) in extra) {
+                return m.range.first to (m.range.last + 1)
+            }
         }
-        return null
+        return findWakePhrase(text)
     }
 
     private val NOISE = setOf(
@@ -64,10 +112,10 @@ object WakeFuzzy {
     fun handle(ctx: Context, t: String): String? {
         fun has(vararg w: String) = w.any { t.contains(Local.strip(it)) }
         if (!has("wake word", "वेक वर्ड", "वेकवर्ड", "naam maano", "नाम मानो", "naam samjho", "नाम समझो")) return null
-        if (has("band", "बंद", " off", "chalu", "चालू")) return null // switching the wake word on or off is handled elsewhere
+        if (has("band", "बंद", " off", "chalu", "चालू")) return null
         val adding = has("jodo", "जोड़ो", "jod do", "add", "maano", "मानो", "samjho", "समझो")
         val removing = has("hatao", "हटाओ", "remove", "delete")
-        val cand = t.split(" ").filter { it.isNotBlank() && it !in NOISE && it.length >= 3 }.lastOrNull()
+        val cand = t.split(" ").filter { it.isNotBlank() && it !in NOISE && it.length >= 2 }.lastOrNull()
         val now = learned(ctx)
         if (removing) {
             if (cand == null || cand !in now) return "वो शब्द मेरी जोड़ी हुई सूची में नहीं है।"
@@ -77,10 +125,10 @@ object WakeFuzzy {
         if (adding) {
             if (cand == null) return "कौन सा शब्द जोड़ूँ? जैसे बोलो: वेक वर्ड जोड़ो सिड।"
             if (cand in now) return "'$cand' पहले से जुड़ा है।"
-            saveLearned(ctx, (now + cand).takeLast(30))
+            saveLearned(ctx, now + cand)
             return "ठीक है, अब '$cand' सुनकर भी मैं जाग जाऊँगा।"
         }
         val extra = if (now.isEmpty()) "" else " तुम्हारे जोड़े हुए शब्द: ${now.joinToString(", ")}।"
-        return "ज़ायरो, सायरो, जैरो, ज़ीरो जैसी हर मिलती-जुलती आवाज़ से मैं जाग जाता हूँ।$extra"
+        return "ज़ायरो, सायरो, जैरो, ज़ीरो और wake up जैसी आवाज़ से मैं जाग जाता हूँ।$extra"
     }
 }
