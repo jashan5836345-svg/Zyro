@@ -1,5 +1,6 @@
 package com.zyro.app
 
+import android.os.SystemClock
 import java.util.Locale
 
 /**
@@ -13,6 +14,10 @@ import java.util.Locale
  * message to a person (Extras does that by contact name), calling, deleting, blocking, clearing, posting a status.
  */
 object WhatsAppDriver {
+
+    private const val PKG = "com.whatsapp"
+    private val PUNCT_REGEX = Regex("[।,?!.]+")
+    private val SPACE_REGEX = Regex("\\s+")
 
     private val VERBS = setOf(
         "search", "find", "dhundo", "dhundh", "khojo", "khoj", "dikhao", "dikha", "kar", "karo", "do", "de",
@@ -31,13 +36,13 @@ object WhatsAppDriver {
     }
 
     private fun screen(h: Hands): String = try { h.readScreen() } catch (_: Exception) { "" }
-    private fun inWhatsApp(s: String) = s.startsWith("App: com.whatsapp")
+    private fun inWhatsApp(s: String) = s.startsWith("App: $PKG")
     private fun clicked(r: String) = r.startsWith("Clicked") || r.startsWith("Tapped")
     private fun seen(s: String, vararg w: String) = w.any { s.contains(it, ignoreCase = true) }
 
     private fun tapAny(h: Hands, vararg labels: String): Boolean {
         for (l in labels) {
-            val t0 = android.os.SystemClock.uptimeMillis()
+            val t0 = SystemClock.uptimeMillis()
             if (clicked(h.click(l))) {
                 Settle.after(t0)
                 return true
@@ -47,9 +52,10 @@ object WhatsAppDriver {
     }
 
     fun tryHandle(h: Hands, raw: String): String? {
-        val t = Local.strip(raw.lowercase(Locale.ROOT)).replace(Regex("[।,?!.]+"), " ").trim()
+        val t = Local.strip(raw.lowercase(Locale.ROOT)).replace(PUNCT_REGEX, " ").trim()
         if (t.isEmpty() || t.length > 90) return null
-        val tok = t.split(Regex("\\s+")).filter { it.isNotBlank() }
+        val tok = t.split(SPACE_REGEX).filter { it.isNotBlank() }
+        if (tok.size > 9) return null
         fun w(vararg k: String) = tok.any { x -> k.any { it == x } }
 
         val named = tok.any { it in NAMES } || t.contains("whats app")
@@ -75,13 +81,12 @@ object WhatsAppDriver {
         val any = newChat || statusPrivacy || myStatus || updatesT || chatsT || commT || callsT ||
             settingsW || starredW || attachW || searchW
         if (!any) return null
-        if (tok.size > 9) return null
 
         var s = screen(h)
         if (!inWhatsApp(s)) {
             if (!named) return null
             h.openApp("WhatsApp")
-            Settle.foreground(h, "com.whatsapp")
+            Settle.foreground(h, PKG)
             s = screen(h)
             if (!inWhatsApp(s)) return null
         }
@@ -91,7 +96,7 @@ object WhatsAppDriver {
             val q = tok.filter { it !in VERBS && it !in FILLERS && it !in NAMES }.joinToString(" ")
             if (!tapAny(h, "Ask Meta AI or Search", "Search")) return null
             if (q.isBlank()) return "सर्च खोल दिया।"
-            pause(150)
+            pause(120)
             return if (h.typeText(q).startsWith("Typed")) "WhatsApp में $q सर्च कर दिया।" else null
         }
 
@@ -106,7 +111,6 @@ object WhatsAppDriver {
                 w("poll", "पोल") -> "Poll"
                 else -> "Gallery"
             }
-            if (!tapAny(h, "Attach")) return null
             return if (tapAny(h, target)) "$target खोल दिया।" else "अटैच मेन्यू खुल गया।"
         }
 

@@ -27,39 +27,70 @@ object InstagramFast {
     private class T(val keys: List<String>, val path: List<String>, val reply: String)
 
     private val LINE = Regex("^- (?:\"(.*)\"|\\(no label\\))(?: \\[([a-z,]+)\\])? @(\\d+),(\\d+)\$")
+    private val QUOTE_REGEX = Regex("[\"'\u201C\u201D\u2018\u2019]([^\"'\u201C\u201D\u2018\u2019]{1,60})[\"'\u201C\u201D\u2018\u2019]")
+    private val USER_REGEX = Regex("@([a-z0-9._]{2,30})")
+    private val TAG_REGEX = Regex("(?:#|hashtag\\s+)([a-z0-9_]{2,40})")
+    private val COMMENT_VERBS = listOf(
+        "karna", "karo", "kar do", "kardo", "kar dena", "kar de", "dena", "likho", "likhna", "write",
+        "करना", "करो", "कर दो", "कर देना", "देना", "लिखो", "लिखना", "do", "de", "दो"
+    )
+    private val COMMENT_CUT_MARKERS = listOf(
+        " aur ", " और ", " and ", " like", " लाइक", " phir ", " फिर ", " then ", " karke ", " kar "
+    )
+    private val TAB_KEYS = listOf("home", "reels", "profile", "search")
+    private val MENU_KEYS = listOf("menu", "options", "settings")
+    private val REEL_ACTION_KEYS = listOf("like", "comment", "share", "send")
+    private val CHAIN_BLOCKERS = listOf(
+        " aur ", " और ", " phir ", " फिर ", " then ", " and ", "whatsapp", "व्हाट्सएप", "bhej", "भेज",
+        "delete", "डिलीट", "log out", "logout", "password", "पासवर्ड", " post ", " पोस्ट ", "message", "मैसेज"
+    )
 
     // The screen is read at most once every 90 ms (reading it is the slow part); every tap, back or scroll refreshes it.
-    private var cacheAt = 0L
-    private var cacheText = ""
+    private val cacheLock = Any()
+    @Volatile private var cacheAt = 0L
+    @Volatile private var cacheText = ""
+
+    private fun invalidateCache() {
+        cacheAt = 0L
+    }
 
     private fun read(hands: Hands): String {
         val now = System.currentTimeMillis()
-        if (now - cacheAt < 90L) return cacheText
-        cacheText = hands.readScreen()
-        cacheAt = System.currentTimeMillis()
-        return cacheText
+        val snap = cacheText
+        if (now - cacheAt < 90L && snap.isNotEmpty()) return snap
+        synchronized(cacheLock) {
+            val recheckNow = System.currentTimeMillis()
+            if (recheckNow - cacheAt < 90L && cacheText.isNotEmpty()) return cacheText
+            val fresh = hands.readScreen()
+            cacheText = fresh
+            cacheAt = System.currentTimeMillis()
+            return fresh
+        }
     }
 
-    private fun tap(hands: Hands, x: Int, y: Int) {
-        cacheAt = 0L
-        hands.tap(x, y)
+    private fun tap(hands: Hands, x: Int, y: Int): Boolean {
+        invalidateCache()
+        val r = hands.tap(x, y)
+        return r.isNotBlank() && !r.startsWith("Invalid") && !r.startsWith("The gesture")
     }
 
-    private fun press(hands: Hands, button: String) {
-        cacheAt = 0L
-        hands.press(button)
+    private fun press(hands: Hands, button: String): Boolean {
+        invalidateCache()
+        val r = hands.press(button)
+        return r.startsWith("Pressed")
     }
 
-    private fun scroll(hands: Hands, down: Boolean) {
-        cacheAt = 0L
-        hands.scroll(down)
+    private fun scroll(hands: Hands, down: Boolean): Boolean {
+        invalidateCache()
+        val r = hands.scroll(down)
+        return r == "Scrolled."
     }
 
     private fun pause(ms: Long) {
         try {
             Thread.sleep(ms)
-        } catch (e: InterruptedException) {
-            // ignore
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
         }
     }
 
@@ -86,16 +117,16 @@ object InstagramFast {
     private fun low(e: E) = e.label.lowercase().trim()
 
     private fun openInstagram(hands: Hands): Boolean {
-        cacheAt = 0L
+        invalidateCache()
         var r = hands.openApp("instagram")
         if (!r.startsWith("Opened")) r = hands.openApp("insta")
-        cacheAt = 0L
+        invalidateCache()
         return r.startsWith("Opened")
     }
 
     /** True when the bottom bar (Home, Reels, ... Profile) is visible: we are on a top-level screen. */
     private fun hasTabs(els: List<E>, h: Int) = els.any { e ->
-        e.y > h * 0.84 && e.y < h * 0.97 && listOf("home", "reels", "profile", "search").any { low(e).startsWith(it) }
+        e.y > h * 0.84 && e.y < h * 0.97 && TAB_KEYS.any { low(e).startsWith(it) }
     }
 
     /**
@@ -115,13 +146,15 @@ object InstagramFast {
     private fun goProfile(hands: Hands, w: Int, h: Int) {
         val el = waitFor(hands, 2500) { els -> els.firstOrNull { it.y > h * 0.84 && it.y < h * 0.97 && low(it).startsWith("profile") } }
         if (el != null) tap(hands, el.x, el.y) else tap(hands, (w * 9) / 10, (h * 0.917).toInt())
-        waitFor(hands, 2500) { els -> els.firstOrNull { low(it).startsWith("edit profile") || low(it).startsWith("share profile") || low(it).startsWith("your dashboard") } }
+        waitFor(hands, 2500) { els ->
+            els.firstOrNull { low(it).startsWith("edit profile") || low(it).startsWith("share profile") || low(it).startsWith("your dashboard") }
+        }
     }
 
     /** The menu (three lines) at the top right of your own profile. */
     private fun openMenu(hands: Hands, w: Int, h: Int): Boolean {
         val els = screen(hands)
-        val byName = els.firstOrNull { it.x > w * 0.75 && it.y < h * 0.2 && listOf("menu", "options", "settings").any { k -> low(it).startsWith(k) } }
+        val byName = els.firstOrNull { it.x > w * 0.75 && it.y < h * 0.2 && MENU_KEYS.any { k -> low(it).startsWith(k) } }
         val corner = els.filter { it.x > w * 0.82 && it.y < h * 0.16 }.maxByOrNull { it.x }
         val pick = byName ?: corner
         if (pick != null) tap(hands, pick.x, pick.y) else tap(hands, (w * 0.93).toInt(), (h * 0.075).toInt())
@@ -153,7 +186,7 @@ object InstagramFast {
                 return true
             }
             scroll(hands, true)
-            pause(250)
+            pause(220)
         }
         return false
     }
@@ -164,24 +197,23 @@ object InstagramFast {
 
     private fun note(ctx: Context, m: String) {
         try {
-            Assistant.get(ctx).note("⚙ insta+: " + m)
-        } catch (e: Exception) {
+            Assistant.get(ctx).note("⚙ insta+: $m")
+        } catch (_: Exception) {
             // the note is only for the log
         }
     }
 
     /** The words to write in "comment karna OP aur like kar dena": quoted text, or what follows the word comment. */
     private fun commentText(jl: String, key: String): String {
-        val q = Regex("[\"'\u201C\u201D\u2018\u2019]([^\"'\u201C\u201D\u2018\u2019]{1,60})[\"'\u201C\u201D\u2018\u2019]").find(jl)?.groupValues?.get(1)
+        val q = QUOTE_REGEX.find(jl)?.groupValues?.get(1)
         var t = (q ?: jl.substring(jl.indexOf(key) + key.length)).trim()
         if (q == null) {
-            val verbs = listOf("karna", "karo", "kar do", "kardo", "kar dena", "kar de", "dena", "likho", "likhna", "write", "करना", "करो", "कर दो", "कर देना", "देना", "लिखो", "लिखना", "do", "de", "दो")
             var again = true
             var n = 0
             while (again && n < 5) {
                 again = false
                 n++
-                for (v in verbs) {
+                for (v in COMMENT_VERBS) {
                     if (t == v) {
                         t = ""
                         again = true
@@ -192,12 +224,12 @@ object InstagramFast {
                 }
             }
             var cut = t.length
-            for (sp in listOf(" aur ", " और ", " and ", " like", " लाइक", " phir ", " फिर ", " then ", " karke ", " kar ")) {
+            for (sp in COMMENT_CUT_MARKERS) {
                 val i = t.indexOf(sp)
                 if (i in 0 until cut) cut = i
             }
             t = t.substring(0, cut).trim()
-            for (v in verbs) {
+            for (v in COMMENT_VERBS) {
                 if (t.endsWith(" $v")) t = t.removeSuffix(" $v").trim()
             }
         }
@@ -262,17 +294,22 @@ object InstagramFast {
         fun edge(vararg keys: String): E? {
             val el = rightEdge(hands, w, h, *keys)
             if (el == null) {
-                val seen = screen(hands).filter { it.x > w * 0.72 && it.y > h * 0.12 && it.y < h * 0.9 }.take(10).joinToString(" | ") { it.label.take(24) }
+                val seen = screen(hands)
+                    .filter { it.x > w * 0.72 && it.y > h * 0.12 && it.y < h * 0.9 }
+                    .take(10)
+                    .joinToString(" | ") { it.label.take(24) }
                 note(ctx, "button not found (" + keys.joinToString("/") + "); right edge sees: " + seen)
             }
             return el
         }
 
-        val actionWord = has(jl, "like", "लाइक", "save", "सेव", "download", "डाउनलोड", "comment", "कमेंट", "share", "शेयर", "repost", "रीपोस्ट",
-            "follow", "फॉलो", "message", "मैसेज", "bhej", "भेज", "delete", "डिलीट", " post ", " पोस्ट ", "password", "पासवर्ड", "log out", "logout", "next", "अगली", "agli", "add ", "ऐड")
+        val actionWord = has(
+            jl, "like", "लाइक", "save", "सेव", "download", "डाउनलोड", "comment", "कमेंट", "share", "शेयर", "repost", "रीपोस्ट",
+            "follow", "फॉलो", "message", "मैसेज", "bhej", "भेज", "delete", "डिलीट", " post ", " पोस्ट ", "password", "पासवर्ड",
+            "log out", "logout", "next", "अगली", "agli", "add ", "ऐड"
+        )
 
         // A) "Reels open karo / reels chalao / Reels pe click karo / instagram open karo aur reels chalao" and Home.
-        //    A comment sheet or the keyboard can hide the bottom bar: close it first (back), tap the tab, and check the result.
         val tabWord = when {
             has(jl, "reel", "रील", "रिल") -> "reels"
             has(jl, "home", "होम", "feed", "फीड") -> "home"
@@ -292,7 +329,7 @@ object InstagramFast {
                 if (tab != null) tap(hands, tab.x, tab.y) else tap(hands, ((idx * 2 + 1) * w) / 10, (h * 0.917).toInt())
                 if (tabWord == "reels") {
                     val ok = waitFor(hands, 4500) { els ->
-                        els.firstOrNull { e -> e.x > w * 0.72 && e.y > h * 0.12 && e.y < h * 0.9 && listOf("like", "comment", "share", "send").any { low(e).contains(it) } }
+                        els.firstOrNull { e -> e.x > w * 0.72 && e.y > h * 0.12 && e.y < h * 0.9 && REEL_ACTION_KEYS.any { low(e).contains(it) } }
                     }
                     if (ok == null) {
                         note(ctx, "reels screen not confirmed")
@@ -300,7 +337,7 @@ object InstagramFast {
                     }
                     return "रील्स खुल गई"
                 }
-                pause(300)
+                pause(220)
                 return "होम खुल गया"
             }
         }
@@ -311,7 +348,7 @@ object InstagramFast {
             val liked = edge("liked", "unlike")
             if (liked != null && !low(liked).startsWith("like ") && low(liked) != "like") {
                 tap(hands, liked.x, liked.y)
-                pause(250)
+                pause(200)
                 return "लाइक हटा दिया"
             }
             val plain = screen(hands).firstOrNull { it.x > w * 0.72 && it.y > h * 0.12 && it.y < h * 0.9 && low(it).startsWith("like") }
@@ -326,7 +363,7 @@ object InstagramFast {
             !has(jl, "reel", "रील", "story", "स्टोरी", "youtube", "यूट्यूब", "whatsapp", "व्हाट्सएप")
         ) {
             val text = if (ckey != null) commentText(jl, ckey) else ""
-            if (ckey != null && text.isEmpty()) return null // a comment without the words to write: the agent asks the user
+            if (ckey != null && text.isEmpty()) return null
             val here = read(hands).startsWith("App: com.instagram")
             if (here || named) {
                 if (!here && !openInstagram(hands)) return null
@@ -336,7 +373,6 @@ object InstagramFast {
                 }
                 val home = waitFor(hands, 2500) { els -> els.firstOrNull { it.y > h * 0.84 && it.y < h * 0.97 && low(it).startsWith("home") } }
                 if (home != null) tap(hands, home.x, home.y) else tap(hands, w / 10, (h * 0.917).toInt())
-                // the first post = the highest Like / Liked button in the feed
                 var found: E? = null
                 for (i in 0 until 5) {
                     found = waitFor(hands, 1500) { els ->
@@ -344,7 +380,7 @@ object InstagramFast {
                     }
                     if (found != null) break
                     scroll(hands, true)
-                    pause(250)
+                    pause(220)
                 }
                 val lk = found
                 if (lk == null) {
@@ -357,7 +393,7 @@ object InstagramFast {
                         said.add("पहली पोस्ट पहले से लाइक है")
                     } else {
                         tap(hands, lk.x, lk.y)
-                        pause(250)
+                        pause(220)
                         said.add("पहली पोस्ट लाइक कर दी")
                     }
                 }
@@ -379,14 +415,14 @@ object InstagramFast {
                         return if (said.isEmpty()) null else said.joinToString(", ") + "। कमेंट बॉक्स नहीं मिला"
                     }
                     tap(hands, field.x, field.y)
-                    pause(400)
-                    cacheAt = 0L
+                    pause(320)
+                    invalidateCache()
                     val typed = hands.typeText(text)
                     if (typed != "Typed.") {
                         note(ctx, "typing failed: $typed")
                         return null
                     }
-                    pause(300)
+                    pause(240)
                     val send = waitFor(hands, 1500) { els ->
                         els.firstOrNull { it.x > w * 0.7 && (low(it) == "post" || low(it) == "send" || low(it).startsWith("post comment")) }
                     }
@@ -397,20 +433,19 @@ object InstagramFast {
                         said.add("कमेंट लिख दिया, भेजने के लिए Send दबा दो")
                         return said.joinToString(", ")
                     }
-                    pause(500)
-                    said.add("\"" + text + "\" कमेंट कर दिया")
+                    pause(400)
+                    said.add("\"$text\" कमेंट कर दिया")
                 }
                 return said.joinToString(", ")
             }
         }
 
-        val chain = listOf(" aur ", " और ", " phir ", " फिर ", " then ", " and ", "whatsapp", "व्हाट्सएप", "bhej", "भेज", "delete", "डिलीट", "log out", "logout", "password", "पासवर्ड", " post ", " पोस्ट ", "message", "मैसेज")
-        if (chain.any { padded.contains(it) }) return null
+        if (CHAIN_BLOCKERS.any { padded.contains(it) }) return null
 
         // 1) a profile or a hashtag page straight through a link (typed commands: @name, #tag, "hashtag xyz")
         if (named || jl.contains("@") || jl.contains("#")) {
-            val user = Regex("@([a-z0-9._]{2,30})").find(jl)?.groupValues?.get(1)
-            val tag = Regex("(?:#|hashtag\\s+)([a-z0-9_]{2,40})").find(jl)?.groupValues?.get(1)
+            val user = USER_REGEX.find(jl)?.groupValues?.get(1)
+            val tag = TAG_REGEX.find(jl)?.groupValues?.get(1)
             val link = when {
                 user != null -> "instagram://user?username=$user"
                 tag != null -> "https://www.instagram.com/explore/tags/$tag/"
@@ -421,7 +456,7 @@ object InstagramFast {
                     val i = Intent(Intent.ACTION_VIEW, Uri.parse(link)).setPackage("com.instagram.android")
                     hands.openActivity(i)
                     if (user != null) "$user का प्रोफाइल खोल रहा हूँ" else "$tag हैशटैग खोल रहा हूँ"
-                } catch (e: Exception) {
+                } catch (_: Exception) {
                     null
                 }
             }
@@ -439,7 +474,7 @@ object InstagramFast {
                 if (wantRepost) {
                     val el = edge("repost") ?: return null
                     tap(hands, el.x, el.y)
-                    pause(250)
+                    pause(220)
                     return "रीपोस्ट हो गया। चाहो तो Undo दबा सकते हो"
                 }
                 if (wantCopy) {
@@ -451,10 +486,11 @@ object InstagramFast {
                         }
                         if (el != null) {
                             tap(hands, el.x, el.y)
-                            pause(250)
+                            pause(220)
                             return "लिंक कॉपी हो गया"
                         }
-                        cacheAt = 0L; hands.swipe((w * 0.85).toInt(), (h * 0.92).toInt(), (w * 0.15).toInt(), (h * 0.92).toInt(), 250)
+                        invalidateCache()
+                        hands.swipe((w * 0.85).toInt(), (h * 0.92).toInt(), (w * 0.15).toInt(), (h * 0.92).toInt(), 240)
                     }
                     press(hands, "back")
                     return null
@@ -469,7 +505,7 @@ object InstagramFast {
                         return null
                     }
                     tap(hands, el.x, el.y)
-                    pause(250)
+                    pause(220)
                     return if (wantNotInt) "ठीक है, ऐसी रील कम दिखेगी" else "ठीक है, ऐसी रील और दिखेंगी"
                 }
                 val pb = waitFor(hands, 3500) { els -> els.firstOrNull { low(it).startsWith("playback") } }
@@ -484,7 +520,7 @@ object InstagramFast {
                     return null
                 }
                 tap(hands, au.x, au.y)
-                pause(250)
+                pause(220)
                 return "ऑटो स्क्रॉल बदल दिया, स्क्रीन देखकर पक्का कर लेना"
             }
         }
@@ -494,7 +530,6 @@ object InstagramFast {
         val target = TARGETS.firstOrNull { t -> t.keys.any { jl.contains(it) } } ?: return null
         val here = read(hands).startsWith("App: com.instagram")
         if (!here && !openInstagram(hands)) return null
-        // already inside Settings and activity? then go straight to the page
         val inSettings = screen(hands).any { low(it).startsWith("settings and activity") }
         if (!inSettings) {
             if (!ensureTabs(hands, h, !here)) return null

@@ -1,5 +1,6 @@
 package com.zyro.app
 
+import android.os.SystemClock
 import java.util.Locale
 
 /**
@@ -16,6 +17,16 @@ object InstagramDriver {
 
     private const val PKG = "com.instagram.android"
 
+    private val PUNCT_REGEX = Regex("[।,?!.]+")
+    private val SPACE_REGEX = Regex("\\s+")
+    private val LIKE_BTN_REGEX = Regex("\"Like(?: \\||\")")
+    private val FOLLOW_BTN_REGEX = Regex("\"Follow(?: \\||\")")
+    private val CMT = Regex("(?i)(?:comments?|कमेंट्स?|कॉमेंट)\\s+(?:(?:kar do|kardo|karo|kar|do|likho|likh|करो|कर दो|कर|दो|लिखो|लिख)(?=\\s|$)\\s*)?(.*)$")
+
+    private val INSTAGRAM_NAMES = setOf(
+        "instagram", "insta", "इंस्टाग्राम", "इंस्टा", "इन्स्टाग्राम", "इन्स्टा"
+    )
+
     private val VERBS = setOf(
         "search", "find", "dhundo", "dhundh", "khojo", "khoj", "dikhao", "dikha", "kar", "karo", "do", "de",
         "सर्च", "ढूंढो", "ढूँढो", "खोजो", "खोज", "दिखाओ", "कर", "करो", "दो", "दे"
@@ -23,6 +34,10 @@ object InstagramDriver {
     private val FILLERS = setOf(
         "par", "pe", "me", "mein", "main", "ko", "ka", "ki", "ke", "for", "on", "in", "the", "app", "zyro",
         "please", "bhai", "profile", "account", "id", "पर", "पे", "में", "को", "का", "की", "के", "ऐप", "भाई", "प्रोफाइल", "अकाउंट"
+    )
+    private val NOT_TEXT = setOf(
+        "kholo", "khol", "dikhao", "dikha", "dekho", "open", "show", "खोलो", "खोल", "दिखाओ", "देखो",
+        "karo", "kar", "do", "करो", "कर", "दो"
     )
 
     private fun pause(ms: Long) {
@@ -36,7 +51,7 @@ object InstagramDriver {
 
     private fun tapAny(h: Hands, vararg labels: String): Boolean {
         for (l in labels) {
-            val t0 = android.os.SystemClock.uptimeMillis()
+            val t0 = SystemClock.uptimeMillis()
             if (clicked(h.click(l))) {
                 Settle.after(t0)
                 return true
@@ -46,12 +61,12 @@ object InstagramDriver {
     }
 
     fun tryHandle(h: Hands, raw: String): String? {
-        val t = Local.strip(raw.lowercase(Locale.ROOT)).replace(Regex("[।,?!.]+"), " ").trim()
+        val t = Local.strip(raw.lowercase(Locale.ROOT)).replace(PUNCT_REGEX, " ").trim()
         if (t.isEmpty() || t.length > 90) return null
-        val tok = t.split(Regex("\\s+")).filter { it.isNotBlank() }
+        val tok = t.split(SPACE_REGEX).filter { it.isNotBlank() }
         fun w(vararg k: String) = tok.any { x -> k.any { it == x } }
 
-        val named = w("instagram", "insta", "इंस्टाग्राम", "इंस्टा", "इन्स्टाग्राम", "इन्स्टा")
+        val named = tok.any { it in INSTAGRAM_NAMES }
 
         // never here: these need the confirmations of the normal flow
         if (w("unfollow", "अनफॉलो", "logout", "लॉगआउट") || t.contains("log out")) return null
@@ -93,16 +108,16 @@ object InstagramDriver {
 
         // ----- search with a name: Search tab > search bar > type -----
         if (searchT) {
-            val q = tok.filter { it !in VERBS && it !in FILLERS && !named_(it) }.joinToString(" ")
+            val q = tok.filter { it !in VERBS && it !in FILLERS && it !in INSTAGRAM_NAMES }.joinToString(" ")
             if (!tapAny(h, "Search and explore", "Search")) return null
             if (q.isBlank()) return "Search खोल दिया।"
             if (!tapAny(h, "Search with Meta AI", "Search")) return null
-            pause(150)
+            pause(120)
             val r = h.typeText(q)
             if (!r.startsWith("Typed")) return null
-            pause(150)
+            pause(120)
             h.press("enter")
-            Settle.quick(900)
+            Settle.quick(800)
             return "Instagram पर $q सर्च कर दिया।"
         }
 
@@ -136,8 +151,10 @@ object InstagramDriver {
                         else -> "सेटिंग्स खोल दीं।"
                     }
                 }
+                val t0 = SystemClock.uptimeMillis()
                 h.scroll(true)
-                pause(300)
+                Settle.after(t0)
+                pause(220)
                 tries++
             }
             return null
@@ -145,14 +162,14 @@ object InstagramDriver {
 
         // ----- actions on the post / profile on screen -----
         if (likeW) {
-            if (Regex("\"Like(?: \\||\")").containsMatchIn(s)) {
+            if (LIKE_BTN_REGEX.containsMatchIn(s)) {
                 return if (tapAny(h, "Like")) "लाइक कर दिया।" else null
             }
             if (seen(s, "Unlike", "\"Liked")) return "ये पोस्ट पहले से लाइक है।"
             return null
         }
         if (followW) {
-            if (Regex("\"Follow(?: \\||\")").containsMatchIn(s)) {
+            if (FOLLOW_BTN_REGEX.containsMatchIn(s)) {
                 return if (tapAny(h, "Follow")) "फॉलो कर दिया।" else null
             }
             if (seen(s, "Following", "Requested")) return "आप पहले से फॉलो करते हैं।"
@@ -163,11 +180,11 @@ object InstagramDriver {
                 if (!tapAny(h, "Comment")) return null
             }
             tapAny(h, "Join the conversation", "Add a comment")
-            pause(120)
+            pause(100)
             if (!h.typeText(commentText).startsWith("Typed")) return null
-            pause(200)
+            pause(180)
             if (!tapAny(h, "Post")) return "कमेंट टाइप कर दिया, पर Post बटन नहीं मिला।"
-            pause(250)
+            pause(220)
             return "कमेंट कर दिया: $commentText"
         }
         if (commentW) {
@@ -183,19 +200,13 @@ object InstagramDriver {
         return null
     }
 
-    private val CMT = Regex("(?i)(?:comments?|कमेंट्स?|कॉमेंट)\\s+(?:(?:kar do|kardo|karo|kar|do|likho|likh|करो|कर दो|कर|दो|लिखो|लिख)(?=\\s|$)\\s*)?(.*)$")
-    private val NOT_TEXT = setOf("kholo", "khol", "dikhao", "dikha", "dekho", "open", "show", "खोलो", "खोल", "दिखाओ", "देखो", "karo", "kar", "do", "करो", "कर", "दो")
-
     /** "... comment karo hello" -> "hello"; null when no text was said. */
     private fun extractCommentText(raw: String): String? {
-        val m = CMT.findAll(raw.replace(Regex("[।]+"), " ")).lastOrNull() ?: return null
-        var x = m.groupValues[1].trim().trim('"', '\'', '“', '”', '.', ',', '!')
-        x = x.trim()
+        val m = CMT.findAll(raw.replace('।', ' ')).lastOrNull() ?: return null
+        val x = m.groupValues[1].trim().trim('"', '\'', '“', '”', '.', ',', '!')
         if (x.isBlank() || x.length > 150) return null
-        val first = x.lowercase(Locale.ROOT).split(Regex("\\s+")).first()
+        val first = x.lowercase(Locale.ROOT).split(SPACE_REGEX).first()
         if (first in NOT_TEXT) return null
         return x
     }
-
-    private fun named_(x: String) = x in setOf("instagram", "insta", "इंस्टाग्राम", "इंस्टा", "इन्स्टाग्राम", "इन्स्टा")
 }
