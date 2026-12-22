@@ -3,15 +3,20 @@ package com.zyro.app
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Rect
 import android.net.Uri
 import android.os.Bundle
 import android.os.PowerManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
+import java.net.HttpURLConnection
+import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
-import java.util.concurrent.Executors
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -24,9 +29,6 @@ import org.json.JSONObject
 object Agent {
 
     private var appCtx: Context? = null
-    private val agentPool = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "zyro-agent").apply { isDaemon = true }
-    }
 
     @Volatile var running = false
         private set
@@ -114,7 +116,12 @@ object Agent {
         if (!explicit && !smart && !multi && !heavy) return null
         if (running) {
             cancel()
-            return "पिछला काम रोक रहा हूँ, फिर से बोलो।"
+            var w = 0
+            while (running && w < 30) {
+                Thread.sleep(100)
+                w++
+            }
+            if (running) return "मैं पहले से एक काम कर रहा हूँ। उसे रोकना हो तो बोलो रुको।"
         }
         var job = raw.trim()
         for (tr in TRIGGERS) {
@@ -167,6 +174,7 @@ object Agent {
     }
 
     fun start(ctx: Context, hands: Hands, job: String): String {
+        if (!Premium.active(ctx)) return Premium.LOCKED_MSG
         if (!Prefs.hasGemini) return "एजेंट के लिए Gemini key चाहिए। सेटिंग में डालो।"
         if (hands.service == null) return "एजेंट के लिए Accessibility में Zyro चालू करो।"
         if (running) return "मैं पहले से एक काम कर रहा हूँ।"
@@ -177,7 +185,7 @@ object Agent {
         userReply = null
         task = job
         keepAwake(true)
-        agentPool.execute {
+        Thread {
             try {
                 loop(ctx, hands, job)
             } catch (e: Exception) {
@@ -188,7 +196,7 @@ object Agent {
                 awaiting = null
                 keepAwake(false)
             }
-        }
+        }.start()
         return "ठीक है, शुरू करता हूँ। बीच में रोकना हो तो बोलो रुको।"
     }
 
@@ -235,11 +243,11 @@ object Agent {
         }
         if (root == null) return null
         val pkg = root.packageName?.toString() ?: ""
-        val list = ArrayList<El>(64)
+        val list = ArrayList<El>()
         var canDown = false
         var canUp = false
         fun walk(n: AccessibilityNodeInfo, depth: Int) {
-            if (depth > 22 || list.size >= 90) return
+            if (depth > 30) return
             if (n.isScrollable && n.isVisibleToUser) {
                 try {
                     for (ac in n.actionList) {
@@ -249,9 +257,10 @@ object Agent {
                 } catch (_: Exception) {
                 }
             }
+            if (list.size >= 130) return
             val label = if (n.isPassword) "(password field)" else listOfNotNull(
-                n.text?.toString()?.take(45),
-                n.contentDescription?.toString()?.take(45)
+                n.text?.toString()?.take(50),
+                n.contentDescription?.toString()?.take(50)
             ).filter { it.isNotBlank() }.joinToString(" | ")
             val interesting = label.isNotEmpty() || n.isClickable || n.isEditable
             if (interesting && n.isVisibleToUser) {
@@ -265,38 +274,41 @@ object Agent {
             }
         }
         walk(root, 0)
-        if (list.size > 48) {
+        if (list.size > 55) {
             val raw = ArrayList(list)
             val picked = HashSet<Int>()
             fun take(max: Int, pred: (El) -> Boolean) {
                 var c = 0
                 for (e in raw) {
-                    if (picked.size >= 48 || c >= max) break
+                    if (picked.size >= 55 || c >= max) break
                     if (e.id !in picked && pred(e)) {
                         picked.add(e.id)
                         c++
                     }
                 }
             }
-            take(8) { it.editable }
-            take(28) { it.clickable && it.label.isNotEmpty() }
-            take(6) { it.clickable && it.label.isEmpty() }
-            take(48) { true }
+            take(10) { it.editable }
+            take(32) { it.clickable && it.label.isNotEmpty() }
+            take(8) { it.clickable && it.label.isEmpty() }
+            take(55) { true }
             list.clear()
             raw.filter { it.id in picked }.forEachIndexed { i, e ->
                 list.add(El(i + 1, e.node, e.label, e.r, e.clickable, e.editable))
             }
         }
-        val sb = StringBuilder(list.size * 32)
+        val sb = StringBuilder()
         for (e in list) {
             sb.append(e.id).append(": ")
             sb.append(if (e.label.isEmpty()) "(no label @${e.r.centerX()},${e.r.centerY()})" else "\"" + e.label + "\"")
-            if (e.editable) sb.append(" [input]") else if (e.clickable) sb.append(" [tap]")
+            val f = ArrayList<String>()
+            if (e.clickable) f.add("tap")
+            if (e.editable) f.add("input")
+            if (f.isNotEmpty()) sb.append(" [").append(f.joinToString(",")).append("]")
             sb.append('\n')
         }
         if (canDown || canUp) {
-            sb.append("(scroll: down=").append(if (canDown) "yes" else "no")
-                .append(", up=").append(if (canUp) "yes" else "no").append(")\n")
+            sb.append("(scrolling: more content below = ").append(if (canDown) "yes" else "no")
+                .append(", more above = ").append(if (canUp) "yes" else "no").append(")\n")
         }
         return Triple(pkg, list, sb.toString())
     }
@@ -312,7 +324,7 @@ object Agent {
         awaiting = "confirm"
         say(question)
         val end = System.currentTimeMillis() + 45_000
-        while (answer == null && !cancelled && System.currentTimeMillis() < end) Thread.sleep(200)
+        while (answer == null && !cancelled && System.currentTimeMillis() < end) Thread.sleep(250)
         val a = answer == true
         awaiting = null
         answer = null
@@ -324,7 +336,7 @@ object Agent {
         awaiting = "ask"
         say(question)
         val end = System.currentTimeMillis() + 60_000
-        while (userReply == null && !cancelled && System.currentTimeMillis() < end) Thread.sleep(200)
+        while (userReply == null && !cancelled && System.currentTimeMillis() < end) Thread.sleep(250)
         val r = userReply
         awaiting = null
         userReply = null
@@ -357,7 +369,7 @@ object Agent {
     private val FAST_STOP = setOf(
         "khol", "kholo", "खोल", "खोलो", "open", "search", "serch", "karo", "kar", "करो", "कर", "dhundo", "dhoondo", "ढूंढो", "ढूँढो", "dhundh", "chalao", "chala", "चलाओ", "चला",
         "play", "laga", "lagao", "लगाओ", "लगा", "dekho", "dikhao", "दिखाओ", "देखो", "par", "pe", "पर", "पे", "mein", "me", "में", "ka", "ki", "ke", "ko", "का", "की", "के", "को",
-        "wahan", "वहां", "वहाँ", "jaldi", "जल्दी", "please", "plz", "zara", "ज़रा", "जरा", "mujhe", "मुझे", "ek", "एक", "ab", "अब", "app", "ऐप", "एप", "bhai", "यार", "yaar", "sunao", "सुनाओ",
+        "wahan", "वहां", "वहाँ", "jaldi", "जल्दी", "please", "plz", "zara", "ज़रा", "जरा", "mujhe", "मुझे", "ek", "एक", "ab", "अब", "me", "app", "ऐप", "एप", "bhai", "यार", "yaar", "sunao", "सुनाओ",
         "youtube", "यूट्यूब", "maps", "map", "मैप", "मैप्स", "spotify", "स्पोटिफाई", "amazon", "अमेज़न", "अमेजन", "flipkart", "फ्लिपकार्ट", "google", "गूगल", "play", "store", "playstore", "प्ले", "स्टोर", "install", "इंस्टॉल", "netflix", "नेटफ्लिक्स", "reddit", "रेडिट", "pinterest", "पिंटरेस्ट"
     )
 
@@ -411,7 +423,7 @@ object Agent {
             val o = observe(hands)
             val el = o?.second?.let(pick)
             if (el != null) return el
-            Thread.sleep(160)
+            Thread.sleep(220)
         }
         return null
     }
@@ -426,7 +438,7 @@ object Agent {
             if (!el.node.isFocused) {
                 el.node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
                 hands.tap(el.r.centerX(), el.r.centerY())
-                Thread.sleep(110)
+                Thread.sleep(160)
             }
             val args = Bundle().apply {
                 putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
@@ -458,8 +470,12 @@ object Agent {
         }
         val e = URLEncoder.encode(q, "UTF-8")
         val sp = if (latest) "&sp=CAISAhAB" else "&sp=EgIQAQ%253D%253D"
-        val r = hands.openUri("https://www.youtube.com/results?search_query=$e$sp")
-        if (!r.startsWith("Opened") && r.isNotEmpty()) {
+        try {
+            val i = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=$e$sp"))
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            i.setPackage("com.google.android.youtube")
+            ctx.startActivity(i)
+        } catch (_: Exception) {
             fl("could not open the search link")
             return null
         }
@@ -476,13 +492,13 @@ object Agent {
             }
         }
         for (idx in 0..3) {
-            val more = waitEl(hands, if (idx == 0) 8_000 else 2400) { els -> moreBtns(els).getOrNull(idx) } ?: break
-            Thread.sleep(350)
+            val more = waitEl(hands, if (idx == 0) 10_000 else 3000) { els -> moreBtns(els).getOrNull(idx) } ?: break
+            Thread.sleep(600)
             tapEl(hands, more)
-            dl = waitEl(hands, 2000, dlPick)
+            dl = waitEl(hands, 2500, dlPick)
             if (dl == null) {
                 hands.tap(more.r.centerX(), more.r.centerY())
-                dl = waitEl(hands, 1600, dlPick)
+                dl = waitEl(hands, 2000, dlPick)
             }
             if (dl != null) break
             val o = observe(hands)
@@ -493,7 +509,7 @@ object Agent {
             fl("video ${idx + 1}: its menu has no 'Download video'" + (if (sheet) " (live or not allowed); trying the next video" else ""))
             if (sheet) {
                 hands.press("back")
-                Thread.sleep(350)
+                Thread.sleep(500)
             }
         }
         if (dl == null) {
@@ -507,15 +523,15 @@ object Agent {
         }
         tapEl(hands, dl)
         val want = if (low144) "144p" else "360p"
-        val opt = waitEl(hands, 2400) { els -> els.firstOrNull { low(it.label).contains(want) } }
+        val opt = waitEl(hands, 3000) { els -> els.firstOrNull { low(it.label).contains(want) } }
         if (opt != null) {
             tapEl(hands, opt)
-            Thread.sleep(180)
-            val go = waitEl(hands, 1400) { els -> els.filter { low(it.label).trim() == "download" }.maxByOrNull { it.r.top } }
+            Thread.sleep(250)
+            val go = waitEl(hands, 1800) { els -> els.filter { low(it.label).trim() == "download" }.maxByOrNull { it.r.top } }
             if (go != null) {
                 tapEl(hands, go)
             } else {
-                val c = waitEl(hands, 1200) { els -> els.firstOrNull { low(it.label).trim() == "cancel" } }
+                val c = waitEl(hands, 1500) { els -> els.firstOrNull { low(it.label).trim() == "cancel" } }
                 if (c == null) {
                     fl("step 4 failed: dialog has no Download or Cancel button")
                     return null
@@ -524,7 +540,7 @@ object Agent {
                 fl("pressed the spot right of Cancel")
             }
         } else {
-            val directGo = waitEl(hands, 1000) { els ->
+            val directGo = waitEl(hands, 1200) { els ->
                 els.firstOrNull { val l = low(it.label).trim(); l == "download" || l.startsWith("downloading") }
             }
             if (directGo == null) {
@@ -534,7 +550,7 @@ object Agent {
             if (low(directGo.label).trim() == "download") tapEl(hands, directGo)
             fl("started download directly")
         }
-        Thread.sleep(450)
+        Thread.sleep(700)
         return "डाउनलोड शुरू हो गया ($want)। YouTube में You टैब, फिर Downloads में दिखेगा।"
     }
 
@@ -543,7 +559,7 @@ object Agent {
             val l = low(e.label).trim()
             if (l in REFLEX_ALWAYS || l in REFLEX_SOFT) {
                 tapEl(hands, e)
-                Settle.quick(300)
+                Settle.quick(450)
                 return true
             }
         }
@@ -561,8 +577,8 @@ object Agent {
         recoveryHint: String = ""
     ): JSONObject? {
         if (!Prefs.hasGemini) { lastPlanFail = "Gemini key नहीं है। Settings में डालो।"; return null }
-        val guidance = AppPlaybook.buildContextForCommand("$job$pkg")
-        val atlasHint = AppAtlas.hintFor("$job$pkg")
+        val guidance = AppPlaybook.buildContextForCommand("$job $pkg")
+        val atlasHint = AppAtlas.hintFor("$job $pkg")
         val memCtx = AppContextMemory.buildMemoryContext(job, pkg, ctx)
         val skillCtx = AutonomousSkills.buildSkillContext(job, pkg, ctx)
         val habits = getHabits(ctx)
@@ -619,7 +635,8 @@ $screenText
             })
         }
 
-        val (code, raw) = Prefs.gpost("gemini-2.5-flash", body.toString(), 6_000, 11_000)
+        // same route as the rest of the app: Zyro server if set, key rotation, retries
+        val (code, raw) = Prefs.gpost("gemini-2.5-flash", body.toString(), 10_000, 18_000)
         if (code !in 200..299) {
             lastPlanFail = Prefs.explainFail(code, raw)
             return null
@@ -680,7 +697,7 @@ $screenText
             "press" -> {
                 val key = low(cmd.optString("key", "back"))
                 hands.press(key)
-                Settle.quick(450)
+                Settle.quick(700)
                 recordHistory("press($key)")
                 return "BREAK_BATCH"
             }
@@ -693,14 +710,14 @@ $screenText
                     return "DONE"
                 }
                 hands.openApp(app)
-                Settle.quick(1400, 250)
+                Settle.quick(2200, 300)
                 recordHistory("open($app)")
                 return "BREAK_BATCH"
             }
             "scroll" -> {
                 val dir = low(cmd.optString("dir", "down"))
                 scrollDir(hands, dir)
-                Settle.quick(400)
+                Settle.quick(600)
                 recordHistory("scroll($dir)")
                 return "BREAK_BATCH"
             }
@@ -719,7 +736,7 @@ $screenText
                     }
                 }
                 tapEl(hands, el)
-                Settle.quick(450)
+                Settle.quick(700)
                 recordHistory("tap(${el.label.ifBlank { "#$id" }.take(22)})")
                 return "OK"
             }
@@ -741,10 +758,10 @@ $screenText
                 }
                 typeIntoEl(hands, el, text)
                 if (submit) {
-                    Thread.sleep(70)
+                    Thread.sleep(100)
                     hands.press("enter")
                 }
-                Settle.quick(400)
+                Settle.quick(600)
                 recordHistory("input(\"$text\")")
                 return if (submit) "BREAK_BATCH" else "OK"
             }
@@ -765,7 +782,7 @@ $screenText
             }
             val obs = observe(hands)
             if (obs == null) {
-                Thread.sleep(300)
+                Thread.sleep(450)
                 continue
             }
             val (pkg, els, screenText) = obs
@@ -791,7 +808,7 @@ $screenText
 
             if (sameScreenCount == 2) {
                 scrollDir(hands, "down")
-                Settle.quick(400)
+                Settle.quick(600)
                 recoveryHint = "Previous tap did not change the screen; scrolled down once. Pick a different visible button or input field."
                 continue
             } else if (sameScreenCount >= 4) {
@@ -808,7 +825,7 @@ $screenText
                     say(lastPlanFail.ifBlank { "जवाब नहीं आ पा रहा। इंटरनेट या key चेक करो।" })
                     return
                 }
-                Thread.sleep(400)
+                Thread.sleep(600)
                 continue
             }
             planFailCount = 0
@@ -867,7 +884,7 @@ $screenText
         val guess = fastGuess(jl)
         if (guess != null && guess.first == "youtube") {
             val e = URLEncoder.encode(guess.second, "UTF-8")
-            val r = hands.openUri("[https://www.youtube.com/results?search_query=$e](https://www.youtube.com/results?search_query=$e)")
+            val r = hands.openUri("https://www.youtube.com/results?search_query=$e")
             if (r.startsWith("Opened") || r.isEmpty()) {
                 AppContextMemory.recordTaskOutcome(job, packageName = "com.google.android.youtube", success = true, note = "fastGuess youtube", ctx = ctx)
                 say("YouTube पर ${guess.second} ढूँढ दिया।")
@@ -881,7 +898,7 @@ $screenText
         }
         if (guess != null && guess.first !in DEEP_APPS) {
             hands.openApp(guess.first)
-            Settle.quick(1300, 250)
+            Settle.quick(2000, 300)
         }
 
         runStepCycle(ctx, hands, job, 50)

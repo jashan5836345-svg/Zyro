@@ -119,6 +119,10 @@ class SettingsActivity : Activity() {
         }
         box.addView(statusView)
 
+        box.addView(button("Zyro Premium  ·  ₹200 / महीना", filled = true) {
+            startActivity(Intent(this, SubscribeActivity::class.java))
+        })
+
         box.addView(section("CONVERSATION"))
         logScroll = ScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(220))

@@ -101,6 +101,10 @@ class MainActivity : Activity() {
         super.onResume()
         assistant.onChange = { refresh() }
         refresh()
+        Premium.refresh(this)
+        if (!Premium.active(this)) {
+            startActivity(android.content.Intent(this, SubscribeActivity::class.java).putExtra("gate", true))
+        }
     }
 
     override fun onPause() {

@@ -111,6 +111,7 @@ object Live {
     // ------------------------------------------------------------------ start / stop
 
     fun start(ctx: Context, h: Hands, delayMs: Long = 2200L): String {
+        if (!Premium.active(ctx)) return Premium.LOCKED_MSG
         if (active) return "लाइव मोड पहले से चालू है।"
         if (!Net.online(ctx)) return "नेट नहीं है, इसलिए लाइव मोड नहीं चल सकता। नेट आने पर फिर बोलना। तब तक कॉल, अलार्म, टाइमर, ऐप खोलना जैसे काम नॉर्मल मोड में कर सकता हूँ।"
         if (Prefs.geminiKey.isBlank() && Prefs.liveProxy.isBlank()) return "लाइव के लिए Gemini key (या JARVIS server) चाहिए। सेटिंग में डालो।"
