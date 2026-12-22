@@ -1,6 +1,7 @@
 package com.zyro.app
 
-import android.os.SystemClock
+import android.content.Intent
+import android.net.Uri
 import java.util.Locale
 
 /**
@@ -17,9 +18,6 @@ import java.util.Locale
 object YouTubeDriver {
 
     private const val PKG = "com.google.android.youtube"
-    private val PUNCT_REGEX = Regex("[।,?!.]+")
-    private val SPACE_REGEX = Regex("\\s+")
-    private val SUBSCRIBE_BTN_REGEX = Regex("\"Subscribe(?: to[^\"]*)?(?: \\||\")")
 
     private fun pause(ms: Long) {
         try { Thread.sleep(ms) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
@@ -36,7 +34,7 @@ object YouTubeDriver {
     /** Taps the first label that exists on the real screen. */
     private fun tapAny(h: Hands, vararg labels: String): Boolean {
         for (l in labels) {
-            val t0 = SystemClock.uptimeMillis()
+            val t0 = android.os.SystemClock.uptimeMillis()
             if (clicked(h.click(l))) {
                 Settle.after(t0)
                 return true
@@ -45,14 +43,26 @@ object YouTubeDriver {
         return false
     }
 
+    /** Fallback when the Shorts button label is not found: the link youtube.com/shorts opens the Shorts feed in the app. */
+    private fun openShortsLink(h: Hands): Boolean {
+        return try {
+            val i = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/shorts")).setPackage(PKG)
+            if (i.resolveActivity(h.appContext.packageManager) == null) return false
+            h.openActivity(i)
+            Settle.foreground(h, PKG)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     /** Opens the "..." row of the video page (Download / Save / Report live there on current versions). */
     private fun openMore(h: Hands): Boolean = tapAny(h, "More actions", "More options", "More")
 
     fun tryHandle(h: Hands, raw: String): String? {
-        val t = Local.strip(raw.lowercase(Locale.ROOT)).replace(PUNCT_REGEX, " ").trim()
+        val t = Local.strip(raw.lowercase(Locale.ROOT)).replace(Regex("[।,?!.]+"), " ").trim()
         if (t.isEmpty() || t.length > 90) return null
-        val tok = t.split(SPACE_REGEX).filter { it.isNotBlank() }
-        if (tok.size > 8) return null
+        val tok = t.split(Regex("\\s+")).filter { it.isNotBlank() }
         fun w(vararg k: String) = tok.any { x -> k.any { it == x } }
 
         val named = w("youtube", "yt", "यूट्यूब", "यूटूब", "युट्यूब")
@@ -73,7 +83,7 @@ object YouTubeDriver {
         val historyW = w("history", "हिस्ट्री")
         val yourVideosW = t.contains("your videos") || t.contains("meri videos") || t.contains("मेरे वीडियो")
         val watchLaterW = t.contains("watch later") || t.contains("बाद में देखें")
-        val tabShorts = w("shorts", "शॉर्ट्स", "शॉर्ट")
+        val tabShorts = w("shorts", "शॉर्ट्स", "शॉर्ट") || t.contains("shorts") || t.contains("शॉर्ट") || t.contains("शार्ट")
         val tabSubs = w("subscriptions", "सब्सक्रिप्शन", "सब्सक्रिप्शंस")
         val tabHome = w("home", "होम")
         val tabYou = w("you", "library", "लाइब्रेरी")
@@ -82,6 +92,7 @@ object YouTubeDriver {
         val library = downloadsW || historyW || yourVideosW || (watchLaterW && !saveW)
         val tabs = named && (tabShorts || tabSubs || tabHome || tabYou)
         if (!contextual && !library && !tabs) return null
+        if (tok.size > 8) return null
 
         // make sure YouTube is the app on screen (open it only when the user named YouTube)
         var s = screen(h)
@@ -96,7 +107,7 @@ object YouTubeDriver {
         // ----- tabs -----
         if (tabs && !contextual && !library) {
             return when {
-                tabShorts -> if (tapAny(h, "Shorts")) "Shorts खोल दिया।" else null
+                tabShorts -> if (tapAny(h, "Shorts") || openShortsLink(h)) "Shorts खोल दिया।" else null
                 tabSubs -> if (tapAny(h, "Subscriptions")) "Subscriptions खोल दिया।" else null
                 tabHome -> if (tapAny(h, "Home")) "YouTube का Home खोल दिया।" else null
                 else -> if (tapAny(h, "You", "Library")) "You टैब खोल दिया।" else null
@@ -122,10 +133,8 @@ object YouTubeDriver {
                         else -> "हिस्ट्री खोल दी।"
                     }
                 }
-                val t0 = SystemClock.uptimeMillis()
                 h.scroll(true)
-                Settle.after(t0)
-                pause(220)
+                pause(300)
                 tries++
             }
             return null
@@ -147,7 +156,8 @@ object YouTubeDriver {
             return null
         }
         if (subW) {
-            if (SUBSCRIBE_BTN_REGEX.containsMatchIn(s)) {
+            val hasButton = Regex("\"Subscribe(?: to[^\"]*)?(?: \\||\")").containsMatchIn(s)
+            if (hasButton) {
                 return if (tapAny(h, "Subscribe")) "सब्सक्राइब कर दिया।" else null
             }
             if (seen(s, "subscribed")) return "आप पहले से सब्सक्राइब हैं।"
