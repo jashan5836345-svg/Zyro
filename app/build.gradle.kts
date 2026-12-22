@@ -28,6 +28,7 @@ android {
 dependencies {
     implementation("com.google.mediapipe:tasks-vision:0.10.14")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.google.zxing:core:3.5.3")
 }
 
 // the hand model is downloaded once at build time and bundled into the app
