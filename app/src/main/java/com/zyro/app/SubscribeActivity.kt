@@ -254,7 +254,8 @@ class SubscribeActivity : Activity() {
         box.addView(contactField)
         sendBtn = btn("पेमेंट हो गया, भेजो", true) { sendRequest() }
         box.addView(sendBtn)
-        box.addView(tv("UTR आपके UPI ऐप की payment detail में 12 अंक का नंबर होता है। हम चेक करके Premium चालू कर देंगे, ऐप अपने आप चालू हो जाएगा।", 12f, DIM))
+        box.addView(tv("UTR पेमेंट का 12 अंक का सबूत नंबर है। हम इसे अपने बैंक में मिलाकर Premium चालू करते हैं।", 12f, DIM))
+        box.addView(btn("UTR क्या है? कहाँ मिलेगा?", false) { showUtrHelp() })
 
         setContentView(ScrollView(this).apply {
             setBackgroundColor(BG)
@@ -271,7 +272,7 @@ class SubscribeActivity : Activity() {
             infoView.text = "पेमेंट अभी चालू नहीं है।"
             return
         }
-        infoView.text = "हर $days दिन के लिए\nUPI ID: $upi\nनाम: $payee"
+        infoView.text = "हर $days दिन के लिए"
         qrBitmap = makeQr(upiLink())
     }
 
@@ -352,6 +353,42 @@ class SubscribeActivity : Activity() {
         dlg.setContentView(ScrollView(this).apply { addView(sheet) })
         dlg.window?.apply {
             setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setGravity(Gravity.BOTTOM)
+            setBackgroundDrawableResource(android.R.color.transparent)
+            setDimAmount(0.55f)
+        }
+        dlg.show()
+    }
+
+    /** Full explanation of the UTR number, shown from the button under the UTR box. */
+    private fun showUtrHelp() {
+        val dlg = Dialog(this)
+        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        val r = dp(22).toFloat()
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(16), dp(18), dp(20))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(7, 26, 38))
+                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+            }
+        }
+        fun head(t: String) = sheet.addView(tv(t, 16f, GOLD))
+        fun body(t: String) = sheet.addView(tv(t, 14f, SOFT))
+        sheet.addView(tv("UTR क्या है?", 21f, GOLD))
+        body("UTR (UPI Reference Number) आपके पेमेंट का 12 अंक का नंबर है। हर UPI पेमेंट का अपना अलग नंबर होता है। ये आपके पेमेंट का सबूत है। इसी से हम अपने बैंक में देखते हैं कि आपका ₹$price आया है, और फिर आपका Premium चालू करते हैं।")
+        head("कैसा दिखता है")
+        body("जैसे: 412345678901\nसिर्फ 12 अंक। कोई अक्षर या खाली जगह नहीं।")
+        head("कहाँ मिलेगा")
+        body("• GPay: पेमेंट होने के बाद उस पेमेंट पर टैप करो। \"UPI transaction ID\" के सामने वाला 12 अंक का नंबर।\n\n• PhonePe: History में उस पेमेंट पर टैप करो। \"UTR\" के सामने वाला नंबर।\n\n• Paytm: Balance & History में उस पेमेंट पर टैप करो। \"UPI Ref No\" के सामने वाला नंबर।\n\n• बैंक का SMS: \"UPI Ref No\" या \"Ref No\" के बाद 12 अंक का नंबर।")
+        body("(हर ऐप में नाम थोड़ा अलग हो सकता है, पर नंबर हमेशा 12 अंक का होता है।)")
+        head("ध्यान रखें")
+        body("• सिर्फ 12 अंक का नंबर डालो। \"Google transaction ID\" (CICAxx...) या \"Order ID\" मत डालो।\n• नंबर को दबाए रखकर Copy करो और यहाँ Paste करो। इससे गलती नहीं होती।\n• पूरे ₹$price ही भेजो।\n• गलत नंबर डालोगे तो Premium चालू नहीं होगा। सही नंबर से दोबारा भेज सकते हो।\n• Premium चालू होने में कुछ मिनट लग सकते हैं।")
+        sheet.addView(btn("समझ गया", true) { dlg.dismiss() })
+
+        dlg.setContentView(ScrollView(this).apply { addView(sheet) })
+        dlg.window?.apply {
+            setLayout(ViewGroup.LayoutParams.MATCH_PARENT, (resources.displayMetrics.heightPixels * 0.88f).toInt())
             setGravity(Gravity.BOTTOM)
             setBackgroundDrawableResource(android.R.color.transparent)
             setDimAmount(0.55f)
