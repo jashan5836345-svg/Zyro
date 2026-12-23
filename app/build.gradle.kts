@@ -18,6 +18,16 @@ android {
         versionName = "1.0"
     }
 
+    // one fixed key for every build, so a new APK installs over the old one (no more "App not installed")
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
